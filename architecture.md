@@ -27,6 +27,12 @@ container replacement. A fresh installation requires no host service account or
 SSH endpoint. See [the storage migration guide](docs/service-uid-migration.md)
 for existing volumes.
 
+The portable gateway candidate selects its bootstrap from the database dialect.
+SQLite uses the existing in-place migrations. PostgreSQL validates the schema
+before initialization and caps connections per worker. With shared settings
+enabled, each replica reloads settings when it admits an HTTP request. See
+[shared PostgreSQL settings](docs/shared-postgres-settings.md) for the consistency limits.
+
 ### Ship history since v5.0.7 (arc-end summary, doc-drift refresh)
 
 - **v5.6.x–v5.7.x** — MCP surface: aggregation endpoint, per-key allow/deny + token budget, capability scout, streaming tool injection, MCP dashboard panel

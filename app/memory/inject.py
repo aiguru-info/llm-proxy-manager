@@ -95,8 +95,12 @@ async def maybe_inject_memory(
 
             blocked_companies = await get_effective_blocklist(db, api_key_id)
         except Exception:
-            # Resolution failure leaves blocked_companies=None — store.get()
-            # treats that as "no filter", which is the legacy behavior.
+            from app.shared_postgres_settings import enabled as shared_settings_enabled
+
+            if shared_settings_enabled():
+                # A missing policy must not admit memory without its filter.
+                return body, False
+            # Retain legacy behavior outside shared PostgreSQL mode.
             blocked_companies = None
 
         from app.memory.store import get

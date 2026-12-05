@@ -128,7 +128,11 @@ async def dispatch_grok_web_with_failover(
     # provider's type is actually in the model's family.
     from app.routing.router import failover_preserves_model
 
-    if failover_preserves_model(new_route.provider, body.get("model")):
+    if failover_preserves_model(
+        new_route.provider,
+        body.get("model"),
+        selected_cross_family=new_route.cross_family_fallback,
+    ):
         new_route.cross_family_fallback = False
         new_route.served_model_native = None
         from app.routing.litellm_binding import build_litellm_model as _bld

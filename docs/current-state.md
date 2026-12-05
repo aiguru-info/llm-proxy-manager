@@ -1,8 +1,10 @@
 # ✅ Live now — 2026-11-20 (v5.22.68, both nodes)
 
-- **v5.22.69:** UID/GID 640:640 candidate under preparation; not deployed.
-  See `docs/service-uid-migration.md` for the general migration procedure;
-  environment-specific rehearsal and backup evidence is maintained privately.
+- **Portable gateway review:** the candidate adds explicit provider bindings, PostgreSQL
+  bootstrap and pool limits, and opt-in shared settings. PostgreSQL upgrades and
+  production replica operation still need qualification. See [the roadmap](roadmap.md).
+- **v5.22.69:** the runtime identity and lint changes are on main. Both gateway health
+  endpoints still reported 5.22.68 on 2026-12-05. See the [migration procedure](service-uid-migration.md).
 - **v5.22.68:** both gateways and their mounted storage now use 640:640 via
   a Compose runtime override. Both passed their node-specific health checks. Grok bridge sign-in resets the
   breaker and clears the keepalive chronic gate; the attention row says

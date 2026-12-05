@@ -85,6 +85,18 @@ async def put_settings(
     if not cleaned:
         return {"saved": []}
 
+    from app import shared_postgres_settings
+
+    if shared_postgres_settings.enabled():
+        try:
+            await shared_postgres_settings.save(
+                db, cleaned, reason, getattr(_user, "user_id", None)
+            )
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid shared settings value") from exc
+        logger.info("settings_updated keys=%s", list(cleaned.keys()))
+        return {"saved": list(cleaned)}
+
     # v5.0.0 — compliance system policy edits require a ``reason`` (decision 6).
     # Snapshot the prior value of any compliance-policy setting so we can
     # emit a CompliancePolicyChange row after the save.

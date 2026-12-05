@@ -764,7 +764,11 @@ async def messages(
         from app.routing.litellm_binding import build_litellm_model as _bld
         from app.routing.router import failover_preserves_model
 
-        if failover_preserves_model(new_route.provider, body.get("model")):
+        if failover_preserves_model(
+            new_route.provider,
+            body.get("model"),
+            selected_cross_family=new_route.cross_family_fallback,
+        ):
             new_route.cross_family_fallback = False
             new_route.served_model_native = None
             new_route.litellm_model = _bld(new_route.provider, body.get("model"))

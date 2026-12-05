@@ -200,14 +200,33 @@ def _model_family_provider_types(model: str) -> set[str] | None:
 OWN_DISPATCHER_PROVIDER_TYPES = frozenset({"claude-oauth", "ChatGPT-oauth-plan", "grok-web"})
 
 
+OPENAI_COMPATIBLE_TYPES = frozenset(
+    {
+        "compatible",
+        "openai-compatible",
+        "custom",
+        "vllm",
+        "llamacpp",
+        "lmstudio",
+        "localai",
+    }
+)
+
 PROVIDER_TYPE_TO_LITELLM = {
     "anthropic": "anthropic",
+    "anthropic-direct": "anthropic",
     "openai": "openai",
     "google": "gemini",
     "vertex": "vertex_ai",
     "ollama": "ollama",
     "grok": "xai",
-    "compatible": "openai",  # OpenAI-compatible uses openai provider with custom base_url
+    "compatible": "openai",  # OpenAI wire format with an explicit custom base URL
+    "openai-compatible": "openai",
+    "custom": "openai",
+    "vllm": "openai",
+    "llamacpp": "openai",
+    "lmstudio": "openai",
+    "localai": "openai",
     # v2.7.0: claude-oauth never routes through litellm — messages.py
     # dispatches a direct httpx call to platform.claude.com. The "anthropic"
     # prefix here is only used for the `X-Resolved-Model` response header.
@@ -253,6 +272,10 @@ PROVIDER_TYPE_TO_LITELLM = {
     # nemotron / kimi / glm / minimax / etc. Inspired by upstream-review
     # of Alishahryar1/free-claude-code (2026-06-29 audit).
     "nvidia_nim": "nvidia_nim",
+    "mistral": "mistral",
+    "groq": "groq",
+    "together": "together_ai",
+    "fireworks": "fireworks_ai",
 }
 
 
@@ -268,7 +291,19 @@ PROVIDER_DEFAULT_MODELS = {
     # docs/5.23-local-accelerator-orchestration-backpressure-design.md.
     # Operators override per-row (e.g. a local `coder` alias).
     "ollama": "qwen2.5-coder:7b",
-    "compatible": "gpt-4o",
+    # Generic endpoints require an explicitly selected model.
+    "compatible": None,
+    "openai-compatible": None,
+    "custom": None,
+    "vllm": None,
+    "llamacpp": None,
+    "lmstudio": None,
+    "localai": None,
+    "anthropic-direct": None,
+    "mistral": None,
+    "groq": None,
+    "together": None,
+    "fireworks": None,
     # v3.0.66: Azure deployments are caller-named — admin sets the
     # deployment name as default_model on the provider row.
     "azure": "gpt-4o",
@@ -307,10 +342,36 @@ PROVIDER_DEFAULT_MODELS = {
 # ── builders ────────────────────────────────────────────────────────────────
 
 
+def _require_compatible_base(provider: Provider) -> None:
+    """Never let a custom endpoint silently fall through to a hosted API."""
+    from urllib.parse import urlsplit
+
+    if provider.provider_type not in OPENAI_COMPATIBLE_TYPES:
+        return
+    base = getattr(provider, "base_url", None)
+    try:
+        parsed = urlsplit(base.strip()) if isinstance(base, str) else None
+        valid = bool(parsed and parsed.scheme in ("http", "https") and parsed.hostname)
+        if valid:
+            _ = parsed.port
+    except ValueError:
+        valid = False
+    if not valid:
+        raise RuntimeError("OpenAI-compatible provider requires an explicit HTTP(S) base URL")
+
+
 def build_litellm_model(provider: Provider, model_override: str | None = None) -> str:
-    prefix = PROVIDER_TYPE_TO_LITELLM.get(provider.provider_type, "openai")
-    default = PROVIDER_DEFAULT_MODELS.get(provider.provider_type, "gpt-4o")
-    model = model_override or provider.default_model or default
+    prefix = PROVIDER_TYPE_TO_LITELLM.get(provider.provider_type)
+    if not prefix:
+        raise RuntimeError("Unsupported provider type; configure an explicit supported provider")
+    _require_compatible_base(provider)
+    model = (
+        model_override
+        or provider.default_model
+        or PROVIDER_DEFAULT_MODELS.get(provider.provider_type)
+    )
+    if not isinstance(model, str) or not model.strip():
+        raise RuntimeError("Provider requires an explicit model")
     # v5.0.23 / remediation Batch 2.5 — when failover lands on an
     # OpenRouter provider for a model whose family canonically lives
     # under a vendor namespace, translate the bare name. Without this,
@@ -329,6 +390,7 @@ def build_litellm_model(provider: Provider, model_override: str | None = None) -
 
 
 def build_litellm_kwargs(provider: Provider) -> dict:
+    _require_compatible_base(provider)
     kwargs: dict[str, Any] = {}
     if provider.api_key:
         kwargs["api_key"] = provider.api_key
@@ -336,7 +398,10 @@ def build_litellm_kwargs(provider: Provider) -> dict:
     # request to api.openai.com (defaulting from the ``openai/`` prefix)
     # and the user_<id>::<JWT> token gets rejected as "Incorrect API
     # key provided" — the exact symptom that confused v4.4.31..v4.4.34.
-    if provider.base_url and provider.provider_type in ("ollama", "compatible", "cursor-oauth"):
+    if provider.base_url and (
+        provider.provider_type in OPENAI_COMPATIBLE_TYPES
+        or provider.provider_type in ("ollama", "cursor-oauth")
+    ):
         kwargs["api_base"] = provider.base_url
     from app.routing.aliases import effective_timeout_sec
 

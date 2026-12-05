@@ -55,6 +55,7 @@ services:
     image: ${LLM_PROXY_IMAGE:?Set a gateway image tag or digest}
     restart: unless-stopped
     environment:
+      DATABASE_URL: sqlite+aiosqlite:////app/data/llmproxy.db
       SECRET_KEY: ${LLM_PROXY_SECRET_KEY:?Set a stable private secret}
     volumes:
       - gateway-data:/app/data
@@ -70,6 +71,20 @@ volumes from the image directories. Restored volumes must be writable by the ima
 numeric UID/GID. The default data store is SQLite on the data volume. Standard proxy
 traffic uses the operator's configured upstream endpoints and requires no host login,
 host SSH keys, tunnel service or vendor CLI.
+
+## TMR deployment
+Use a separate SQLite volume for each independently managed node. Check `/health` before enabling traffic.
+
+For PostgreSQL qualification, `POSTGRES_POOL_SIZE` sets the maximum number of
+connections **per gateway worker process** (default 5; positive integer). Pools have
+zero overflow and wait up to 10 seconds for an available slot. Budget the database
+connection limit for `replicas × workers per replica × POSTGRES_POOL_SIZE`, then add
+separate capacity for migrations, monitoring, backups, administration and database
+reserve. Include rolling-deployment overlap and any additional services. Connections
+are opened lazily, so the cap is not a prediction of normal usage. PostgreSQL checkout
+pre-ping replaces a stale idle connection; it does not rescue an interrupted in-flight
+transaction or provide database failover. PostgreSQL replicas are not yet qualified for
+production; see the roadmap for the remaining work.
 
 ## TMR deployment
 

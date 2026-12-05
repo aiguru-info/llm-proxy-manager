@@ -2,6 +2,31 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### Unreleased portable gateway candidate
+
+**PostgreSQL connection budget:** `POSTGRES_POOL_SIZE` bounds connections per
+worker process (default 5) with no overflow. Checkout pre-ping detects stale idle
+PostgreSQL connections; the existing SQLite pool behavior is unchanged.
+
+**PostgreSQL bootstrap preparation:** fresh or current-schema-compatible PostgreSQL
+databases can initialize and restart without executing SQLite-only PRAGMAs or ALTERs.
+The bootstrap checks the existing schema and refuses unsupported upgrades; it retains
+the legacy SQLite path. This is an isolated bootstrap step, not a supported shared
+database or horizontally scaled deployment. A concurrent first-admin creation
+conflict is retried by verifying that another live admin was actually created;
+tombstoned accounts are never silently restored.
+
+**Provider binding:** unknown provider types no longer silently use a hosted
+vendor's API or model. OpenAI-compatible providers require an explicit endpoint
+and model. Model discovery, keepalive and routing honor that configuration.
+Named vendors use explicit bindings, and configured compatible endpoints remain
+eligible for caller-selected model names. Legacy provider-type aliases with
+ambiguous authentication must be migrated to an explicitly supported type.
+
+**Shared settings:** PostgreSQL replicas can opt into reading committed settings at
+HTTP request admission. The replica fixture exercises authenticated requests, backend
+replacement and deletion of a settings override. See [shared PostgreSQL settings](docs/shared-postgres-settings.md).
+
 ### v5.22.69 (unreleased)
 
 **Gateway runtime identity:** the image uses UID/GID 640:640 for `appuser`

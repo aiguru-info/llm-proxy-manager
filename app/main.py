@@ -211,6 +211,12 @@ async def lifespan(app: FastAPI):
     except Exception as _sk_exc:  # never block boot on the check
         logger.warning("config.secret_key audit failed: %r", _sk_exc)
 
+    # Validate the optional shared-settings authority before database initialization.
+    from app import shared_postgres_settings
+    from app.models.database import engine
+
+    shared_postgres_settings.initialize(engine.dialect.name)
+
     # DB init + default admin + runtime settings
     await init_db()
     # v5.21.6 — SIGUSR2 handler dumps the DB-pool trace to stdout logs.
@@ -1167,3 +1173,21 @@ if os.path.isdir(_static_dir):
                 headers={"Cache-Control": "no-cache, must-revalidate"},
             )
         raise HTTPException(404, "Not found")
+
+
+@app.middleware("http")
+async def shared_postgres_settings_admission(request: Request, call_next):
+    """Refresh shared settings once before an HTTP request, never per stream chunk."""
+    from app import shared_postgres_settings
+
+    if not shared_postgres_settings.enabled():
+        return await call_next(request)
+    path = request.url.path
+    if path in ("/health", "/version", "/metrics", "/favicon.ico") or path.startswith("/assets/"):
+        return await call_next(request)
+    try:
+        await shared_postgres_settings.refresh()
+    except Exception:
+        logger.error("shared_postgres_settings.refresh_failed")
+        return JSONResponse({"detail": "Shared settings unavailable"}, status_code=503)
+    return await call_next(request)

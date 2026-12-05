@@ -3,6 +3,7 @@ import time
 import traceback
 
 from sqlalchemy import event
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import settings
@@ -12,20 +13,24 @@ from app.config import settings
 # See _user_edit_stamp.py for design rationale.
 from app.models import _user_edit_stamp  # noqa: F401
 from app.models.db import Base
+from app.models.postgres_bootstrap import GATEWAY_BOOTSTRAP_INDEXES, init_postgres
 
 logger = logging.getLogger(__name__)
+
+_database_backend = make_url(settings.database_url).get_backend_name()
 
 engine = create_async_engine(
     settings.database_url,
     echo=False,
-    # v5.22.5 — pre_ping DISABLED. For in-process SQLite a pooled connection
+    # v5.22.5 — pre_ping remains disabled for in-process SQLite. A pooled connection
     # never "goes away"; pre_ping's only effect here is that a transient error
     # on its liveness check (e.g. "database is locked" under contention)
     # INVALIDATES + discards the connection — and a discarded aiosqlite
     # connection GC'd rather than cleanly closed leaks its OS thread. Off, plus
     # a fixed (no-overflow) pool below, means the connection set is never
     # churned or invalidated → no aiosqlite thread leak.
-    pool_pre_ping=False,
+    # PostgreSQL connections may be dropped by a restarted database or proxy.
+    pool_pre_ping=_database_backend == "postgresql",
     # ── v5.22.1 (2026-08-07): aiosqlite CONNECTION-THREAD LEAK fix ────
     # ROOT CAUSE (verified via py-spy + live repro): aiosqlite runs ONE
     # OS thread per DB connection. A STABLE pooled connection (reused,
@@ -84,7 +89,7 @@ engine = create_async_engine(
     # without QueuePool-timeout. pool_recycle stays -1 (no churn → no aiosqlite
     # thread leak). Resting thread count after a burst (~40 DB + ~15 other)
     # stays in the healthy band.
-    # v5.22.5 — FIXED, non-churning pool: max_overflow=0 means the pool is
+    # v5.22.5 — SQLite uses a fixed, non-churning pool: max_overflow=0 means it is
     # EXACTLY pool_size connections, created lazily then reused forever
     # (recycle=-1, pre_ping off). No connection is ever created-then-destroyed,
     # so aiosqlite worker threads are never orphaned — the real fix for the
@@ -94,7 +99,8 @@ engine = create_async_engine(
     # HOLDS now short (v5.22.4 release-boundary commits), 30 is ample; a burst
     # beyond 30 concurrent DB ops waits briefly (pool_timeout) instead of
     # spawning leak-prone overflow connections.
-    pool_size=50,
+    # Keep SQLite's established cap; PostgreSQL uses a per-process budget.
+    pool_size=50 if _database_backend != "postgresql" else settings.postgres_pool_size,
     max_overflow=0,
     pool_timeout=10.0,
     pool_recycle=-1,
@@ -278,6 +284,15 @@ async def init_db():
     # was the only thing registering the table, autogenerate could not see it.
     # If you remove one of the two, remove THIS one, not the aggregation.
     from app.models import db_model_pricing  # noqa: F401
+
+    if engine.dialect.name == "postgresql":
+        async with engine.begin() as conn:
+            await init_postgres(conn)
+        await _seed_oauth_accounts()
+        logger.info("Database initialized")
+        return
+    if engine.dialect.name != "sqlite":
+        raise RuntimeError(f"Unsupported database dialect: {engine.dialect.name}")
 
     async with engine.begin() as conn:
         # v3.0.3: enable WAL + busy_timeout for SQLite. Without these,
@@ -593,50 +608,7 @@ async def init_db():
         # These are CREATE INDEX IF NOT EXISTS so reapplying is a no-op.
         # Without these, every authenticated request did a full scan of
         # api_keys, and activity-log queries scanned the full table.
-        for index_stmt in [
-            # Authenticated requests look up api_keys by key_hash on every call
-            "CREATE INDEX IF NOT EXISTS ix_api_keys_key_hash ON api_keys(key_hash)",
-            # Activity log: most queries are "recent events" or "recent events for provider X"
-            "CREATE INDEX IF NOT EXISTS ix_activity_log_created_at ON "
-            "activity_log(created_at DESC)",
-            "CREATE INDEX IF NOT EXISTS ix_activity_log_provider_id ON activity_log(provider_id)",
-            "CREATE INDEX IF NOT EXISTS ix_activity_log_severity ON activity_log(severity)",
-            # v3.0.35: per-key filter on /api/monitoring/activity (DevinGPT
-            # + operator ask 2026-05-01). Composite (api_key_id, created_at)
-            # covers the common "events for this key in last 1h" query.
-            "CREATE INDEX IF NOT EXISTS ix_activity_log_api_key_created ON "
-            "activity_log(api_key_id, created_at DESC)",
-            "CREATE INDEX IF NOT EXISTS ix_activity_log_event_type ON activity_log(event_type)",
-            # Provider metrics rollup queries are always (provider_id, bucket_ts)
-            "CREATE INDEX IF NOT EXISTS ix_provider_metrics_provider_bucket ON "
-            "provider_metrics(provider_id, bucket_ts DESC)",
-            # api_keys.last_used_at — used by activity rollup + key-usage UI
-            "CREATE INDEX IF NOT EXISTS ix_api_keys_last_used_at ON api_keys(last_used_at DESC)",
-            # v3.0 R1 — Run runtime hot paths
-            "CREATE INDEX IF NOT EXISTS ix_runs_status ON runs(status)",
-            "CREATE INDEX IF NOT EXISTS ix_runs_owner_node ON runs(owner_node_id)",
-            "CREATE INDEX IF NOT EXISTS ix_runs_deadline ON runs(deadline_ts)",
-            "CREATE UNIQUE INDEX IF NOT EXISTS ux_run_messages_seq ON run_messages(run_id, seq)",
-            "CREATE UNIQUE INDEX IF NOT EXISTS ux_run_events_seq ON run_events(run_id, seq)",
-            "CREATE INDEX IF NOT EXISTS ix_run_events_ts ON run_events(run_id, ts)",
-            "CREATE INDEX IF NOT EXISTS ix_run_idempotency_created_at ON "
-            "run_idempotency(created_at)",
-            # Hub team flag A: secondary index for the 24h-TTL prune sweep.
-            # Composite PK is (api_key_id, idempotency_key); prune walks by
-            # created_at across all api_keys, so an index on (created_at)
-            # alone (above) is the cheap right shape. Adding the leading-key
-            # variant here so a future "purge keys for tenant X" lookup is
-            # also indexed without a scan.
-            "CREATE INDEX IF NOT EXISTS ix_run_idempotency_key_created ON "
-            "run_idempotency(idempotency_key, created_at)",
-            # v5.0.0 — compliance audit indices.
-            "CREATE INDEX IF NOT EXISTS ix_compliance_events_api_key_created ON "
-            "compliance_events(api_key_id, created_at DESC)",
-            "CREATE INDEX IF NOT EXISTS ix_compliance_events_event_type ON "
-            "compliance_events(event_type)",
-            "CREATE INDEX IF NOT EXISTS ix_compliance_policy_changes_at ON "
-            "compliance_policy_changes(changed_at DESC)",
-        ]:
+        for index_stmt in GATEWAY_BOOTSTRAP_INDEXES:
             try:
                 await conn.exec_driver_sql(index_stmt)
             except Exception as e:
@@ -741,6 +713,12 @@ async def init_db():
             # Non-fatal — provider rows can be backfilled manually via PATCH.
             logger.warning(f"v5.0.0 owner_company backfill skipped: {type(e).__name__}: {e}")
 
+    await _seed_oauth_accounts()
+
+    logger.info("Database initialized")
+
+
+async def _seed_oauth_accounts():
     # v5.15.0 Phase 1 (#508) — seed provider_oauth_accounts from legacy
     # Provider rows. Idempotent: skips providers that already have any
     # child rows. Non-fatal on failure (Phase 1 doesn't gate dispatch on
@@ -754,8 +732,6 @@ async def init_db():
                 logger.info(f"v5.15.0 seed provider_oauth_accounts: {counts}")
     except Exception as e:
         logger.warning(f"v5.15.0 oauth_account_seeder skipped: {type(e).__name__}: {e}")
-
-    logger.info("Database initialized")
 
 
 async def get_db() -> AsyncSession:

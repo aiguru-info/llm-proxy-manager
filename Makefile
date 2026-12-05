@@ -1,5 +1,5 @@
 .PHONY: install dev test test-all lint format build up down-container logs shell \
-	migrate migrate-new secret-scan install-hooks verify-ci test-gateway-container
+	migrate migrate-new secret-scan install-hooks verify-ci test-gateway-container test-postgres-replicas
 
 install:
 	pip install -e ".[dev]"
@@ -12,6 +12,9 @@ test:
 
 test-gateway-container:
 	python3 tools/check_gateway_container.py --image "$(GATEWAY_IMAGE)"
+
+test-postgres-replicas:
+	python3 tests/replica_smoke/run.py --image "$(GATEWAY_IMAGE)"
 
 test-all:
 	pytest tests/ -v

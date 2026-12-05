@@ -282,16 +282,21 @@ async def get_effective_blocklist(db, api_key_id: str) -> set[str]:
     """
     if not api_key_id:
         return _get_system_blocklist()
+    from app.shared_postgres_settings import enabled as shared_settings_enabled
+
+    authoritative = shared_settings_enabled()
     now = time.monotonic()
     cached = _BLOCKLIST_CACHE.get(api_key_id)
-    if cached and cached[0] > now:
+    if not authoritative and cached and cached[0] > now:
         return cached[1]
     try:
         result = await db.execute(select(ApiKey.blocked_companies).where(ApiKey.id == api_key_id))
         row = result.scalar_one_or_none()
         per_key: set[str] = set()
         if row:
-            if isinstance(row, list):
+            if authoritative:
+                per_key = set(_coerce_list(row))
+            elif isinstance(row, list):
                 per_key = {str(x) for x in row if x}
             elif isinstance(row, str):
                 # JSON-string fallback (some sync paths persist as text)
@@ -304,10 +309,13 @@ async def get_effective_blocklist(db, api_key_id: str) -> set[str]:
                 except Exception:
                     pass
     except Exception:
+        if authoritative:
+            raise
         per_key = set()
     system = _get_system_blocklist()
     effective = per_key | system
-    _BLOCKLIST_CACHE[api_key_id] = (now + _CACHE_TTL_SEC, effective)
+    if not authoritative:
+        _BLOCKLIST_CACHE[api_key_id] = (now + _CACHE_TTL_SEC, effective)
     return effective
 
 
@@ -338,6 +346,18 @@ def _coerce_list(raw: Any) -> list[str]:
     string (some sync paths roundtrip through TEXT). Normalize to
     list[str].
     """
+    from app.shared_postgres_settings import enabled as shared_settings_enabled
+
+    if shared_settings_enabled():
+        if raw is None:
+            return []
+        if isinstance(raw, str):
+            import json
+
+            raw = json.loads(raw)
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+            raise ValueError("invalid per-key policy list")
+        return raw
     if raw is None:
         return []
     if isinstance(raw, list):
@@ -388,6 +408,10 @@ async def get_effective_policy(db, api_key_id: str | None) -> Policy:
                 per_key_block_models = tuple(_coerce_list(row[2]))
                 per_key_allow_models = tuple(_coerce_list(row[3]))
         except Exception:
+            from app.shared_postgres_settings import enabled as shared_settings_enabled
+
+            if shared_settings_enabled():
+                raise
             pass  # fail-open on DB error; the bare blocklist path still gates
 
     return Policy(

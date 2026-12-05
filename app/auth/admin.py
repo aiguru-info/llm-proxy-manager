@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import bcrypt as _bcrypt_lib
 from fastapi import HTTPException, Request
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import AsyncSessionLocal
@@ -186,9 +187,9 @@ async def require_any_user(request: Request) -> AdminUser:
 async def ensure_default_admin(db: AsyncSession):
     """Create default admin/admin on first boot if no users exist.
 
-    v5.0.22 — filter out tombstoned users (BUG-070). If the entire
-    user table has been soft-deleted, the operator should still be
-    able to log in via the regenerated default admin.
+    Tombstoned users are excluded from the active-user check. If a
+    tombstone already owns the admin username, preserve it and fail rather
+    than silently restore it or reset its password.
     """
     result = await db.execute(select(User).where(User.deleted_at.is_(None)))
     if result.first() is None:
@@ -199,5 +200,18 @@ async def ensure_default_admin(db: AsyncSession):
             role="admin",
         )
         db.add(admin)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            # Two gateways may both observe an empty database. Only suppress
+            # the conflict when the other transaction created a live admin.
+            # In particular, do not resurrect a tombstoned admin or reset its
+            # password: an unresolved conflict remains a startup error.
+            await db.rollback()
+            existing = await db.execute(
+                select(User).where(User.username == "admin", User.deleted_at.is_(None))
+            )
+            if existing.first() is None:
+                raise
+            return
         logger.warning("Created default admin user (admin/admin) — change immediately")

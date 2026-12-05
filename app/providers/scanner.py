@@ -97,7 +97,18 @@ async def _fetch_model_list(provider: Provider) -> list[str]:
                 return await _fetch_codex_oauth_models(provider)
             case "cohere":
                 return await _fetch_cohere_models(provider)
-            case "openai" | "compatible" | "grok" | "openrouter":
+            case (
+                "openai"
+                | "compatible"
+                | "openai-compatible"
+                | "custom"
+                | "vllm"
+                | "llamacpp"
+                | "lmstudio"
+                | "localai"
+                | "grok"
+                | "openrouter"
+            ):
                 return await _fetch_openai_models(provider)
             case "cursor-oauth":
                 return await _fetch_cursor_oauth_models(provider)
@@ -245,6 +256,9 @@ async def _fetch_cohere_models(provider: Provider) -> list[str]:
 
 
 async def _fetch_openai_models(provider: Provider) -> list[str]:
+    from app.routing.litellm_binding import _require_compatible_base
+
+    _require_compatible_base(provider)
     base = provider.base_url or "https://api.openai.com"
     if provider.provider_type == "grok":
         base = "https://api.x.ai"
@@ -254,9 +268,11 @@ async def _fetch_openai_models(provider: Provider) -> list[str]:
         # (litellm dispatches via the openrouter/ prefix), but the scanner
         # still needs a URL to hit for catalog discovery.
         base = "https://openrouter.ai/api"
+    base = base.rstrip("/")
+    models_url = f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.get(
-            f"{base.rstrip('/')}/v1/models",
+            models_url,
             headers={"Authorization": f"Bearer {provider.api_key}"},
         )
         resp.raise_for_status()
@@ -337,8 +353,11 @@ async def test_provider(provider: Provider) -> dict:
     if provider.provider_type == "grok-web":
         return await _test_grok_web(provider)
 
-    model = build_litellm_model(provider)
-    kwargs = build_litellm_kwargs(provider)
+    try:
+        model = build_litellm_model(provider)
+        kwargs = build_litellm_kwargs(provider)
+    except RuntimeError as exc:
+        return {"success": False, "error": str(exc), "model": None, "billing_error": False}
 
     # Pre-flight: catch the common "no API key configured" case before we hit
     # litellm and get a 600-char Python traceback back. Anthropic/OpenAI/Grok

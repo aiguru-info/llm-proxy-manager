@@ -25,6 +25,7 @@ from app.routing.circuit_breaker import is_available
 # call site keeps working unchanged.
 from app.routing.litellm_binding import (  # noqa: F401  (re-export)
     _O_SERIES,
+    OPENAI_COMPATIBLE_TYPES,
     PROVIDER_DEFAULT_MODELS,
     PROVIDER_TYPE_TO_LITELLM,
     _is_embedding_model,
@@ -257,7 +258,9 @@ async def _load_profile(db: AsyncSession, provider: Provider) -> CapabilityProfi
     return profile
 
 
-def failover_preserves_model(provider, requested_model: str | None) -> bool:
+def failover_preserves_model(
+    provider, requested_model: str | None, *, selected_cross_family: bool = False
+) -> bool:
     """True when a failover target can actually serve the caller's model.
 
     v5.22.22. The grok-web failover in messages.py / completions.py clears
@@ -283,6 +286,13 @@ def failover_preserves_model(provider, requested_model: str | None) -> bool:
     """
     if not requested_model:
         return False
+    if provider.provider_type in OPENAI_COMPATIBLE_TYPES or provider.provider_type in {
+        "mistral",
+        "groq",
+        "together",
+        "fireworks",
+    }:
+        return not selected_cross_family
     family = _model_family_provider_types(requested_model)
     if family is None:
         return True
@@ -483,6 +493,19 @@ async def select_provider(
         )
         providers = result.scalars().all()
 
+    # Skip invalid bindings before ranking, so an unconfigured provider cannot
+    # redirect traffic to a vendor or prevent a valid configured route.
+    routable = []
+    for candidate in providers:
+        try:
+            build_litellm_model(candidate, model_override)
+        except RuntimeError:
+            continue
+        routable.append(candidate)
+    providers = routable
+    if not providers:
+        raise RuntimeError("No providers have a valid type, endpoint and model configuration")
+
     # Pin to a specific provider when an alias demands it
     if pinned_provider_id:
         providers = [p for p in providers if p.id == pinned_provider_id]
@@ -676,7 +699,37 @@ async def select_provider(
     if model_override:
         family_types = _model_family_provider_types(model_override)
         if family_types is not None:
-            family_filtered = [p for p in available if p.provider_type in family_types]
+            native = [p for p in available if p.provider_type in family_types]
+            extras = [
+                p
+                for p in available
+                if p.provider_type in OPENAI_COMPATIBLE_TYPES
+                or p.provider_type in {"mistral", "groq", "together", "fireworks"}
+                and p not in native
+            ]
+            matched_extra_ids = set()
+            if extras:
+                from app.routing.canonical import matches_capability
+
+                rows = await db.execute(
+                    select(
+                        ModelCapability.provider_id,
+                        ModelCapability.model_id,
+                        ModelCapability.aliases,
+                    ).where(ModelCapability.provider_id.in_([p.id for p in extras]))
+                )
+                matched_extra_ids = {
+                    pid
+                    for pid, mid, aliases in rows.all()
+                    if matches_capability(model_override, mid, aliases or [])
+                }
+            family_filtered = native + [
+                p
+                for p in extras
+                if p.default_model == model_override
+                or p.id in matched_extra_ids
+                or (p.provider_type in OPENAI_COMPATIBLE_TYPES and not native)
+            ]
             if family_filtered:
                 available = family_filtered
             else:
@@ -756,6 +809,20 @@ async def select_provider(
                 available = _drop_own_dispatcher_types(available)
                 cross_family_fallback = True
                 cross_family_requested = model_override
+
+    # A cross-family fallback must have a configured default model; a
+    # caller-provided model alone cannot supply a safe substitute.
+    if cross_family_fallback:
+        fallback_candidates = []
+        for candidate in available:
+            try:
+                build_litellm_model(candidate)
+            except RuntimeError:
+                continue
+            fallback_candidates.append(candidate)
+        available = fallback_candidates
+        if not available:
+            raise RuntimeError("No provider has an explicit fallback model")
 
     # Load capability profiles
     profiles = [await _load_profile(db, p) for p in available]
@@ -912,16 +979,32 @@ async def select_provider(
             key=lambda t: (_COST_ORDER.get(t[0].cost_tier, 1), t[0].priority),
         )
         provider = provider_map[best_profile.provider_id]
-        litellm_model = build_litellm_model(provider, model_override)
+        effective_override = None if cross_family_fallback else model_override
+        if cross_family_fallback:
+            unmet = list(unmet) + ["model"]
+        litellm_model = build_litellm_model(provider, effective_override)
         litellm_kwargs = build_litellm_kwargs(provider)
         cap_header = build_capability_header(
             best_profile,
             unmet,
             False,
             False,
-            model_override=model_override or "",
+            model_override=effective_override or model_override or "",
             hint=hint,
         )
+        if cross_family_fallback and cross_family_requested:
+            cap_header = (
+                cap_header.replace("chosen-because=score", "chosen-because=cross-family-fallback")
+                + f", requested-model={cross_family_requested}, served-model={litellm_model}"
+            )
+        compliance_blocked = compliance_served = None
+        if cross_family_fallback and blocked_companies:
+            from app.compliance import model_family_to_company, provider_type_to_company
+
+            family_company = model_family_to_company(model_override)
+            if family_company and family_company in blocked_companies:
+                compliance_blocked = family_company
+                compliance_served = provider_type_to_company(provider.provider_type)
         return RouteResult(
             provider=provider,
             profile=best_profile,
@@ -934,6 +1017,16 @@ async def select_provider(
             capability_header=cap_header,
             native_thinking_params={},
             capability_skipped=capability_skipped,
+            cross_family_fallback=cross_family_fallback,
+            requested_model=cross_family_requested if cross_family_fallback else None,
+            served_model_native=(
+                provider.default_model or PROVIDER_DEFAULT_MODELS.get(provider.provider_type)
+                if cross_family_fallback
+                else None
+            ),
+            compliance_substituted=compliance_blocked is not None,
+            compliance_blocked_company=compliance_blocked,
+            compliance_served_company=compliance_served,
         )
 
     # v2.8.0 — model-slug sort-mode overrides bypass P2C/PeakEWMA selection
@@ -1110,7 +1203,11 @@ async def select_provider(
         capability_skipped=capability_skipped,
         cross_family_fallback=cross_family_fallback,
         requested_model=cross_family_requested if cross_family_fallback else None,
-        served_model_native=(provider.default_model if cross_family_fallback else None),
+        served_model_native=(
+            provider.default_model or PROVIDER_DEFAULT_MODELS.get(provider.provider_type)
+            if cross_family_fallback
+            else None
+        ),
         compliance_substituted=compliance_substituted,
         compliance_blocked_company=compliance_blocked,
         compliance_served_company=compliance_served,

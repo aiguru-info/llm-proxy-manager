@@ -73,6 +73,35 @@ and the backlogs; each ships behind M1/M2 gates with a test + measurable accepta
       serves Anthropic- and OpenAI-shaped requests end-to-end, auth/refresh unit
       coverage, encrypted token storage. Behind M1/M2 gates.
 
+## Portable deployment and horizontal scaling
+
+- [ ] Ship a vendor-neutral gateway that starts as an image-local, non-root identity on a
+  clean Docker host. Test a pinned release with fresh volumes, recreation with existing
+  data and a restore. Deployment must require zero service logins on each host.
+- [ ] Keep model integrations selectable by the operator. Exercise a local or other
+  non-Anthropic provider with no vendor CLI, native vendor credentials or vendor model
+  selected implicitly. Audit the generic provider/model fallback and preserve explicit
+  provider selections and supported wire formats.
+- [ ] Qualify PostgreSQL at one logical read/write endpoint, supplied by a managed service
+  or a separately operated PostgreSQL cluster. The driver is packaged. The candidate
+  bootstrap now handles fresh or current-schema-compatible PostgreSQL, serializes schema
+  creation and retains the SQLite bootstrap. A PostgreSQL 16 fixture passed fresh and
+  repeat bootstrap tests and a full application lifespan health request; this does not
+  qualify live traffic or replicas. Older or partial PostgreSQL schemas fail closed and
+  require a separate migration. Test upgrades, concurrent full application starts,
+  SQLite data import, backup/restore and failover on real PostgreSQL. Preserve keys and
+  audit data across migration.
+- [ ] Qualify interchangeable gateway replicas behind one load balancer. Independent
+  fixture QA observed settings-cache divergence between replicas after a settings update;
+  that separate issue remains open. Test shared authentication and encryption settings,
+  streaming and run ownership, rate and budget enforcement, and single execution of
+  scheduled work. Verify that the existing peer-sync
+  mechanism and a shared database cannot apply the same work twice. Measure total database
+  connections under the intended dozens-of-nodes load and replace a replica during traffic.
+- [ ] Keep SSH tunneling optional. If a deployment requires it, give a companion service
+  its own image-local identity and scoped keys. Verify normal proxy operation with the
+  companion absent. The site's existing emergency bastion has a separate owner and lifecycle.
+
 ## M4 — Integration & hardening
 End-to-end verification across nodes; reliability soak; security review of the compliance +
 auth + cluster surfaces (`security-reviewer`); dependency/supply-chain check.

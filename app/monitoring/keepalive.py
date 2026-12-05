@@ -296,21 +296,42 @@ async def _probe_one(provider: Provider) -> None:
             "keepalive.skipped_embedding_only provider=%s reason=%s", provider.id, skip_reason
         )
         return
-    model = chat_model or "gpt-4o-mini"
-    # Build litellm-shape model id from provider_type if no slash
-    if "/" not in model:
-        if provider.provider_type in ("anthropic",):
-            litellm_model = f"anthropic/{model}"
-        elif provider.provider_type in ("openai", "compatible"):
-            litellm_model = f"openai/{model}"
-        elif provider.provider_type in ("google", "vertex"):
-            litellm_model = f"gemini/{model}"
-        elif provider.provider_type == "grok":
-            litellm_model = f"xai/{model}"
+    from app.routing.litellm_binding import (
+        OPENAI_COMPATIBLE_TYPES,
+        PROVIDER_TYPE_TO_LITELLM,
+        build_litellm_model,
+    )
+
+    if (
+        provider.provider_type not in PROVIDER_TYPE_TO_LITELLM
+        or provider.provider_type in OPENAI_COMPATIBLE_TYPES
+        or provider.provider_type
+        in {"anthropic-direct", "mistral", "groq", "together", "fireworks"}
+    ):
+        try:
+            litellm_model = build_litellm_model(provider, model_override=chat_model)
+        except RuntimeError as exc:
+            logger.warning(
+                "keepalive.invalid_provider_binding provider=%s reason=%s", provider.id, exc
+            )
+            return
+        model = chat_model or provider.default_model
+    else:
+        model = chat_model or "gpt-4o-mini"
+        # Build litellm-shape model id from provider_type if no slash
+        if "/" not in model:
+            if provider.provider_type in ("anthropic",):
+                litellm_model = f"anthropic/{model}"
+            elif provider.provider_type in ("openai", "compatible"):
+                litellm_model = f"openai/{model}"
+            elif provider.provider_type in ("google", "vertex"):
+                litellm_model = f"gemini/{model}"
+            elif provider.provider_type == "grok":
+                litellm_model = f"xai/{model}"
+            else:
+                litellm_model = model
         else:
             litellm_model = model
-    else:
-        litellm_model = model
 
     prompt = f"Hi from {provider.name}"
     t0 = time.monotonic()

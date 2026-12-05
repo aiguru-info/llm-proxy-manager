@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = Field("sqlite+aiosqlite:////app/data/llmproxy.db", alias="DATABASE_URL")
+    # Per process, not per deployment. PostgreSQL pools have zero overflow.
+    postgres_pool_size: int = Field(5, ge=1, alias="POSTGRES_POOL_SIZE")
 
     # v3.10.2 (ARCH-A) — DB connection-pool checkout tracer. When True,
     # every pool checkout records an acquisition stack; the trace is

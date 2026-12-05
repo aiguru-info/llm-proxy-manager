@@ -3,6 +3,8 @@
 import sys
 import types
 
+import pytest
+
 # Stub heavy deps before app imports
 _stub = types.ModuleType("litellm")
 _stub.RateLimitError = type("RateLimitError", (Exception,), {})
@@ -62,7 +64,11 @@ class TestBuildLitellmModel:
         assert build_litellm_model(p) == "xai/grok-2"
 
     def test_compatible_uses_openai_prefix(self):
-        p = _FakeProvider(provider_type="compatible", default_model="llama-3.1-70b")
+        p = _FakeProvider(
+            provider_type="compatible",
+            default_model="llama-3.1-70b",
+            base_url="http://localhost:8000/v1",
+        )
         assert build_litellm_model(p) == "openai/llama-3.1-70b"
 
     def test_override_wins_over_default_model(self):
@@ -78,10 +84,10 @@ class TestBuildLitellmModel:
         p = _FakeProvider(provider_type="anthropic", default_model=None)
         assert build_litellm_model(p) == "anthropic/claude-sonnet-4-6"
 
-    def test_unknown_provider_type_defaults_to_openai_prefix(self):
+    def test_unknown_provider_type_is_rejected(self):
         p = _FakeProvider(provider_type="some-new-type", default_model="whatever")
-        # unknown → "openai" prefix, and the default for unknown is "gpt-4o"
-        assert build_litellm_model(p) == "openai/whatever"
+        with pytest.raises(RuntimeError, match="Unsupported provider type"):
+            build_litellm_model(p)
 
 
 class TestProviderMaps:
