@@ -1,6 +1,6 @@
 # Dashboard URL (2026-12-16)
 
-The primary and backup serve the dashboard and API at `/llm-proxy/`. The numbered path returns HTTP 410 Gone. The application container is still named `llm-proxy2`.
+The primary and backup serve the dashboard and API at `/llm-proxy/`. The old dashboard and admin paths return HTTP 410 Gone. Existing clients using `/llm-proxy2/v1/` reach the same authenticated API as `/llm-proxy/v1/` through an internal nginx rewrite. Clients should use `/llm-proxy/v1/` for new configurations. The application container is still named `llm-proxy2`.
 
 # ✅ Live now — 2026-11-20 (v5.22.68, both nodes)
 

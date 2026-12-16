@@ -230,6 +230,18 @@ class TestExistingServices:
             response = page.request.get(f"{origin.scheme}://{origin.netloc}{path}", max_redirects=0)
             assert response.status == 410
 
+    def test_legacy_inference_prefix_uses_gateway_auth(self, page: Page):
+        from urllib.parse import urlsplit
+
+        origin = urlsplit(BASE_URL)
+        for prefix in ("/llm-proxy", "/llm-proxy2"):
+            response = page.request.post(
+                f"{origin.scheme}://{origin.netloc}{prefix}/v1/chat/completions",
+                data={},
+                max_redirects=0,
+            )
+            assert response.status == 401
+
     def test_coordinator_hub_reachable(self, page: Page):
         """Coordinator hub still accessible."""
         resp = page.request.get(
