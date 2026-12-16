@@ -80,6 +80,14 @@ class _FakeRequest:
         self.base_url = "https://x/"
 
 
+def test_sso_default_and_custom_mounts():
+    request = _FakeRequest()
+    request.headers = {}
+    assert auth_sso._base_path(request) == "/llm-proxy"
+    request.headers = {"x-forwarded-prefix": "/custom-mount/"}
+    assert auth_sso._base_path(request) == "/custom-mount"
+
+
 class _FakeResponse:
     pass
 

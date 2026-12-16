@@ -89,6 +89,7 @@ function pathFromLocation(): string {
     "/settings",
     "/compliance",
     "/login",
+    "/reset-password",
   ];
   const route = KNOWN_ROUTES.find(route => path.endsWith(route));
   return route ? path.slice(0, -route.length) : path.replace(/\/index\.html$/, "");

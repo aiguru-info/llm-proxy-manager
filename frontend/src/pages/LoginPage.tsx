@@ -3,6 +3,7 @@ import { Navigate } from 'react-router-dom'
 import { Eye, EyeOff, Zap } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { authApi } from '@/api'
+import { getBasePath } from '@/lib/basePath'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 
@@ -179,7 +180,7 @@ export function LoginPage() {
                 <div className="h-px flex-1 bg-gray-800" />
               </div>
               <a
-                href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/api/auth/sso/start`}
+                href={`${getBasePath()}/api/auth/sso/start`}
                 className="flex items-center justify-center gap-2 w-full rounded-lg border border-gray-700 bg-gray-800 hover:bg-gray-750 px-4 py-2 text-sm font-medium text-gray-100 transition-colors"
               >
                 <svg className="h-4 w-4" viewBox="0 0 48 48" aria-hidden="true">

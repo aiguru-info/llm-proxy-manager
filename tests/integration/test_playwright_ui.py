@@ -77,6 +77,20 @@ def login(page: Page):
     raise last_err  # type: ignore[misc]
 
 
+def test_reset_and_sso_links_use_the_dashboard_mount(page):
+    page.route(
+        "**/api/auth/sso/config",
+        lambda route: route.fulfill(json={"enabled": True, "label": "Fixture SSO"}),
+    )
+    page.goto(f"{BASE_URL}/reset-password/")
+    back = page.get_by_role("link", name="Back to sign in")
+    assert back.evaluate("link => link.href") == f"{BASE_URL}/login"
+    back.click()
+    sso_link = page.get_by_role("link", name="Fixture SSO")
+    expect(sso_link).to_be_visible()
+    assert sso_link.evaluate("link => link.href") == f"{BASE_URL}/api/auth/sso/start"
+
+
 @pytest.mark.skipif(
     os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
     reason="Passphrase rotation requires a disposable gateway",
