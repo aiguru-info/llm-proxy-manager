@@ -2,6 +2,10 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.22.70 (unreleased)
+
+Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for the session check.
+
 ### v5.22.69 (unreleased)
 
 **Gateway runtime identity:** the image uses UID/GID 640:640 for `appuser`

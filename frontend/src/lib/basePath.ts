@@ -21,9 +21,7 @@ export function getBasePath(): string {
   // Cache after first call so we read the DOM once.
   if (typeof _cached === "string") return _cached;
 
-  // Prefer the path of the currently-executing module (most reliable —
-  // works even if the page navigated client-side and `<script src>`
-  // tags were re-arranged).
+  // An absolute bundle URL identifies the asset mount directly.
   try {
     const fromScripts = pathFromScriptSrc();
     if (fromScripts !== null) {
@@ -34,8 +32,7 @@ export function getBasePath(): string {
     /* fall through */
   }
 
-  // Fallback — derive from window.location.pathname by stripping known
-  // route segments. Useful during dev / SSR / unusual hosting.
+  // Relative bundles and the dev server use the dashboard route.
   _cached = pathFromLocation();
   return _cached;
 }
@@ -46,7 +43,11 @@ function pathFromScriptSrc(): string | null {
   if (typeof document === "undefined") return null;
   const scripts = Array.from(document.getElementsByTagName("script"));
   for (const s of scripts) {
-    const src = s.src || "";
+    // A relative bundle URL resolves against the current page. On a deep link
+    // it can say /admin/assets even though the app is mounted above /admin.
+    const raw = s.getAttribute("src");
+    if (!raw) continue;
+    const src = s.src;
     if (!src) continue;
     // Vite-built bundle scripts live at <prefix>/assets/index-XXX.js
     const idx = src.indexOf("/assets/");
@@ -57,7 +58,11 @@ function pathFromScriptSrc(): string | null {
       if (dirIdx <= 0) continue;
       // Trim any trailing slash; basename expects no trailing slash.
       const prefix = u.pathname.substring(0, dirIdx);
-      return prefix === "/" ? "" : prefix;
+      if (!raw.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+        const routePrefix = pathFromLocation();
+        if (prefix.startsWith(routePrefix + "/")) return routePrefix;
+      }
+      return prefix;
     } catch {
       continue;
     }
@@ -67,22 +72,9 @@ function pathFromScriptSrc(): string | null {
 
 function pathFromLocation(): string {
   if (typeof window === "undefined") return "";
-  const path = window.location.pathname;
-  // Heuristic: anything before the first known route segment is the prefix.
-  // The known SPA routes from App.tsx — keep in sync if you add new ones.
-  //
-  // v5.22.1 — order matters + segment-boundary matching. The old code
-  // used `path.indexOf(route)` which found `/login` inside
-  // `/llm-proxy2/admin/login` at position 18, mis-deriving the base as
-  // `/llm-proxy2/admin`. Then every API call posted to
-  // `/llm-proxy2/admin/api/auth/login` → 405 Method Not Allowed. The
-  // operator hit this when navigating to any /admin/* URL that also
-  // contained a segment matching KNOWN_ROUTES.
-  //
-  // Fix: require the match to be a whole PATH SEGMENT — the char
-  // before the match must be `/` AND the char after must be `/` or
-  // end-of-string. Longest routes listed first so `/admin/compliance`
-  // is checked before `/compliance`.
+  const path = window.location.pathname.replace(/\/+$/, "");
+  // Match the complete route suffix. A mount prefix can itself contain
+  // a route name, and /admin/compliance must match before /compliance.
   const KNOWN_ROUTES = [
     "/admin/compliance",
     "/admin/mcp",
@@ -98,22 +90,6 @@ function pathFromLocation(): string {
     "/compliance",
     "/login",
   ];
-  for (const route of KNOWN_ROUTES) {
-    let start = 0;
-    while (start <= path.length) {
-      const idx = path.indexOf(route, start);
-      if (idx < 0) break;
-      const after = idx + route.length;
-      // Require segment boundary: end-of-string or '/'
-      const boundaryOk = after === path.length || path[after] === "/";
-      if (boundaryOk) {
-        const prefix = path.substring(0, idx);
-        return prefix === "/" ? "" : prefix.replace(/\/$/, "");
-      }
-      start = idx + 1;
-    }
-  }
-  // No known route segment — assume the whole path is the prefix
-  // (minus trailing slash and any index.html).
-  return path.replace(/\/(index\.html)?$/, "");
+  const route = KNOWN_ROUTES.find(route => path.endsWith(route));
+  return route ? path.slice(0, -route.length) : path.replace(/\/index\.html$/, "");
 }

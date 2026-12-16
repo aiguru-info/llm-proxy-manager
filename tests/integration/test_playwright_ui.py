@@ -7,6 +7,7 @@ Run with:
     python -m pytest tests/integration/test_playwright_ui.py -v
 """
 
+import os
 import re
 import time
 
@@ -74,6 +75,103 @@ def login(page: Page):
             # transient: short backoff and retry once
             time.sleep(2)
     raise last_err  # type: ignore[misc]
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Passphrase rotation requires a disposable gateway",
+)
+class TestIntegrationPassphrase:
+    def open_page(self, page):
+        login(page)
+        page.get_by_role("link", name="AI Integration").click()
+        expect(page.get_by_role("button", name="Rotate")).to_be_visible()
+
+    def rotate(self, page):
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_response(
+            lambda r: r.url.endswith("/integration/rotate-passphrase")
+        ) as res:
+            page.get_by_role("button", name="Rotate").click()
+        return res.value.status
+
+    def test_rotation_keeps_login_and_proxy_key(self, page, mock_server, llm_headers):
+        self.open_page(page)
+        handoff_url = f"{BASE_URL}/api/admin/integration/dev-handoff"
+        chat_url = f"{BASE_URL}/v1/chat/completions"
+        request = {"model": "mock-gpt", "messages": [{"role": "user", "content": "hello"}]}
+
+        def check_proxy():
+            response = page.request.post(chat_url, headers=llm_headers, data=request)
+            assert response.status == 200
+            assert response.json()["choices"][0]["message"]["role"] == "assistant"
+
+        check_proxy()
+        previous = page.request.get(handoff_url).json()["passphrase"]
+        assert self.rotate(page) == 200
+        expect(page.get_by_role("button", name="Hide")).to_be_visible()
+        current = page.request.get(handoff_url).json()
+        # Compare as booleans to keep generated values out of failure diagnostics.
+        rotated = bool(current["passphrase"]) and current["passphrase"] != previous
+        matches = page.locator("main code.break-all").last.inner_text() == current["passphrase"]
+        assert rotated and matches
+        assert page.request.get(f"{BASE_URL}/api/auth/session").json()["authenticated"]
+        check_proxy()
+        page.reload()
+        expect(page.get_by_role("button", name="Reveal")).to_be_visible()
+        page.get_by_role("button", name="Reveal").click()
+        matches = page.locator("main code.break-all").last.inner_text() == current["passphrase"]
+        assert matches
+
+    def test_rotation_error_preserves_session_until_expiry(self, page):
+        self.open_page(page)
+        action = "**/api/admin/integration/rotate-passphrase"
+        page.route(action, lambda route: route.fulfill(status=500, json={"detail": "Save failed"}))
+        assert self.rotate(page) == 500
+        assert page.request.get(f"{BASE_URL}/api/auth/session").json()["authenticated"]
+        expect(page.get_by_text("Save failed", exact=True)).to_be_visible()
+        expect(page).to_have_url(f"{BASE_URL}/admin/integration")
+
+        page.unroute(action)
+        page.context.clear_cookies()
+        assert self.rotate(page) == 401
+        expect(page).to_have_url(f"{BASE_URL}/login")
+
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    def test_readable_content(self, page, theme):
+        page.add_init_script(f"localStorage.setItem('theme', '{theme}')")
+        self.open_page(page)
+        page.locator("main summary").click()
+        # Canvas resolves Tailwind's native OKLCH colors into sRGB, including alpha.
+        failures = page.locator("main").evaluate("""main => {
+            const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+            function luminance() {
+                const [r,g,b] = Array.from(c.getImageData(0,0,1,1).data, n => {
+                    const v = n/255;
+                    return v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+                });
+                return .2126*r + .7152*g + .0722*b;
+            }
+            function paint(color) { c.fillStyle = color; c.fillRect(0,0,1,1); }
+            const failures = [];
+            for (const el of main.querySelectorAll('*')) {
+                const hasText = Array.from(el.childNodes).some(
+                    n => n.nodeType === 3 && n.textContent.trim());
+                if (!hasText || !el.getClientRects().length || el.closest(':disabled')) continue;
+                const layers = [];
+                for (let n = el; n; n = n.parentElement) {
+                    layers.unshift(getComputedStyle(n).backgroundColor);
+                }
+                paint('white'); layers.forEach(paint);
+                const bg = luminance();
+                paint(getComputedStyle(el).color);
+                const fg = luminance();
+                const ratio = (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+                if (ratio < 4.5) failures.push([el.tagName, ratio.toFixed(2)]);
+            }
+            return failures;
+        }""")
+        assert failures == []
 
 
 # ── Existing services sanity checks ──────────────────────────────────────────
