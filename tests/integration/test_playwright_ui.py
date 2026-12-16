@@ -1,6 +1,6 @@
 """
 Playwright integration tests for llm-proxy v2 UI and API.
-Runs against the live deployment at https://www.voipguru.org/llm-proxy2/
+Runs against the live deployment at https://www.voipguru.org/llm-proxy/
 
 Run with:
     playwright install chromium

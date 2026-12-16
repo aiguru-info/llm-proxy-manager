@@ -30,8 +30,8 @@ Current version: **v5.22.70** (see [CHANGELOG.md](CHANGELOG.md))
 
 | Node | URL |
 |------|-----|
-| tmrwww01 | https://www.voipguru.org/llm-proxy2/ |
-| tmrwww02 | https://www2.voipguru.org/llm-proxy2/ |
+| tmrwww01 | https://www.voipguru.org/llm-proxy/ |
+| tmrwww02 | https://www2.voipguru.org/llm-proxy/ |
 
 **Default login on first boot**: `admin` / `admin` — change immediately after first login via the Users page.
 
@@ -40,7 +40,7 @@ Current version: **v5.22.70** (see [CHANGELOG.md](CHANGELOG.md))
 - **Backend**: Python 3.13, FastAPI, SQLite (aiosqlite, WAL mode), uvicorn
 - **Frontend**: React 19, TypeScript, Vite, TailwindCSS v4, TanStack Query v5
 - **Auth**: bcrypt passwords, HTTP-only session cookies, API key auth (`x-api-key` or `Authorization: Bearer`)
-- **Deployment**: Docker, served at `/llm-proxy2/` via nginx reverse proxy
+- **Deployment**: Docker, served at `/llm-proxy/` via nginx reverse proxy
 
 ## Deploying the gateway container
 
@@ -265,7 +265,7 @@ Add a grok.com web subscription (Lite / Premium) as a provider without an xAI AP
 Both nodes sync users + API keys + providers + system settings + run state via HMAC-authenticated `/cluster/sync` POST calls. SQLite uses **WAL mode** (v3.0.3) so concurrent writers don't lock the DB. Each node maintains independent provider configurations; spending caps are enforced cluster-wide via per-peer cost tracking.
 
 ```bash
-curl -b cookies.txt https://www.voipguru.org/llm-proxy2/cluster/status
+curl -b cookies.txt https://www.voipguru.org/llm-proxy/cluster/status
 ```
 
 ## Development
@@ -295,7 +295,7 @@ Per the project's docker rules — single container, never `down`:
 cd /home/dblagbro/docker
 sudo docker compose build llm-proxy2
 sudo docker compose up -d --force-recreate --no-deps llm-proxy2
-curl -s https://www.voipguru.org/llm-proxy2/health | jq
+curl -s https://www.voipguru.org/llm-proxy/health | jq
 ```
 
 ### Rolling-deploy caveat (v3.0.11+)
@@ -310,7 +310,7 @@ Provider rows now carry a `last_user_edit_at` timestamp set only by admin-facing
 | DB | JSON files | SQLite (async, WAL) |
 | Frontend | Server-rendered EJS | React 19 SPA |
 | Auth | express-session | HTTP-only cookies + bcrypt |
-| URL path | `/llmProxy/` | `/llm-proxy2/` |
+| URL path | `/llmProxy/` | `/llm-proxy/` |
 | Port (internal) | 3000 | 3000 |
 | Routing | priority + retry | LMRH semantic + circuit breaker + hedging + Run runtime |
 
