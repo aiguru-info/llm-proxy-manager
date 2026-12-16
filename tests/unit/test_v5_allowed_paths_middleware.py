@@ -41,6 +41,8 @@ def _stub_key(*, kid="key-1", allowed_paths=None, debug_echo=False):
 
 
 def test_normalize_strips_proxy_prefix():
+    assert _normalize_path("/llm-proxy/v1/messages") == "/v1/messages"
+    assert _normalize_path("/llm-proxy-extra/v1/messages") == "/llm-proxy-extra/v1/messages"
     assert _normalize_path("/llm-proxy2/v1/messages") == "/v1/messages"
     assert _normalize_path("/llm-proxy2-smoke/v1/messages") == "/v1/messages"
     assert _normalize_path("/v1/messages") == "/v1/messages"

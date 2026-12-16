@@ -279,7 +279,7 @@ function ClusterPeersPanel() {
                 />
                 <input
                   className="sm:col-span-6 px-2.5 py-1.5 text-sm rounded border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 font-mono"
-                  placeholder="https://node3.example.com/llm-proxy2"
+                  placeholder="https://node3.example.com/llm-proxy"
                   value={url}
                   onChange={e => setUrl(e.target.value)}
                 />

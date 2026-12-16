@@ -160,6 +160,7 @@ class TestRequestIsNonEnumerable:
         assert out == auth_api._RESET_GENERIC  # identical to the misses
         assert len(no_mail) == 1
         assert no_mail[0]["to"] == "dblagbro@voipguru.org"
+        assert "https://www.voipguru.org/llm-proxy/reset-password?token=" in no_mail[0]["html"]
 
     @pytest.mark.asyncio
     async def test_mail_failure_is_not_surfaced(self, monkeypatch):

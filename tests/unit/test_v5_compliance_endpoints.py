@@ -251,7 +251,8 @@ async def test_admin_events_json_shape():
 
 
 @pytest.mark.asyncio
-async def test_me_compliance_returns_effective_blocklist():
+@pytest.mark.parametrize("disclaimer", [None, "https://example.org/policy"])
+async def test_me_compliance_returns_effective_blocklist(monkeypatch, disclaimer):
     """v5.0.8 — endpoint takes (request, db) and resolves the key via
     Authorization/x-api-key header. Test simulates that by hashing the
     seeded key + setting the bearer header on a stub request. The
@@ -263,6 +264,9 @@ async def test_me_compliance_returns_effective_blocklist():
     from starlette.datastructures import Headers
 
     from app.compliance import generate_audit_id
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "compliance_disclaimer_url", disclaimer)
 
     Session = await _fresh_db()
     invalidate_blocklist_cache(None)
@@ -302,4 +306,4 @@ async def test_me_compliance_returns_effective_blocklist():
     assert result["per_key_blocked_companies"] == ["anthropic"]
     assert result["allowed_paths"] == ["/v1/chat/completions"]
     assert result["recent_451_count_24h"] == 1
-    assert result["compliance_disclaimer_url"].startswith("http")
+    assert result["compliance_disclaimer_url"] == disclaimer

@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/Input'
 /**
  * v5.22.7 — self-service password reset, step 2 (option B).
  *
- * Reached from the emailed link: /llm-proxy2/reset-password?token=...
+ * Reached from the emailed link: /llm-proxy/reset-password?token=...
  * The token is single-use and expires in 30 minutes; the server returns a
  * deliberately vague error for missing/used/expired so this page cannot be
  * used to probe which tokens ever existed.

@@ -3,7 +3,7 @@
 
 v5.22.38 — the integration suite is now self-contained: it boots a private
 throwaway instance (``LLMPROXY_TEST_EPHEMERAL=1``, see tests/_ephemeral.py)
-rather than pointing at ``https://www.voipguru.org/llm-proxy2``. That property
+rather than pointing at ``https://www.voipguru.org/llm-proxy``. That property
 is easy to lose one commit at a time, so it is asserted rather than trusted.
 
 A test that genuinely needs the shared nginx estate — the v1 proxy, the

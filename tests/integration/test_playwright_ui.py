@@ -1,12 +1,13 @@
 """
 Playwright integration tests for llm-proxy v2 UI and API.
-Runs against the live deployment at https://www.voipguru.org/llm-proxy2/
+Runs against the live deployment at https://www.voipguru.org/llm-proxy/
 
 Run with:
     playwright install chromium
     python -m pytest tests/integration/test_playwright_ui.py -v
 """
 
+import os
 import re
 import time
 
@@ -76,22 +77,160 @@ def login(page: Page):
     raise last_err  # type: ignore[misc]
 
 
+def test_reset_and_sso_links_use_the_dashboard_mount(page):
+    page.route(
+        "**/api/auth/sso/config",
+        lambda route: route.fulfill(json={"enabled": True, "label": "Fixture SSO"}),
+    )
+    page.goto(f"{BASE_URL}/reset-password/")
+    back = page.get_by_role("link", name="Back to sign in")
+    assert back.evaluate("link => link.href") == f"{BASE_URL}/login"
+    back.click()
+    sso_link = page.get_by_role("link", name="Fixture SSO")
+    expect(sso_link).to_be_visible()
+    assert sso_link.evaluate("link => link.href") == f"{BASE_URL}/api/auth/sso/start"
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Passphrase rotation requires a disposable gateway",
+)
+class TestIntegrationPassphrase:
+    def open_page(self, page):
+        login(page)
+        page.get_by_role("link", name="AI Integration").click()
+        expect(page.get_by_role("button", name="Rotate")).to_be_visible()
+
+    def rotate(self, page):
+        page.once("dialog", lambda dialog: dialog.accept())
+        with page.expect_response(
+            lambda r: r.url.endswith("/integration/rotate-passphrase")
+        ) as res:
+            page.get_by_role("button", name="Rotate").click()
+        return res.value.status
+
+    def test_login_from_integration_deep_link(self, page):
+        page.goto(f"{BASE_URL}/admin/integration")
+        expect(page).to_have_url(f"{BASE_URL}/login")
+        password = page.get_by_label("Password", exact=True)
+        page.get_by_label("Username", exact=True).fill(ADMIN_USER)
+        password.fill(ADMIN_PASS)
+        expect(password).to_have_attribute("type", "password")
+        show = page.get_by_role("button", name="Show password")
+        show.focus()
+        show.press("Space")
+        expect(password).to_have_attribute("type", "text")
+        page.get_by_role("button", name="Hide password").click()
+        expect(password).to_have_attribute("type", "password")
+
+        with page.expect_response(lambda r: r.url.endswith("/api/auth/login")) as login_response:
+            password.press("Enter")
+        response = login_response.value
+        assert (response.request.method, response.url, response.status) == (
+            "POST",
+            f"{BASE_URL}/api/auth/login",
+            200,
+        )
+        page.get_by_role("link", name="AI Integration").click()
+        expect(page.get_by_role("button", name="Rotate")).to_be_visible()
+
+    def test_rotation_keeps_login_and_proxy_key(self, page, mock_server, llm_headers):
+        self.open_page(page)
+        handoff_url = f"{BASE_URL}/api/admin/integration/dev-handoff"
+        chat_url = f"{BASE_URL}/v1/chat/completions"
+        request = {"model": "mock-gpt", "messages": [{"role": "user", "content": "hello"}]}
+
+        def check_proxy():
+            response = page.request.post(chat_url, headers=llm_headers, data=request)
+            assert response.status == 200
+            assert response.json()["choices"][0]["message"]["role"] == "assistant"
+
+        page.reload()
+        expect(page.get_by_role("button", name="Rotate")).to_be_visible()
+        assert page.request.get(f"{BASE_URL}/api/auth/session").json()["authenticated"]
+        check_proxy()
+        previous = page.request.get(handoff_url).json()["passphrase"]
+        assert self.rotate(page) == 200
+        expect(page.get_by_role("button", name="Hide")).to_be_visible()
+        current = page.request.get(handoff_url).json()
+        # Compare as booleans to keep generated values out of failure diagnostics.
+        rotated = bool(current["passphrase"]) and current["passphrase"] != previous
+        matches = page.locator("main code.break-all").last.inner_text() == current["passphrase"]
+        assert rotated and matches
+        assert page.request.get(f"{BASE_URL}/api/auth/session").json()["authenticated"]
+        check_proxy()
+        page.reload()
+        expect(page.get_by_role("button", name="Reveal")).to_be_visible()
+        page.get_by_role("button", name="Reveal").click()
+        matches = page.locator("main code.break-all").last.inner_text() == current["passphrase"]
+        assert matches
+
+    def test_rotation_error_preserves_session_until_expiry(self, page):
+        self.open_page(page)
+        action = "**/api/admin/integration/rotate-passphrase"
+        page.route(action, lambda route: route.fulfill(status=500, json={"detail": "Save failed"}))
+        assert self.rotate(page) == 500
+        assert page.request.get(f"{BASE_URL}/api/auth/session").json()["authenticated"]
+        expect(page.get_by_text("Save failed", exact=True)).to_be_visible()
+        expect(page).to_have_url(f"{BASE_URL}/admin/integration")
+
+        page.unroute(action)
+        page.context.clear_cookies()
+        assert self.rotate(page) == 401
+        expect(page).to_have_url(f"{BASE_URL}/login")
+
+    @pytest.mark.parametrize("theme", ["light", "dark"])
+    def test_readable_content(self, page, theme):
+        page.add_init_script(f"localStorage.setItem('theme', '{theme}')")
+        self.open_page(page)
+        page.locator("main summary").click()
+        # Canvas resolves Tailwind's native OKLCH colors into sRGB, including alpha.
+        failures = page.locator("main").evaluate("""main => {
+            const c = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+            function luminance() {
+                const [r,g,b] = Array.from(c.getImageData(0,0,1,1).data, n => {
+                    const v = n/255;
+                    return v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4;
+                });
+                return .2126*r + .7152*g + .0722*b;
+            }
+            function paint(color) { c.fillStyle = color; c.fillRect(0,0,1,1); }
+            const failures = [];
+            for (const el of main.querySelectorAll('*')) {
+                const hasText = Array.from(el.childNodes).some(
+                    n => n.nodeType === 3 && n.textContent.trim());
+                if (!hasText || !el.getClientRects().length || el.closest(':disabled')) continue;
+                const layers = [];
+                for (let n = el; n; n = n.parentElement) {
+                    layers.unshift(getComputedStyle(n).backgroundColor);
+                }
+                paint('white'); layers.forEach(paint);
+                const bg = luminance();
+                paint(getComputedStyle(el).color);
+                const fg = luminance();
+                const ratio = (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+                if (ratio < 4.5) failures.push([el.tagName, ratio.toFixed(2)]);
+            }
+            return failures;
+        }""")
+        assert failures == []
+
+
 # ── Existing services sanity checks ──────────────────────────────────────────
 
 
-# v5.22.38 — these three check OTHER applications on the shared nginx (the v1
-# proxy, the coordinator hub, paperless), not llm-proxy2. An ephemeral instance
-# cannot serve them, so they are marked rather than repointed: satisfying them
-# would mean standing up three unrelated apps.
+# These checks exercise routing on the shared deployment.
 @pytest.mark.shared_deployment
 class TestExistingServices:
-    def test_llm_proxy_v1_health(self, page: Page):
-        """v1 proxy still responds — no regression."""
-        resp = page.request.get("https://www.voipguru.org/llmProxy/health")
-        assert resp.status == 200
-        data = resp.json()
-        assert data["status"] == "ok"
-        assert data["version"].startswith("1.")
+    def test_retired_numbered_gateway_url(self, page: Page):
+        from urllib.parse import urlsplit
+
+        origin = urlsplit(BASE_URL)
+        for path in ("/llm-proxy2", "/llm-proxy2/health"):
+            response = page.request.get(
+                f"{origin.scheme}://{origin.netloc}{path}", max_redirects=0
+            )
+            assert response.status == 410
 
     def test_coordinator_hub_reachable(self, page: Page):
         """Coordinator hub still accessible."""

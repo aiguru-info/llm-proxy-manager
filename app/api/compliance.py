@@ -45,13 +45,12 @@ from app.compliance import (
     emit_event as emit_event,
 )
 from app.compliance.policy import get_custom_companies
+from app.config import settings
 from app.config_runtime import get_setting
 from app.models.database import get_db
 from app.models.db import ApiKey, ComplianceEvent, CompliancePolicyChange
 
 router = APIRouter(tags=["compliance"])
-
-_DISCLAIMER_URL = "https://www.voipguru.org/llm-proxy2/docs/compliance"
 
 # CSV columns required by spec §3.2 (exact order).
 _CSV_COLUMNS = [
@@ -623,7 +622,7 @@ async def me_compliance(
             "recent_substitutions_24h": int(subs_rs.scalar() or 0),
             "recent_451_count_24h": int(refusals_rs.scalar() or 0),
             "last_policy_change": last_change_payload,
-            "compliance_disclaimer_url": _DISCLAIMER_URL,
+            "compliance_disclaimer_url": settings.compliance_disclaimer_url,
             "policy_active_at": datetime.utcnow().isoformat() + "Z",
         }
 
@@ -676,6 +675,6 @@ async def me_compliance(
         "fleet_recent_substitutions_24h": int(subs_rs.scalar() or 0),
         "fleet_recent_451_count_24h": int(refusals_rs.scalar() or 0),
         "last_policy_change": last_change_payload,
-        "compliance_disclaimer_url": _DISCLAIMER_URL,
+        "compliance_disclaimer_url": settings.compliance_disclaimer_url,
         "policy_active_at": datetime.utcnow().isoformat() + "Z",
     }

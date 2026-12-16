@@ -47,16 +47,14 @@ _BYPASS_PREFIXES = (
 
 
 def _normalize_path(path: str) -> str:
-    """Strip the nginx ``/llm-proxy2`` prefix + trailing slash + collapse
+    """Strip the current or legacy deployment prefix + trailing slash + collapse
     double-slashes so the stored allowed_paths list compares cleanly
     regardless of deployment prefix."""
     if not path:
         return "/"
     p = path
-    # Match the longer "-smoke" suffix first so the bare prefix doesn't eat
-    # part of it.
-    for prefix in ("/llm-proxy2-smoke", "/llm-proxy2"):
-        if p.startswith(prefix):
+    for prefix in ("/llm-proxy", "/llm-proxy2", "/llm-proxy2-smoke"):
+        if p == prefix or p.startswith(prefix + "/"):
             p = p[len(prefix) :] or "/"
             break
     # Collapse double slashes

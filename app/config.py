@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import Field, HttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -436,6 +436,7 @@ class Settings(BaseSettings):
     # short-circuits, UA detector skipped). Flipping ON is the audit-trail
     # cutover event; the daily worker also runs the one-shot
     # caller_memory.source_company backfill on first activation.
+    compliance_disclaimer_url: HttpUrl | None = Field(None, alias="COMPLIANCE_DISCLAIMER_URL")
     compliance_enabled: bool = Field(False, alias="COMPLIANCE_ENABLED")
     # JSON-encoded list of company IDs to block for ALL keys on this
     # deployment (e.g. ["anthropic"]). Unioned with each ApiKey's

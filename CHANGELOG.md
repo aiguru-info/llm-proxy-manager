@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.22.70 (unreleased)
+
+Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for session checks and sign-in requests. The sign-in form includes a keyboard-accessible show/hide password button.
+
+Password-reset emails and SSO redirects now default to `/llm-proxy/`. The dashboard uses its active mount for the SSO link and the displayed MCP endpoint.
+
 ### v5.22.69 (unreleased)
 
 **Gateway runtime identity:** the image uses UID/GID 640:640 for `appuser`
