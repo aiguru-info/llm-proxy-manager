@@ -95,6 +95,31 @@ class TestIntegrationPassphrase:
             page.get_by_role("button", name="Rotate").click()
         return res.value.status
 
+    def test_login_from_integration_deep_link(self, page):
+        page.goto(f"{BASE_URL}/admin/integration")
+        expect(page).to_have_url(f"{BASE_URL}/login")
+        password = page.get_by_label("Password", exact=True)
+        page.get_by_label("Username", exact=True).fill(ADMIN_USER)
+        password.fill(ADMIN_PASS)
+        expect(password).to_have_attribute("type", "password")
+        show = page.get_by_role("button", name="Show password")
+        show.focus()
+        show.press("Space")
+        expect(password).to_have_attribute("type", "text")
+        page.get_by_role("button", name="Hide password").click()
+        expect(password).to_have_attribute("type", "password")
+
+        with page.expect_response(lambda r: r.url.endswith("/api/auth/login")) as login_response:
+            password.press("Enter")
+        response = login_response.value
+        assert (response.request.method, response.url, response.status) == (
+            "POST",
+            f"{BASE_URL}/api/auth/login",
+            200,
+        )
+        page.get_by_role("link", name="AI Integration").click()
+        expect(page.get_by_role("button", name="Rotate")).to_be_visible()
+
     def test_rotation_keeps_login_and_proxy_key(self, page, mock_server, llm_headers):
         self.open_page(page)
         handoff_url = f"{BASE_URL}/api/admin/integration/dev-handoff"
@@ -106,6 +131,9 @@ class TestIntegrationPassphrase:
             assert response.status == 200
             assert response.json()["choices"][0]["message"]["role"] == "assistant"
 
+        page.reload()
+        expect(page.get_by_role("button", name="Rotate")).to_be_visible()
+        assert page.request.get(f"{BASE_URL}/api/auth/session").json()["authenticated"]
         check_proxy()
         previous = page.request.get(handoff_url).json()["passphrase"]
         assert self.rotate(page) == 200

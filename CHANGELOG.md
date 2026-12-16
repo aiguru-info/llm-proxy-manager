@@ -4,7 +4,7 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 ### v5.22.70 (unreleased)
 
-Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for the session check.
+Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for session checks and sign-in requests. The sign-in form includes a keyboard-accessible show/hide password button.
 
 ### v5.22.69 (unreleased)
 

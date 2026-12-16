@@ -1,6 +1,6 @@
 # ✅ Live now — 2026-11-20 (v5.22.68, both nodes)
 
-- **v5.22.70 candidate:** repairs AI Integration rotation, dashboard session checks and page contrast.
+- **v5.22.70 candidate:** repairs AI Integration rotation, dashboard sign-in after a nested page reload, and page contrast. The login form includes a password visibility control.
 - **v5.22.69:** UID/GID 640:640 candidate under preparation; not deployed.
   See `docs/service-uid-migration.md` for the general migration procedure;
   environment-specific rehearsal and backup evidence is maintained privately.
