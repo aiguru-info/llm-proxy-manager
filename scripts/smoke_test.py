@@ -6,7 +6,7 @@ Wave-1 feature end-to-end. Prints PASS/FAIL/SKIP per check and exits 0 only
 if all required checks pass.
 
 Usage:
-    python3 scripts/smoke_test.py --url https://www.voipguru.org/llm-proxy2 \\
+    python3 scripts/smoke_test.py --url https://www.voipguru.org/llm-proxy \\
         --admin-user dblagbro --admin-pass '***'
 
 The script logs in as admin, creates a temporary smoke-test API key with
@@ -145,7 +145,7 @@ def t_health(f: Fixtures) -> str:
     r = httpx.get(f.url("/health"), timeout=f.timeout)
     assert r.status_code == 200, f"status {r.status_code}"
     data = r.json()
-    # /health is served by cluster.py (healthy/degraded) at /llm-proxy2/health;
+    # /health is served by cluster.py (healthy/degraded) at /llm-proxy/health;
     # the simple main.py handler returns "ok" (only reachable without nginx)
     assert data["status"] in ("ok", "healthy", "degraded"), f"unexpected status {data.get('status')}"
     assert "version" in data, "no version"
@@ -415,7 +415,7 @@ ALL_TESTS: list[tuple[str, Callable, bool]] = [
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default=os.getenv("SMOKE_URL", "https://www.voipguru.org/llm-proxy2"))
+    ap.add_argument("--url", default=os.getenv("SMOKE_URL", "https://www.voipguru.org/llm-proxy"))
     ap.add_argument("--admin-user", default=os.getenv("SMOKE_USER", "dblagbro"))
     ap.add_argument("--admin-pass", default=os.getenv("SMOKE_PASS", ""))
     ap.add_argument("--timeout", type=float, default=30.0)

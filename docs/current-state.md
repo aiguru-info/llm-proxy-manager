@@ -1,5 +1,10 @@
+# Dashboard URL (2026-12-16)
+
+The primary and backup serve the dashboard and API at `/llm-proxy/`. The old dashboard and admin paths return HTTP 410 Gone. Existing clients using `/llm-proxy2/v1/` reach the same authenticated API as `/llm-proxy/v1/` through an internal nginx rewrite. Clients should use `/llm-proxy/v1/` for new configurations. The application container is still named `llm-proxy2`.
+
 # ✅ Live now — 2026-11-20 (v5.22.68, both nodes)
 
+- **v5.22.70 candidate:** repairs AI Integration rotation, dashboard sign-in after a nested page reload, and page contrast. The login form includes a password visibility control.
 - **v5.22.69:** UID/GID 640:640 candidate under preparation; not deployed.
   See `docs/service-uid-migration.md` for the general migration procedure;
   environment-specific rehearsal and backup evidence is maintained privately.
@@ -193,8 +198,8 @@ there.
 
 ## Resume commands
 - Orient: read `AGENTS.md` + this file; `git -C /mnt/s/code/llm-proxy-v2 status -sb`.
-- Health (per node): `curl -s https://www.voipguru.org/llm-proxy2/health` and
-  `https://www2.voipguru.org/llm-proxy2/health`; check `status`, `version`, `healthyProviders`.
+- Health (per node): `curl -s https://www.voipguru.org/llm-proxy/health` and
+  `https://www2.voipguru.org/llm-proxy/health`; check `status`, `version`, `healthyProviders`.
 - Stage + build (tmrwww01): `/home/dblagbro/docker/scripts/stage-build.sh llm-proxy-v2 --build`
 - Deploy (per node, needs approval): `cd /home/dblagbro/docker && sudo docker compose up -d --force-recreate --no-deps llm-proxy2 && sudo docker exec nginx nginx -s reload`
 - Pool trace: `sudo docker kill --signal=SIGUSR2 llm-proxy2` then `docker logs --since 8s llm-proxy2`.

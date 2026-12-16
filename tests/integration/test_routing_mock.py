@@ -166,6 +166,22 @@ class TestOpenAINonStream:
         assert "hello" in r.json()["choices"][0]["message"]["content"].lower()
 
 
+def test_responses_wire_length_matches_translated_body(only_mock_routing, mock_ctl, llm_headers):
+    text = "Hello, 世界"
+    mock_ctl.queue(type="text", content=text)
+    response = requests.post(
+        f"{BASE_URL}/v1/responses",
+        headers={**llm_headers, "Accept-Encoding": "identity"},
+        json={"model": "mock-gpt", "input": "Say hello"},
+        timeout=30,
+    )
+    assert response.status_code == 200
+    assert int(response.headers["Content-Length"]) == len(response.content)
+    body = response.json()
+    assert body["object"] == "response"
+    assert body["output"][0]["content"][0]["text"] == text
+
+
 # ── OpenAI /v1/chat/completions — streaming ───────────────────────────────────
 
 

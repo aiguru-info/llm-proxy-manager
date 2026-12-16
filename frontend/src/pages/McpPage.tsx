@@ -13,6 +13,7 @@
  */
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
+import { getBasePath } from '@/lib/basePath'
 
 type ToolLive = { name: string; description: string }
 type CallsByTool = { tool_name: string; count: number; errors: number }
@@ -59,7 +60,7 @@ export function McpPage() {
           MCP — Model Context Protocol
         </h1>
         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          Aggregation endpoint: <code className="bg-gray-100 dark:bg-gray-800 px-1 py-0.5 rounded">/llm-proxy2/mcp/</code>
+          Aggregation endpoint: <code className="bg-gray-100 dark:bg-gray-800 px-1 py-0.5 rounded">{getBasePath()}/mcp/</code>
         </p>
       </div>
 

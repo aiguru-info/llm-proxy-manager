@@ -118,16 +118,11 @@ async def rotate_passphrase(
     db: AsyncSession = Depends(get_db),
     _user: AdminUser = Depends(require_admin),
 ):
-    """Generate a new passphrase, persist via the existing settings
-    path (so it cluster-syncs), and return the plaintext ONCE.
-
-    The operator clicks 'Rotate' in the UI; the new value renders in a
-    modal with a copy button. Closing the modal forgets the plaintext;
-    re-rotation is the only way to recover a lost passphrase."""
+    """Save a new integration credential and return it to the signed-in admin."""
     new_pass = "integ-" + secrets.token_urlsafe(24)
     from app import config_runtime
 
-    await config_runtime.persist(db, {"integration_passphrase": new_pass})
+    await config_runtime.save(db, {"integration_passphrase": new_pass})
     logger.info("integration.passphrase_rotated by %s", _user.username)
     return {"passphrase": new_pass, "rotated_by": _user.username}
 

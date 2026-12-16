@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router-dom'
-import { Zap } from 'lucide-react'
+import { Eye, EyeOff, Zap } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { authApi } from '@/api'
+import { getBasePath } from '@/lib/basePath'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 
@@ -10,6 +11,7 @@ export function LoginPage() {
   const { user, login } = useAuth()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   // v5.22.7 — "Forgot password?" panel. The request endpoint deliberately
@@ -135,14 +137,25 @@ export function LoginPage() {
               autoComplete="username"
               required
             />
-            <Input
-              label="Password"
-              type="password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
+            <div className="relative">
+              <Input
+                label="Password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                autoComplete="current-password"
+                className="pr-12"
+                required
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword(visible => !visible)}
+                className="absolute bottom-px right-px flex h-9 w-10 items-center justify-center rounded-md text-gray-700 dark:text-gray-200 focus-visible:outline-2 focus-visible:outline-indigo-500"
+              >
+                {showPassword ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
+              </button>
+            </div>
             {(error || ssoError) && (
               <p className="text-sm text-red-400 bg-red-900/20 border border-red-800 rounded-lg px-3 py-2">
                 {error || SSO_ERRORS[ssoError || ''] || 'Sign-in failed.'}
@@ -153,7 +166,7 @@ export function LoginPage() {
             </Button>
             <button
               type="button"
-              onClick={() => { setMode('forgot'); setError('') }}
+              onClick={() => { setShowPassword(false); setMode('forgot'); setError('') }}
               className="text-sm text-indigo-400 hover:text-indigo-300"
             >
               Forgot password?
@@ -167,7 +180,7 @@ export function LoginPage() {
                 <div className="h-px flex-1 bg-gray-800" />
               </div>
               <a
-                href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/api/auth/sso/start`}
+                href={`${getBasePath()}/api/auth/sso/start`}
                 className="flex items-center justify-center gap-2 w-full rounded-lg border border-gray-700 bg-gray-800 hover:bg-gray-750 px-4 py-2 text-sm font-medium text-gray-100 transition-colors"
               >
                 <svg className="h-4 w-4" viewBox="0 0 48 48" aria-hidden="true">

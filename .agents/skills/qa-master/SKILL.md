@@ -10,7 +10,7 @@ the `qa-engineer` agent for context isolation on large passes.
 - **Unit/regression:** `pytest tests/unit -q` — separate NEW regressions from `tests/known_failures.txt`.
 - **Integration/API:** wire-format correctness for Anthropic (`/v1/messages`) and OpenAI
   (`/v1/chat/completions`, `/v1/responses`) shapes; provider routing/failover; empty-completion guards.
-- **Playwright UI:** `tests/integration/test_playwright_ui.py` against the live `/llm-proxy2/`.
+- **Playwright UI:** `tests/integration/test_playwright_ui.py` against the live `/llm-proxy/`.
 - **Reliability/perf:** DB pool + thread behavior under load, `/health` latency, streaming (SSE) lifetime
   (a known leak class — see `architecture.md` "DB pool leak diagnostic path" + `docs/recovery/`).
 - **Security-adjacent:** authz on admin/cluster endpoints, secret non-leakage (→ `security-reviewer`).

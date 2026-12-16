@@ -717,7 +717,7 @@ before they expire.
                                          /api/auth/me — operator's
                                          llmproxy_session cookie required)
 /grok-bridge-auth-check → llm-proxy2:3000/api/auth/me  (internal; subrequest)
-@bridge_unauthorized    → 302 /llm-proxy2/?bridge_login_required=1
+@bridge_unauthorized    → 302 /llm-proxy/?bridge_login_required=1
 ```
 
 **Sidecar topology — there is exactly ONE grok-bridge in the fleet.**
@@ -818,7 +818,7 @@ app/api/lmrh_v2.py              5 endpoints + per-key sliding-window rate
                                   (default False — endpoints return 404
                                   when off).
 
-  Endpoints (all under /llm-proxy2/):
+  Endpoints (all under /llm-proxy/):
     GET /.well-known/lmrh-config    public; protocol metadata + endpoint
                                       discovery (RFC 8615)
     GET /lmrh/providers             auth; live snapshot, key-scoped,

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation } from '@tanstack/react-query'
 import { Copy, RefreshCw, Eye, EyeOff, Check } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -20,7 +20,6 @@ import { integrationApi } from '@/api'
  */
 export function IntegrationPage() {
   const toastApi = useToast()
-  const qc = useQueryClient()
   const [revealed, setRevealed] = useState(false)
   const [copiedKind, setCopiedKind] = useState<string | null>(null)
   const [newlyRotated, setNewlyRotated] = useState<string | null>(null)
@@ -30,15 +29,22 @@ export function IntegrationPage() {
     queryFn: integrationApi.devHandoff,
   })
 
+  async function refreshHandoff(expectedPassphrase?: string) {
+    const result = await refetch()
+    if (result.isSuccess && (!expectedPassphrase || result.data.passphrase === expectedPassphrase)) {
+      setNewlyRotated(null)
+    }
+  }
+
   const rotateMut = useMutation({
     mutationFn: integrationApi.rotatePassphrase,
-    onSuccess: (resp) => {
-      toastApi.success('Passphrase rotated. Copy it now — re-rotation is the only recovery.')
+    onSuccess: async (resp) => {
+      toastApi.success('Integration passphrase rotated.')
       setNewlyRotated(resp.passphrase)
       setRevealed(true)
-      qc.invalidateQueries({ queryKey: ['integration', 'dev-handoff'] })
+      await refreshHandoff(resp.passphrase)
     },
-    onError: (err: any) => toastApi.error(String(err?.message ?? err)),
+    onError: (err) => toastApi.error(err.message),
   })
 
   function copy(text: string, kind: string) {
@@ -53,18 +59,18 @@ export function IntegrationPage() {
   }
 
   if (isLoading) {
-    return <div className="p-6">Loading…</div>
+    return <div className="p-6 text-gray-900 dark:text-gray-100">Loading…</div>
   }
 
   if (!data) {
-    return <div className="p-6 text-red-600">Failed to load integration config.</div>
+    return <div className="p-6 text-red-800 dark:text-red-200">Failed to load integration config.</div>
   }
 
   const displayPassphrase = newlyRotated ?? data.passphrase
   const isPassphraseSet = displayPassphrase && !displayPassphrase.startsWith('(NOT SET')
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl">
+    <div className="p-6 space-y-6 max-w-5xl text-gray-900 dark:text-gray-100">
       <div>
         <h1 className="text-2xl font-semibold mb-2">AI Integration</h1>
         <p className="text-sm text-gray-700 dark:text-gray-200 max-w-3xl">
@@ -126,7 +132,7 @@ export function IntegrationPage() {
           <div className="flex items-center gap-2">
             <code
               className={`flex-1 px-3 py-2 rounded bg-gray-100 dark:bg-gray-800 font-mono text-sm break-all ${
-                !isPassphraseSet ? 'text-red-600' : ''
+                !isPassphraseSet ? 'text-red-800 dark:text-red-200' : ''
               }`}
             >
               {revealed
@@ -163,9 +169,9 @@ export function IntegrationPage() {
               <span className="ml-1">Rotate</span>
             </Button>
           </div>
-          {newlyRotated && (
+          {rotateMut.isSuccess && (
             <div className="text-xs px-3 py-2 rounded bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-900">
-              ⚠ Just rotated. Copy the new value now — closing this page or re-fetching forgets the plaintext (the masked stored value remains in the DB and a future re-rotation is the only way to recover a lost one).
+              Update integrating clients with the new passphrase. You can reveal it again on this page.
             </div>
           )}
           {!isPassphraseSet && (
@@ -209,17 +215,17 @@ export function IntegrationPage() {
           <div className="flex gap-2">
             <Button
               onClick={() => copy(data.markdown, 'handoff')}
-              disabled={!isPassphraseSet}
+              disabled={!isPassphraseSet || displayPassphrase !== data.passphrase}
             >
               {copiedKind === 'handoff' ? <Check className="h-4 w-4 mr-1" /> : <Copy className="h-4 w-4 mr-1" />}
               Copy markdown
             </Button>
-            <Button variant="secondary" onClick={() => refetch()}>
+            <Button variant="secondary" disabled={rotateMut.isPending} onClick={() => refreshHandoff()}>
               <RefreshCw className="h-4 w-4 mr-1" />
               Refresh
             </Button>
           </div>
-          <details className="text-xs text-gray-800 dark:text-gray-100">
+          <details hidden={displayPassphrase !== data.passphrase} className="text-xs text-gray-800 dark:text-gray-100">
             <summary className="cursor-pointer">Preview ({data.markdown.length} chars)</summary>
             <pre className="mt-2 p-3 rounded bg-gray-50 dark:bg-gray-900 overflow-x-auto whitespace-pre-wrap max-h-64">
               {data.markdown.slice(0, 800)}
