@@ -363,6 +363,8 @@ async def responses(
         cc_json = _json.loads(cc_response.body)
         translated = _translate_response(cc_json)
         out_headers = dict(cc_response.headers)
+        # JSONResponse computes the wire length of the translated body.
+        out_headers.pop("content-length", None)
         # v5.14.1 — also fire hooks under handler_id="responses". The
         # inner completions.py call already fired with id "completions";
         # rerunning here lets hub-side hooks that key on the caller-
