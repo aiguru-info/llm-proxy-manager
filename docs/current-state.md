@@ -4,6 +4,7 @@ The primary and backup serve the dashboard and API at `/llm-proxy/`. The old das
 
 # ✅ Live now — 2026-11-20 (v5.22.68, both nodes)
 
+- **Dashboard rollout:** The first 5.22.70 backup trial rolled back when a direct POST to `/admin/api/auth/login` returned 405. A follow-up candidate forwards this legacy request to the canonical login endpoint.
 - **v5.22.70 candidate:** repairs AI Integration rotation, dashboard sign-in after a nested page reload, and page contrast. The login form includes a password visibility control.
 - **v5.22.69:** UID/GID 640:640 candidate under preparation; not deployed.
   See `docs/service-uid-migration.md` for the general migration procedure;

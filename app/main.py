@@ -12,7 +12,7 @@ import structlog
 from fastapi import FastAPI, HTTPException, Request
 from fastapi import Request as _LmrhRequest
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from starlette.requests import ClientDisconnect as _ClientDisconnect
@@ -1051,6 +1051,13 @@ def _confined_static_file(rel_path: str) -> str | None:
     return target if os.path.isfile(target) else None
 
 
+@app.post("/admin/api/auth/login", include_in_schema=False)
+async def legacy_nested_login_post():
+    # Older dashboards resolved the login URL relative to /admin/. Keep the
+    # public mount and let the canonical endpoint handle the original POST.
+    return RedirectResponse("../../../api/auth/login", status_code=307)
+
+
 if os.path.isdir(_assets_dir):
     app.mount("/assets", StaticFiles(directory=_assets_dir), name="assets")
 
@@ -1127,8 +1134,6 @@ if os.path.isdir(_static_dir):
         # Allowed on the login form. Relative redirect (`../login`)
         # preserves whatever URL prefix the browser was on.
         if full_path == "admin/login" or full_path == "admin/login/":
-            from fastapi.responses import RedirectResponse
-
             return RedirectResponse("../login", status_code=302)
         # v5.8.2 — deep-route asset rescue. The bundle (Vite ``base: './'``)
         # emits ``./assets/X`` so a single build serves multiple URL
