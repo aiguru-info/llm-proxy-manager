@@ -227,9 +227,7 @@ class TestExistingServices:
 
         origin = urlsplit(BASE_URL)
         for path in ("/llm-proxy2", "/llm-proxy2/health"):
-            response = page.request.get(
-                f"{origin.scheme}://{origin.netloc}{path}", max_redirects=0
-            )
+            response = page.request.get(f"{origin.scheme}://{origin.netloc}{path}", max_redirects=0)
             assert response.status == 410
 
     def test_coordinator_hub_reachable(self, page: Page):
