@@ -6,6 +6,8 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for session checks and sign-in requests. The sign-in form includes a keyboard-accessible show/hide password button.
 
+Older dashboard clients posting to `/admin/api/auth/login` receive a same-origin HTTP 307 to the canonical login endpoint, preserving the POST body and deployment prefix.
+
 Password-reset emails and SSO redirects now default to `/llm-proxy/`. The dashboard uses its active mount for the SSO link and the displayed MCP endpoint.
 
 Non-streaming `/v1/responses` replies now report the byte length of the translated response so HTTP clients can read the complete JSON body.
