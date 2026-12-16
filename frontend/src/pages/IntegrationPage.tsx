@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useQuery, useMutation } from '@tanstack/react-query'
 import { Copy, RefreshCw, Eye, EyeOff, Check } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -20,7 +20,6 @@ import { integrationApi } from '@/api'
  */
 export function IntegrationPage() {
   const toastApi = useToast()
-  const qc = useQueryClient()
   const [revealed, setRevealed] = useState(false)
   const [copiedKind, setCopiedKind] = useState<string | null>(null)
   const [newlyRotated, setNewlyRotated] = useState<string | null>(null)
@@ -30,20 +29,22 @@ export function IntegrationPage() {
     queryFn: integrationApi.devHandoff,
   })
 
-  // Once the refreshed handoff includes the rotation, follow the server on later refreshes.
-  useEffect(() => {
-    if (newlyRotated && data?.passphrase === newlyRotated) setNewlyRotated(null)
-  }, [data?.passphrase, newlyRotated])
+  async function refreshHandoff(expectedPassphrase?: string) {
+    const result = await refetch()
+    if (result.isSuccess && (!expectedPassphrase || result.data.passphrase === expectedPassphrase)) {
+      setNewlyRotated(null)
+    }
+  }
 
   const rotateMut = useMutation({
     mutationFn: integrationApi.rotatePassphrase,
-    onSuccess: (resp) => {
+    onSuccess: async (resp) => {
       toastApi.success('Integration passphrase rotated.')
       setNewlyRotated(resp.passphrase)
       setRevealed(true)
-      qc.invalidateQueries({ queryKey: ['integration', 'dev-handoff'] })
+      await refreshHandoff(resp.passphrase)
     },
-    onError: (err: any) => toastApi.error(String(err?.message ?? err)),
+    onError: (err) => toastApi.error(err.message),
   })
 
   function copy(text: string, kind: string) {
@@ -219,7 +220,7 @@ export function IntegrationPage() {
               {copiedKind === 'handoff' ? <Check className="h-4 w-4 mr-1" /> : <Copy className="h-4 w-4 mr-1" />}
               Copy markdown
             </Button>
-            <Button variant="secondary" onClick={() => refetch()}>
+            <Button variant="secondary" disabled={rotateMut.isPending} onClick={() => refreshHandoff()}>
               <RefreshCw className="h-4 w-4 mr-1" />
               Refresh
             </Button>
