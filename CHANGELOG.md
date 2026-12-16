@@ -8,6 +8,8 @@ Fixed AI Integration passphrase rotation and text contrast. Reloading a nested a
 
 Password-reset emails and SSO redirects now default to `/llm-proxy/`. The dashboard uses its active mount for the SSO link and the displayed MCP endpoint.
 
+Non-streaming `/v1/responses` replies now report the byte length of the translated response so HTTP clients can read the complete JSON body.
+
 ### v5.22.69 (unreleased)
 
 **Gateway runtime identity:** the image uses UID/GID 640:640 for `appuser`
