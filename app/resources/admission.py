@@ -142,7 +142,6 @@ class AcceleratorRequestScope:
             return await self.app(scope, receive, send)
 
 
-
 async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None) -> None:
     if not settings.local_accel_enabled or provider.provider_type != "ollama":
         return
@@ -223,7 +222,7 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
         }:
             decision.provider_id = provider.id
             decision.requested_model = model
-            decision.endpoint = provider.base_url.rstrip("/")
+            decision.endpoint = ollama_endpoint(provider)
     if isinstance(decision, ResourceUnavailable):
         raise decision
 
