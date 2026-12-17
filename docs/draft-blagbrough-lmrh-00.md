@@ -349,6 +349,13 @@ specification updates. This is a deployment-side feature; intermediaries
 that do not implement these endpoints MUST still ignore unknown dimensions
 per the rule in {{registered-dimensions}}.
 
+A deployment that observes its local inference backend can implement
+`accelerator=local`, `remote`, or a deployment-specific accelerator ID,
+and `residency=warm`, `any`, or `cold-ok`. For this extension, a
+`warm;require` request matches only a model observed resident. A quote
+may report a cold-load estimate in milliseconds and can omit an estimate
+when the backend has no measurement.
+
 ## POST /lmrh/register — Allocation Handshake
 
 Authenticated callers may register a new dimension name. The server
