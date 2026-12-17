@@ -211,3 +211,12 @@ def test_middleware_registered_after_ip_block():
     ip_idx = src.index('app.middleware("http")(ip_block_middleware)')
     ap_idx = src.index('app.middleware("http")(allowed_paths_middleware)')
     assert ip_idx < ap_idx
+
+
+async def test_conflicting_key_headers_are_rejected_before_policy_lookup():
+    request = _stub_request("/v1/messages")
+    request.headers["x-api-key"] = "test-different"
+    next_handler = AsyncMock()
+    response = await allowed_paths_middleware(request, next_handler)
+    assert response.status_code == 400
+    next_handler.assert_not_awaited()

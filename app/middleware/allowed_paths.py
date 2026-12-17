@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from app.auth.keys import presented_api_key
 from app.compliance import (
     emit_event,
     generate_audit_id,
@@ -70,10 +71,7 @@ def _is_bypass_path(path: str) -> bool:
 
 
 def _extract_raw_key(request: Request) -> str | None:
-    auth = request.headers.get("authorization") or ""
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip() or None
-    return request.headers.get("x-api-key")
+    return presented_api_key(request.headers.get("x-api-key"), request.headers.get("authorization"))
 
 
 async def _resolve_api_key(raw_key: str):
@@ -140,7 +138,10 @@ async def allowed_paths_middleware(request: Request, call_next):
     path = _normalize_path(request.url.path)
     if _is_bypass_path(path):
         return await call_next(request)
-    raw_key = _extract_raw_key(request)
+    try:
+        raw_key = _extract_raw_key(request)
+    except HTTPException as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
     if not raw_key:
         # Auth layer will 401 the request downstream.
         return await call_next(request)

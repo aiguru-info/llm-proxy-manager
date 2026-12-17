@@ -7,7 +7,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import false, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.admin import AdminUser, hash_password, require_admin
@@ -113,6 +113,17 @@ async def create_user(
     return _serialize(user)
 
 
+async def _lock_live_admins(db: AsyncSession) -> int:
+    """Serialize admin removals against the same database until commit."""
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite has no row locks. A write statement starts its writer
+        # transaction even when the predicate matches no rows.
+        await db.execute(update(User).where(false()).values(role=User.role))
+    query = select(User.id).where(User.role == "admin", User.deleted_at.is_(None))
+    rows = await db.scalars(query.order_by(User.id).with_for_update())
+    return len(rows.all())
+
+
 @router.patch("/{user_id}")
 async def update_user(
     user_id: str,
@@ -120,16 +131,25 @@ async def update_user(
     db: AsyncSession = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
 ):
+    demoting = bool(body.role and body.role != "admin")
+    live_admins = await _lock_live_admins(db) if demoting else None
     user = await _get_or_404(db, user_id)
+    if demoting and user.role == "admin" and live_admins <= 1:
+        raise HTTPException(400, "Cannot demote the last admin user")
+    changed = False
     if body.password:
+        changed = True
         user.password_hash = hash_password(body.password)
         # A password change voids any reset link already in someone's inbox.
         await _invalidate_reset_tokens(db, user.id)
-    if body.role:
+    if body.role and body.role != user.role:
         user.role = body.role
-    if body.email is not None:
+        changed = True
+    if body.email is not None and (body.email or None) != user.email:
         user.email = body.email or None
-    user.last_user_edit_at = time.time()
+        changed = True
+    if changed:
+        user.last_user_edit_at = time.time()
     await db.commit()
     return _serialize(user)
 
@@ -191,16 +211,8 @@ async def delete_user(
     db: AsyncSession = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
 ):
+    admin_count = await _lock_live_admins(db)
     user = await _get_or_404(db, user_id)
-
-    # Prevent deleting the last admin (only count live admins)
-    result = await db.execute(
-        select(func.count()).where(
-            User.role == "admin",
-            User.deleted_at.is_(None),
-        )
-    )
-    admin_count = result.scalar()
     if user.role == "admin" and admin_count <= 1:
         raise HTTPException(400, "Cannot delete the last admin user")
 
@@ -230,13 +242,7 @@ async def bulk_delete_users(
     """
     # Count current live admins ONCE; decrement as we tombstone admins
     # so we never drop below 1.
-    result = await db.execute(
-        select(func.count()).where(
-            User.role == "admin",
-            User.deleted_at.is_(None),
-        )
-    )
-    live_admins = result.scalar() or 0
+    live_admins = await _lock_live_admins(db)
 
     deleted, errors = [], []
     now_dt = datetime.utcnow()
