@@ -8,6 +8,8 @@ A new database has no dashboard login until an operator runs the local bootstrap
 
 After committing an account edit, the sender signs a message containing only the changed user rows and waits up to five seconds for peers in parallel. A missing acknowledgment leaves the local edit intact. Admin operations report a pending peer count, and periodic full sync retries delivery. Revocation on another node takes effect when the edit is applied there. Partial commits raise a dashboard activity warning when logging is enabled.
 
+The public heartbeat at `/health` exposes four fields. They are `status`, `version`, `healthyProviders` and `totalProviders`. Cluster heartbeats use the same response. Administrators use `/cluster/health` for live diagnostics with private, no-store responses. The dashboard separates health queries by role and username and hides stale diagnostics when authorization fails.
+
 Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling.
 
 ## Overview

@@ -1,3 +1,4 @@
+import { useGatewayHealth } from '@/api/useGatewayHealth'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, ShieldAlert, ShieldCheck, Server } from 'lucide-react'
@@ -17,11 +18,7 @@ export function ClusterPage() {
   const toast = useToast()
   const { user } = useAuth()
 
-  const { data: health, isLoading: healthLoading } = useQuery({
-    queryKey: ['health'],
-    queryFn: clusterApi.health,
-    refetchInterval: 10_000,
-  })
+  const { data: health, isLoading: healthLoading } = useGatewayHealth(10_000)
 
   const { data: cluster, isLoading: clusterLoading } = useQuery({
     queryKey: ['cluster'],

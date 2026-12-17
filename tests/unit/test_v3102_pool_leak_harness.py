@@ -15,8 +15,13 @@ the diagnostic toolkit:
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
+
+import httpx
+import pytest
 
 # ── tracer registry + accessor ─────────────────────────────────────
 
@@ -116,13 +121,28 @@ def test_harness_isolates_three_request_paths():
     assert "/health" in src and "checked_out" in src
 
 
-def test_health_cache_hit_path_includes_dbpool():
-    """v3.10.3 — the /health cache-hit branch must re-add dbPool. It
-    previously re-added only circuitBreakers, so dbPool was absent on
-    every cache hit (~2 of every 3s window) — which the ARCH-A harness
-    polls and depends on."""
-    src = Path("app/api/cluster.py").read_text()
-    idx = src.index('_HEALTH_CACHE["body"] is not None')
-    block = src[idx : idx + 1000]
-    assert '"dbPool": _db_pool_snapshot()' in block
-    assert '"circuitBreakers": get_all_states()' in block
+@pytest.mark.parametrize(
+    "status,payload",
+    [(401, {}), (403, {}), (200, {}), (200, {"dbPool": {"checked_out": False}})],
+)
+async def test_harness_refuses_missing_measurements_before_load(monkeypatch, status, payload):
+    from scripts import archa_pool_leak_harness as harness
+
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(status, json=payload)
+
+    client = httpx.AsyncClient
+    db = Mock()
+    monkeypatch.setattr(harness, "AsyncSessionLocal", db)
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handle), **kw)
+    )
+    monkeypatch.setattr(sys, "argv", ["harness"])
+    monkeypatch.setenv("ARCH_A_ADMIN_SESSION", "fixture")
+    assert await harness.main() == 2
+    db.assert_not_called()
+    assert [req.url.path for req in requests] == ["/cluster/health"]
+    assert requests[0].headers["authorization"] == "Bearer fixture"

@@ -1,20 +1,15 @@
-import { useQuery } from '@tanstack/react-query'
+import { useGatewayHealth } from '@/api/useGatewayHealth'
 import { Sun, Moon, LogOut, User, RefreshCw, Menu } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useAuth } from '@/context/AuthContext'
 import { useTheme } from '@/context/ThemeContext'
-import { clusterApi } from '@/api'
 import { Badge } from '@/components/ui/Badge'
 
 export function TopBar({ onMenuClick }: { onMenuClick?: () => void }) {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
 
-  const { data: health, refetch } = useQuery({
-    queryKey: ['health'],
-    queryFn: clusterApi.health,
-    refetchInterval: 15_000,
-  })
+  const { data: health, refetch } = useGatewayHealth()
 
   const statusVariant = !health
     ? 'muted'
