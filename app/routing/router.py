@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.db import ModelCapability, Provider, ProviderMetric
 from app.providers.local_batch import is_local_batch
+from app.resources.admission import admit_route
 from app.routing.capability_inference import infer_capability_profile
 from app.routing.circuit_breaker import is_available
 
@@ -943,6 +944,8 @@ async def select_provider(
             model_override=model_override or "",
             hint=hint,
         )
+        if not dry_run:
+            await admit_route(provider, litellm_model, hint, api_key_id)
         return RouteResult(
             provider=provider,
             profile=best_profile,
@@ -1117,6 +1120,8 @@ async def select_provider(
             compliance_blocked = requested_family_company
             compliance_served = provider_type_to_company(provider.provider_type)
 
+    if not dry_run:
+        await admit_route(provider, litellm_model, hint, api_key_id)
     return RouteResult(
         provider=provider,
         profile=best_profile,

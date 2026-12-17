@@ -102,6 +102,8 @@ from app.observability.prometheus import (
     observe_circuit_breaker_state,
     set_service_info,
 )
+from app.resources.admission import AcceleratorRequestScope
+from app.resources.errors import ResourceUnavailable
 from app.routing.lmrh.parse import parse_hint as _lmrh_parse
 
 logging.basicConfig(level=settings.log_level.upper())
@@ -640,6 +642,15 @@ if _cors_credentials and "*" in _cors_origins:
         "credentials disabled. Set CORS_ALLOW_ORIGINS to an explicit list."
     )
     _cors_credentials = False
+
+
+app.add_middleware(AcceleratorRequestScope)
+
+
+@app.exception_handler(ResourceUnavailable)
+async def accelerator_refusal(request: Request, exc: ResourceUnavailable):
+    return exc.to_response()
+
 
 app.add_middleware(
     CORSMiddleware,

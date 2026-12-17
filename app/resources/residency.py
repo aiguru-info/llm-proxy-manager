@@ -104,6 +104,10 @@ async def set_local_residency(model: str | None) -> dict:
         and settings.local_accel_backend == "ollama"
     ):
         raise PermissionError("Local residency control is disabled")
+    from app.resources.admission import local_requests_in_flight
+
+    if local_requests_in_flight():
+        raise ResidencyBusy("Active local inference must drain before changing residency")
     async with httpx.AsyncClient(
         base_url=settings.local_accel_ollama_url.rstrip("/") + "/", timeout=240
     ) as client:
