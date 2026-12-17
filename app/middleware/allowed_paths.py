@@ -12,8 +12,7 @@ Debug-echo bypass: when ``key.debug_echo_enabled=True``, requests to
 ``/api/debug/echo-client`` bypass the check (sandbox-only escape hatch —
 production keys keep ``debug_echo_enabled=False``).
 
-Defensive: on any unexpected exception we fail OPEN. Refusing every
-request because of a DB hiccup would be worse than the misconfig leak.
+A failed policy lookup returns 503 before the request reaches its handler.
 """
 
 from __future__ import annotations
@@ -138,35 +137,35 @@ async def allowed_paths_middleware(request: Request, call_next):
     presents an API key. No key → pass through (auth layer handles 401).
     No allowed_paths configured → pass through (unrestricted, legacy
     behavior)."""
-    try:
-        path = _normalize_path(request.url.path)
-        if _is_bypass_path(path):
-            return await call_next(request)
-        raw_key = _extract_raw_key(request)
-        if not raw_key:
-            # Auth layer will 401 the request downstream.
-            return await call_next(request)
-        key = await _resolve_api_key(raw_key)
-        if key is None or key.allowed_paths is None:
-            return await call_next(request)
-        # Debug-echo bypass: sandbox-only escape hatch (decision X).
-        if getattr(key, "debug_echo_enabled", False) and path == "/api/debug/echo-client":
-            return await call_next(request)
-        allowed = set(key.allowed_paths or [])
-        if path in allowed:
-            return await call_next(request)
-        ua = request.headers.get("user-agent")
-        audit_id = await _emit_path_block_event(key.id, path, ua)
-        return JSONResponse(
-            {
-                "error": "path_not_allowed",
-                "requested_path": path,
-                "allowed_paths": list(key.allowed_paths or []),
-                "audit_id": audit_id,
-            },
-            status_code=403,
-            headers=refusal_headers_path(audit_id=audit_id),
-        )
-    except Exception as exc:
-        logger.warning("allowed_paths.check_failed err=%s", exc)
+    path = _normalize_path(request.url.path)
+    if _is_bypass_path(path):
         return await call_next(request)
+    raw_key = _extract_raw_key(request)
+    if not raw_key:
+        # Auth layer will 401 the request downstream.
+        return await call_next(request)
+    try:
+        key = await _resolve_api_key(raw_key)
+    except Exception as exc:
+        logger.warning("allowed_paths.lookup_failed type=%s", type(exc).__name__)
+        return JSONResponse({"error": "key_policy_unavailable"}, status_code=503)
+    if key is None or key.allowed_paths is None:
+        return await call_next(request)
+    # Debug-echo bypass: sandbox-only escape hatch (decision X).
+    if getattr(key, "debug_echo_enabled", False) and path == "/api/debug/echo-client":
+        return await call_next(request)
+    allowed = set(key.allowed_paths or [])
+    if path in allowed:
+        return await call_next(request)
+    ua = request.headers.get("user-agent")
+    audit_id = await _emit_path_block_event(key.id, path, ua)
+    return JSONResponse(
+        {
+            "error": "path_not_allowed",
+            "requested_path": path,
+            "allowed_paths": list(key.allowed_paths or []),
+            "audit_id": audit_id,
+        },
+        status_code=403,
+        headers=refusal_headers_path(audit_id=audit_id),
+    )

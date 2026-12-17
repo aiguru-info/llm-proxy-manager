@@ -175,18 +175,28 @@ async def test_debug_echo_blocked_when_not_enabled():
     assert result.status_code == 403
 
 
-# ── Fail-open on exception ──────────────────────────────────────────
+# ── Policy lookup failure ──────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_fail_open_on_db_error():
+async def test_db_error_denies_dispatch():
     req = _stub_request("/v1/embeddings")
     call_next = AsyncMock(return_value=MagicMock(status_code=200))
     with patch(
         "app.middleware.allowed_paths._resolve_api_key",
         new=AsyncMock(side_effect=Exception("DB down")),
     ):
-        await allowed_paths_middleware(req, call_next)
+        response = await allowed_paths_middleware(req, call_next)
+    call_next.assert_not_awaited()
+    assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_downstream_failure_is_not_retried():
+    call_next = AsyncMock(side_effect=RuntimeError("handler failure"))
+    with patch("app.middleware.allowed_paths._resolve_api_key", new=AsyncMock(return_value=None)):
+        with pytest.raises(RuntimeError, match="handler failure"):
+            await allowed_paths_middleware(_stub_request("/v1/embeddings"), call_next)
     call_next.assert_awaited_once()
 
 

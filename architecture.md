@@ -8,6 +8,11 @@
 
 # llm-proxy-v2 Architecture
 
+
+## Dashboard and API-key access
+
+A new database has no dashboard login until an operator runs the local bootstrap command described in the README. Each dashboard request resolves the session against its active user. A newer account edit invalidates the session, including edits received through replication. When an API-key route policy cannot be read, the gateway returns HTTP 503 before dispatch.
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
