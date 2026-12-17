@@ -18,9 +18,6 @@ errors AND ``settings.audio_fallback_to_whisper_bridge`` is True (default),
 we transparently retry against the bridge. Operator opt-out via
 ``audio_fallback_to_whisper_bridge=false`` system setting if the bridge
 is unavailable or undesirable for billing-audit reasons.
-
-DevinGPT memo 2026-06-21 — drops their direct-OpenAI usage in favor of
-unified billing + audit + fallback through the proxy.
 """
 
 from __future__ import annotations

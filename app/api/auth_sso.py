@@ -300,7 +300,7 @@ async def sso_callback(
     user = row.scalars().first()
     if user is None:
         # Fall back to matching the local part as a username — covers accounts
-        # that predate the email column (e.g. "dblagbro").
+        # that predate the email column.
         row = await db.execute(
             select(User).where(User.username == email.split("@", 1)[0], User.deleted_at.is_(None))
         )

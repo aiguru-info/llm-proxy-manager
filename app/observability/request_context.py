@@ -83,7 +83,7 @@ _internal_source: ContextVar[str | None] = ContextVar(
 # ``_build_outcome_meta`` so every activity_log row carries the
 # verifiable bool of "did this request carry X-Conversation-Id".
 #
-# Why: 2026-05-27 DevinGPT follow-up asked us to confirm whether two
+# Why: 2026-05-27 ChatClient follow-up asked us to confirm whether two
 # specific 2026-05-17 events had the header. We couldn't — activity_log
 # event_meta didn't capture header presence at all, only request body
 # fields. The Prometheus counter does (F-OBS-003, v4.4.15) but it's

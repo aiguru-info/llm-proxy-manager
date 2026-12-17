@@ -7,7 +7,7 @@ dashboards reflect liveness regardless of organic traffic.
 Probe payload is unique per provider so a glance at activity_log shows
 who answered:
 
-    user: "Hi from Devin-VG"  →  assistant: "Hello, …"
+    user: "Hi from Example-A"  →  assistant: "Hello, …"
 
 Each probe is logged via the existing ``record_outcome()`` path, so:
   - activity_log gets an ``llm_request`` row with ``probe: true`` in

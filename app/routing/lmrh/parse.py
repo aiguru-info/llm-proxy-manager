@@ -53,7 +53,7 @@ def _parse_hint_legacy(header_value: str) -> LMRHHint | None:
     so multi-value dims silently degraded to first-value-only and the
     rest of the list became unkeyed bare tokens that got dropped, while
     surfacing as ``unknown-dim:<value>`` warnings to the caller.
-    DevinGPT v2.74.x flagged the spec/impl gap on 2026-05-06.
+    ChatClient v2.74.x flagged the spec/impl gap on 2026-05-06.
 
     Algorithm: split on commas, then merge any chunk that doesn't
     contain ``=`` (after modifier-stripping) back into the previous
@@ -132,7 +132,7 @@ def _parse_hint_rfc8941(header_value: str) -> LMRHHint | None:
     # ``region=us,ca;require`` is legal RFC 8941, but it means ``region=us``
     # plus a separate boolean member ``ca`` — not the list the client meant. In
     # 8941 the comma is the Dictionary member separator; LMRH clients use it
-    # inside a value (documented for DevinGPT v2.74.x in v3.0.68). So the strict
+    # inside a value (documented for ChatClient v2.74.x in v3.0.68). So the strict
     # parser was winning on these inputs and silently truncating every
     # multi-value dim to its first value:
     #

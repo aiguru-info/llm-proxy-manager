@@ -28,7 +28,7 @@ class LmrhDim(Base):
     __tablename__ = "lmrh_dims"
 
     name = Column(String, primary_key=True)
-    owner_app = Column(String, nullable=True)  # free-form ("paperless-ai-analyzer")
+    owner_app = Column(String, nullable=True)  # free-form ("document-client")
     owner_key_id = Column(String, nullable=True)  # api_keys.id of submitter
     semantics = Column(Text, nullable=True)  # one-paragraph description
     value_type = Column(String, nullable=True)  # "string|int|enum:a,b,c|float"

@@ -275,7 +275,7 @@ def failover_preserves_model(provider, requested_model: str | None) -> bool:
     It is wrong for every other target. Measured over 24h on 2026-09-22:
     41 ``grok_web.failover_to`` events produced 41 failures, all shaped
 
-        [name=Devin-Anthropic-Max-VG type=claude-oauth
+        [name=Example-Chat-A type=claude-oauth
          litellm_model=anthropic/grok-3 requested=grok-3 cross_family=False]
 
     ``grok-3``'s family is {openrouter, grok-web, grok} — claude-oauth is not
@@ -563,7 +563,7 @@ async def select_provider(
 
     # v3.0.45: tenant boundary on personal providers. When a provider has
     # owned_by_key_id set, only that key may route to it. Closes the
-    # 2026-05-02 paperless-ai-analyzer leak (17k gpt-4o calls in 48h on
+    # 2026-05-02 document-client leak (17k gpt-4o calls in 48h on
     # the operator's personal ChatGPT account because there was no per-
     # provider tenant scope). Null preserves shared-provider behavior.
     #
@@ -661,7 +661,7 @@ async def select_provider(
     # default_model is an embedding-only slug. Otherwise build_litellm_model
     # falls back to provider.default_model and we end up dispatching e.g.
     # cohere/embed-english-v3.0 to a chat call → upstream 400. Real-world
-    # trip happened on Devin-Cohere (default_model=embed-english-v3.0)
+    # trip happened on Example-Cohere (default_model=embed-english-v3.0)
     # 2026-04-30. Embedding callers go through /v1/embeddings, which does
     # its own provider selection via select_embedding_provider.
     if not model_override:
@@ -674,7 +674,7 @@ async def select_provider(
             )
 
     # v3.0.26: model-family vs provider-type compatibility filter.
-    # Original v3.0.26 raised 503 on empty intersection (DevinGPT silent-
+    # Original v3.0.26 raised 503 on empty intersection (ChatClient silent-
     # substitution bug) — see commit history.
     #
     # v3.0.36: cross-family fallback. When the family filter would empty
@@ -710,7 +710,7 @@ async def select_provider(
                 # rewrites the model and dispatches through litellm, so a
                 # provider whose type has its OWN dispatcher must not be a
                 # candidate: litellm would post its OAuth session token to a
-                # vendor API endpoint. Measured on Devin-Codex-Gmail —
+                # vendor API endpoint. Measured on Example-Codex —
                 # openai/gpt-5.5 with a ChatGPT OAuth token returns
                 # "Missing scopes: model.request".
                 #
@@ -762,7 +762,7 @@ async def select_provider(
             # than dispatching the wrong model name and getting an
             # upstream 400.
             #
-            # Concrete trigger (operator 2026-05-02): paperless asked
+            # Concrete trigger (operator 2026-05-02): the client asked
             # for gpt-4o, ownership scope (v3.0.45) blocked Personal
             # OpenAI, codex-oauth was the only openai-shape candidate
             # left. Codex's caps don't include gpt-4o → empty filter →
@@ -784,8 +784,8 @@ async def select_provider(
 
     # v3.0.55: when caller specifies a model (model_override), re-derive
     # cost_tier from THAT model name rather than the provider's default.
-    # Bug discovered 2026-05-04: paperless requested claude-haiku-4-5
-    # (economy) with cost=economy;require, but Devin-Anthropic-Max-VG's
+    # Bug discovered 2026-05-04: the client requested claude-haiku-4-5
+    # (economy) with cost=economy;require, but Example-Chat-A's
     # default_model is claude-sonnet-4-6 → profile.cost_tier="standard"
     # → hard-filter excluded claude-oauth → cross-family substitution to
     # Vertex Gemini ($1.59 real billing in one day instead of $0
