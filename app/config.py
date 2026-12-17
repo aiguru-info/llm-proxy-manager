@@ -13,6 +13,7 @@ def default_database_url() -> str:
 
 
 class AcceleratorModelMemory(BaseModel):
+    cold_load_ms: int | None = Field(None, ge=0)
     ram_mb: int = Field(ge=0)
     vram_mb: int = Field(ge=0)
 
