@@ -25,8 +25,10 @@ set on the target node, this harness also prints the trace summary and
 the command to dump per-connection acquisition stacks — which name the
 leaking code path directly.
 
-Run inside the llm-proxy2 container:
-  docker exec -e PYTHONPATH=/app llm-proxy2 python3 /tmp/archa_pool_leak_harness.py
+Run only on an authorized test instance. Supply a current dashboard administrator
+session through the private ARCH_A_ADMIN_SESSION environment variable. Use
+loopback or the intended gateway's verified HTTPS URL. The administrator
+session is never sent to inference routes.
 
 Options: --base URL  --requests N  --concurrency C  --model M  --drain SEC
 
@@ -36,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import secrets
 import sys
 
@@ -46,26 +49,23 @@ from app.models.db import ApiKey
 from app.auth.keys import _hash_key
 
 
-async def _pool_checked_out(client: httpx.AsyncClient, base: str) -> int | None:
-    """Read live pool ``checked_out`` from the target's /health (served
-    by the uvicorn process — the one whose pool we care about)."""
-    try:
-        r = await client.get(f"{base}/health", timeout=10.0)
-        return ((r.json() or {}).get("dbPool") or {}).get("checked_out")
-    except Exception:
-        return None
+async def _pool(client: httpx.AsyncClient, base: str) -> dict:
+    response = await client.get(f"{base}/cluster/health", timeout=10.0)
+    response.raise_for_status()
+    pool = response.json()["dbPool"]
+    if type(pool.get("checked_out")) is not int or pool["checked_out"] < 0:
+        raise ValueError("Pool diagnostics unavailable")
+    return pool
 
 
 async def _pool_floor(client: httpx.AsyncClient, base: str, samples: int = 4) -> int:
-    """Sample ``checked_out`` a few times and take the minimum — the
-    floor filters out transient in-flight background-task checkouts."""
-    vals: list[int] = []
+    """Stop the run if authorization or measurement fails at any sample."""
+    vals = []
     for _ in range(samples):
-        v = await _pool_checked_out(client, base)
-        if v is not None:
-            vals.append(v)
+        pool = await _pool(client, base)
+        vals.append(pool["checked_out"])
         await asyncio.sleep(0.75)
-    return min(vals) if vals else -1
+    return min(vals)
 
 
 def _body(model: str, stream: bool) -> dict:
@@ -102,10 +102,10 @@ async def _one_request(client: httpx.AsyncClient, base: str, key: str,
         pass
 
 
-async def _run_phase(client: httpx.AsyncClient, base: str, key: str, model: str,
+async def _run_phase(client: httpx.AsyncClient, diagnostics: httpx.AsyncClient, base: str, key: str, model: str,
                      phase: str, requests: int, concurrency: int,
                      drain: int) -> dict:
-    before = await _pool_floor(client, base)
+    before = await _pool_floor(diagnostics, base)
     sem = asyncio.Semaphore(concurrency)
 
     async def _guarded() -> None:
@@ -115,8 +115,8 @@ async def _run_phase(client: httpx.AsyncClient, base: str, key: str, model: str,
     await asyncio.gather(*[_guarded() for _ in range(requests)])
     # Let in-flight work + background record_outcome writes settle.
     await asyncio.sleep(drain)
-    after = await _pool_floor(client, base)
-    leaked = (after - before) if (before >= 0 and after >= 0) else None
+    after = await _pool_floor(diagnostics, base)
+    leaked = after - before
     return {"phase": phase, "before": before, "after": after, "leaked": leaked}
 
 
@@ -129,68 +129,75 @@ async def main() -> int:
     ap.add_argument("--drain", type=int, default=10)
     args = ap.parse_args()
 
-    raw_key = f"llmp-archa-{secrets.token_hex(16)}"
+    token = os.environ.get("ARCH_A_ADMIN_SESSION")
+    if not token:
+        print("Set ARCH_A_ADMIN_SESSION privately to run diagnostics.", file=sys.stderr)
+        return 2
+
     key_id = None
     try:
-        async with AsyncSessionLocal() as db:
-            k = ApiKey(name="archa-pool-leak-harness", key_hash=_hash_key(raw_key),
-                       key_prefix=raw_key[:8], key_type="standard", enabled=True)
-            db.add(k)
-            await db.commit()
-            await db.refresh(k)
-            key_id = k.id
+        target = httpx.URL(args.base)
+        local = target.scheme == "http" and target.host in {"127.0.0.1", "::1"}
+        if (not local and target.scheme != "https") or target.userinfo or target.query or target.fragment:
+            raise ValueError("Use a gateway HTTPS base or local loopback")
+        args.base = str(target).rstrip("/")
+        async with httpx.AsyncClient(
+            headers={"Authorization": f"Bearer {token}"}, trust_env=False
+        ) as diagnostics:
+            dbpool = await _pool(diagnostics, args.base)
+            raw_key = f"llmp-archa-{secrets.token_hex(16)}"
+            async with AsyncSessionLocal() as db:
+                k = ApiKey(name="archa-pool-leak-harness", key_hash=_hash_key(raw_key),
+                           key_prefix=raw_key[:8], key_type="standard", enabled=True)
+                db.add(k)
+                await db.commit()
+                await db.refresh(k)
+                key_id = k.id
 
-        print(f"ARCH-A pool-leak harness — target {args.base}, model {args.model}")
-        print(f"  {args.requests} requests/phase, concurrency {args.concurrency}, "
-              f"drain {args.drain}s\n")
+            print(f"ARCH-A pool-leak harness — target {args.base}, model {args.model}")
+            print(f"  {args.requests} requests/phase, concurrency {args.concurrency}, "
+                  f"drain {args.drain}s\n")
 
-        async with httpx.AsyncClient() as client:
-            health = await client.get(f"{args.base}/health", timeout=10.0)
-            dbpool = (health.json() or {}).get("dbPool") or {}
-            print(f"  pool: size={dbpool.get('size')} max={dbpool.get('max')} "
-                  f"checked_out={dbpool.get('checked_out')} "
-                  f"trace_enabled={dbpool.get('trace_enabled', False)}\n")
+            async with httpx.AsyncClient(trust_env=False) as client:
+                print(f"  pool: size={dbpool.get('size')} max={dbpool.get('max')} "
+                      f"checked_out={dbpool.get('checked_out')} "
+                      f"trace_enabled={dbpool.get('trace_enabled', False)}\n")
 
-            results = []
-            for phase in ("nonstream", "stream_consumed", "stream_abandoned"):
-                print(f"  running phase: {phase} …")
-                r = await _run_phase(client, args.base, raw_key, args.model,
-                                     phase, args.requests, args.concurrency,
-                                     args.drain)
-                results.append(r)
-                lk = r["leaked"]
-                tag = "LEAK" if (lk is not None and lk > 0) else "ok"
-                print(f"    {phase}: checked_out {r['before']} → {r['after']} "
-                      f"(Δ {lk}) [{tag}]")
+                results = []
+                for phase in ("nonstream", "stream_consumed", "stream_abandoned"):
+                    print(f"  running phase: {phase} …")
+                    r = await _run_phase(client, diagnostics, args.base, raw_key, args.model,
+                                         phase, args.requests, args.concurrency,
+                                         args.drain)
+                    results.append(r)
+                    lk = r["leaked"]
+                    tag = "LEAK" if (lk is not None and lk > 0) else "ok"
+                    print(f"    {phase}: checked_out {r['before']} → {r['after']} "
+                          f"(Δ {lk}) [{tag}]")
 
-            print("\n=== summary ===")
-            leaking = [r for r in results if (r["leaked"] or 0) > 0]
-            for r in results:
-                print(f"  {r['phase']:18s} leaked={r['leaked']}")
+                print("\n=== summary ===")
+                leaking = [r for r in results if (r["leaked"] or 0) > 0]
+                for r in results:
+                    print(f"  {r['phase']:18s} leaked={r['leaked']}")
 
-            # Final trace summary if the tracer is on.
-            health2 = await client.get(f"{args.base}/health", timeout=10.0)
-            dbpool2 = (health2.json() or {}).get("dbPool") or {}
-            if dbpool2.get("trace_enabled"):
-                print(f"\n  tracer: {dbpool2.get('traced_checked_out')} connections "
-                      f"checked out, oldest {dbpool2.get('oldest_checkout_age_sec')}s")
-                print(f"  dump acquisition stacks (admin):")
-                print(f"    curl -s -H 'x-api-key: <admin>' "
-                      f"{args.base}/cluster/db-pool-trace | python3 -m json.tool")
-            else:
-                print("\n  tracer OFF — set DB_POOL_TRACE=1 on the node + recreate "
-                      "the container, then re-run to capture leaking stacks.")
+                # Final trace summary if the tracer is on.
+                dbpool2 = await _pool(diagnostics, args.base)
+                if dbpool2.get("trace_enabled"):
+                    print(f"\n  tracer: {dbpool2.get('traced_checked_out')} connections "
+                          f"checked out, oldest {dbpool2.get('oldest_checkout_age_sec')}s")
+                    print("  See /cluster/db-pool-trace with a current admin session.")
+                else:
+                    print("\n  tracer OFF — set DB_POOL_TRACE=1 on the node + recreate "
+                          "the container, then re-run to capture leaking stacks.")
 
-            if leaking:
-                print(f"\n✗ LEAK REPRODUCED in: {', '.join(r['phase'] for r in leaking)}")
-                return 1
-            print("\n✓ no leak detected this run "
-                  "(try more --requests, or a model on a different dispatch path)")
-            return 0
+                if leaking:
+                    print(f"\n✗ LEAK REPRODUCED in: {', '.join(r['phase'] for r in leaking)}")
+                    return 1
+                print("\n✓ no leak detected this run "
+                      "(try more --requests, or a model on a different dispatch path)")
+                return 0
     except Exception as e:
-        print(f"\n✗ ERROR: {e}", file=sys.stderr)
-        import traceback
-        traceback.print_exc()
+        print(f"Pool diagnostic failed ({type(e).__name__}). Check admin access and pool support.", file=sys.stderr)
         return 2
     finally:
         if key_id:
@@ -202,7 +209,7 @@ async def main() -> int:
                         await db.commit()
                 print("(temp key cleaned up)")
             except Exception as e:
-                print(f"(cleanup error: {e})", file=sys.stderr)
+                print(f"(cleanup error: {type(e).__name__})", file=sys.stderr)
 
 
 if __name__ == "__main__":

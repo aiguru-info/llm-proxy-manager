@@ -4,7 +4,7 @@ import json
 import logging
 import time as _time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from pydantic import Field as _Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,13 +26,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["cluster"])
 
 
-# v3.0.24 (#136): /health is hit by docker healthcheck every 30s + cluster
-# peers' heartbeat every 30s. On a 3-node cluster with both sources active,
-# that's ~270 hits/hour per node — every one previously hit the DB (SELECT
-# providers + per-provider is_available) just to compute the same answer.
-# Cache the response for 3s; well under the 30s heartbeat cadence so peer
-# state is still fresh, and CB state still reads from in-memory.
-
+# Cache only enabled IDs. Never cache a serialized diagnostic response.
 _HEALTH_CACHE: dict = {"ts": 0.0, "body": None}
 _HEALTH_CACHE_TTL_SEC = 3.0
 
@@ -48,13 +42,16 @@ def _provider_health(ids: list[str]) -> dict:
     }
 
 
-@router.get("/health")
-async def health():
-    """Public health endpoint — also used by cluster peers for heartbeat.
-    DB lookup result is cached for 3 seconds; CB state is always live.
-    """
-    from app.monitoring.worker_heartbeat import snapshot_all as _workers_snapshot
+class PublicHealth(BaseModel):
+    status: str
+    version: str
+    totalProviders: int
+    healthyProviders: int
 
+
+@router.get("/health", response_model=PublicHealth)
+async def health():
+    """Anonymous liveness and peer heartbeat. No worker or account queries."""
     now = _time.time()
     if _HEALTH_CACHE["body"] is not None and now - _HEALTH_CACHE["ts"] < _HEALTH_CACHE_TTL_SEC:
         provider_ids = _HEALTH_CACHE["body"]
@@ -71,25 +68,22 @@ async def health():
             provider_ids = list(await db.scalars(ids))
         _HEALTH_CACHE.update(ts=now, body=provider_ids)
 
+    return {**_provider_health(provider_ids), "version": __version__}
+
+
+@router.get("/cluster/health")
+async def health_diagnostics(response: Response, _: AdminUser = Depends(require_admin)):
+    """Live diagnostics for the currently authorized dashboard administrator."""
+    from app.monitoring.worker_heartbeat import snapshot_all as _workers_snapshot
+
+    response.headers["Cache-Control"] = "private, no-store"
     return {
-        **_provider_health(provider_ids),
+        **await health(),
         "circuitBreakers": get_all_states(),
         "dbPool": _db_pool_snapshot(),
-        "version": __version__,
         "nodeId": settings.cluster_node_id,
-        # v5.4.0 — per-worker liveness (BUG-069 / BUG-074). Each entry:
-        # ``{name, last_run, age_sec, status, note, stale}``. ``stale``
-        # is True when ``age_sec > 3 * expected_interval_sec`` (the
-        # interval each worker registers at startup); None for workers
-        # whose cadence is dynamic.
         "workers": await _workers_snapshot(),
-        # v5.14.2 (#492) — peer-sync escalation block. Driven by the
-        # in-process ring buffer in ``cluster_sync_metrics``; companion
-        # ``cluster_sync_403_monitor`` worker emits an activity_log warning
-        # when ``recent_403_pct`` crosses the configured threshold.
         "clusterSync": _cluster_sync_snapshot(),
-        # v5.15.3 (#508 P1-5) — OAuth fan-out state. Answers "is the
-        # picker actually rotating?" without touching the DB.
         "oauthAccounts": await _oauth_accounts_snapshot(),
     }
 
@@ -131,8 +125,8 @@ def _db_pool_snapshot() -> dict:
             snap["traced_async_sessions"] = len(async_trace)
             snap["oldest_async_session_age_sec"] = async_trace[0]["age_sec"] if async_trace else 0.0
         return snap
-    except Exception as e:
-        return {"error": str(e)[:200]}
+    except Exception:
+        return {"error": "unavailable"}
 
 
 def _cluster_sync_snapshot() -> dict:
@@ -141,23 +135,20 @@ def _cluster_sync_snapshot() -> dict:
         from app.monitoring.cluster_sync_metrics import snapshot
 
         return snapshot()
-    except Exception as e:
-        return {"error": str(e)[:200]}
+    except Exception:
+        return {"error": "unavailable"}
 
 
 async def _oauth_accounts_snapshot() -> dict:
-    """v5.15.3 (#508 P1-5) — OAuth fan-out state summary. Owns its own
-    DB session so /health stays independent of the request-scoped
-    get_db dependency (health should never fail because the caller's
-    session was closed)."""
+    """Read aggregate OAuth counts in a separate session."""
     try:
         from app.api._oauth_accounts_health import snapshot_oauth_accounts
         from app.models.database import AsyncSessionLocal
 
         async with AsyncSessionLocal() as _s:
             return await snapshot_oauth_accounts(_s)
-    except Exception as e:
-        return {"error": str(e)[:200]}
+    except Exception:
+        return {"error": "unavailable"}
 
 
 @router.get("/cluster/status")

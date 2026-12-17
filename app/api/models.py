@@ -16,7 +16,7 @@ router = APIRouter(tags=["models"])
 # v3.0.47: require a valid llmp-* key on /v1/models. Pre-v3.0.47 the
 # endpoint was public — anyone hitting the URL got 196 models across
 # all enabled providers, including operator-named provider labels
-# ('Devin Personal OpenAI ChatGPT', 'Devin-Anthropic-Max-VG', etc.)
+# ('Example OpenAI ChatGPT', 'Example-Chat-A', etc.)
 # which leak the billing topology. Operator's bar (2026-05-02): "with
 # an API key the caller is trusted; without one we shouldn't be giving
 # out the catalog." Apply the same auth dependency the chat endpoints

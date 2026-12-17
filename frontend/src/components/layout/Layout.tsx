@@ -1,11 +1,10 @@
+import { useGatewayHealth } from '@/api/useGatewayHealth'
 import { useState, useEffect, useRef } from 'react'
 import { Outlet } from 'react-router-dom'
 import { RefreshCw, X } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 import { ManualOverrideBanner } from './ManualOverrideBanner'
-import { useQuery } from '@tanstack/react-query'
-import { clusterApi } from '@/api'
 
 export function Layout() {
   const [collapsed, setCollapsed] = useState(() =>
@@ -20,17 +19,13 @@ export function Layout() {
     localStorage.setItem('sidebar-collapsed', String(next))
   }
 
-  const { data: health } = useQuery({
-    queryKey: ['health'],
-    queryFn: clusterApi.health,
-    refetchInterval: 15_000,
-  })
+  const { data: health } = useGatewayHealth()
 
   const openCircuitBreakers = Object.values(health?.circuitBreakers ?? {})
     .filter(cb => cb.state === 'open').length
 
   // v3.0.9: stale-bundle detection. We don't bake the build version into
-  // the bundle — instead, on first successful /health response we record
+  // the bundle — instead, on first successful health response we record
   // the server version as the "loaded" baseline. Every subsequent poll
   // compares; if the server version differs, this bundle is stale (the
   // server has been redeployed) and we surface a refresh banner.

@@ -115,7 +115,7 @@ def _collect_caller_tool_names(existing: list) -> set:
     occasionally pass mixed payloads (e.g. an OpenAI-toolspec literal
     copy-pasted into an Anthropic request). Catching both shapes is
     cheap and prevents a class of "same-name, different schema" tool
-    collisions like the one DevinGPT flagged 2026-06-17 on ``fetch_url``.
+    collisions like the one ChatClient flagged 2026-06-17 on ``fetch_url``.
     """
     names = set()
     for t in existing:
@@ -213,11 +213,11 @@ async def inject_anthropic_async(body: dict) -> list[dict]:
     their own canonical tool surface.
     v5.8.3: consult the per-key MCP policy ContextVar set in
     messages.py / completions.py. Without this gate, a key configured
-    with ``mcp_tools_allow=[]`` (the DevinGPT opt-out from v5.7.16)
+    with ``mcp_tools_allow=[]`` (the ChatClient opt-out from v5.7.16)
     STILL had every proxy tool injected at Path B because the v5.7.4
     policy was only enforced at the FastMCP wrapper level (used by
     Path A — the /mcp endpoint), not at the Path B injection point.
-    DevinGPT 2026-06-20 reported "path-B intercepts of fetch_url with
+    ChatClient 2026-06-20 reported "path-B intercepts of fetch_url with
     no audit trail on our side" — this is that fix.
     """
     existing = body.get("tools") or []

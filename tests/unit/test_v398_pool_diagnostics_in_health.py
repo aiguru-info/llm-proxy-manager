@@ -46,6 +46,8 @@ def test_dbPool_snapshot_never_raises():
 async def test_health_cache_excludes_dbPool(monkeypatch):
     from unittest.mock import AsyncMock, Mock
 
+    from fastapi import Response
+
     from app.api import cluster
     from app.models import database
     from app.monitoring import worker_heartbeat
@@ -66,9 +68,9 @@ async def test_health_cache_excludes_dbPool(monkeypatch):
     )
     states = {"fixture": {"state": "half-open"}}
     monkeypatch.setattr(cluster, "get_all_states", lambda: states.copy())
-    first = await cluster.health()
+    first = await cluster.health_diagnostics(Response())
     states["fixture"] = {"state": "closed"}
-    second = await cluster.health()
+    second = await cluster.health_diagnostics(Response())
     db.scalars.assert_awaited_once()
     assert [first["dbPool"]["in_use"], second["dbPool"]["in_use"]] == [1, 2]
     assert [first["workers"], second["workers"]] == [["before"], ["after"]]

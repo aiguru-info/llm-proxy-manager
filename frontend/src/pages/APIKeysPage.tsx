@@ -815,7 +815,7 @@ export function APIKeysPage() {
               </div>
               <Input
                 label="Key Name (optional)"
-                tooltip="Human-friendly label that appears in the activity log + dashboards. Pick something that identifies the calling app or environment (‘production-paperless’, ‘devingpt-staging’). The key prefix is what callers actually authenticate with — the name is for your own bookkeeping."
+                tooltip="Use a label such as staging-chat or production-documents to identify the caller in dashboards and activity logs."
                 value={form.name}
                 onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
                 placeholder="e.g. production-app"

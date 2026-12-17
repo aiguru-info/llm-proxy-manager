@@ -45,12 +45,12 @@ boundary preventing delivery of provider, billing, notification and cluster traf
 Those workers may attempt connections and mutate only copied records. Such failures
 in private logs are expected and are not evidence of online health.
 
-The active `/health` route comes from `app/api/cluster.py`, which is registered before
-the shadowed static route in `app/main.py`. It queries enabled providers (with a short
-cache) and reports `healthy` when at least one circuit breaker is available, otherwise
-`degraded`; neither status proves successful online provider access. The offline probe
-requires HTTP 200, the exact running image version, either documented status, and the
-expected `dbPool`, `workers`, and `circuitBreakers` keys. It retains the observed status
+The public `/health` route reports `healthy` when a provider is healthy
+and `degraded` otherwise. The offline check requires HTTP 200 and the exact
+running version. For the pinned legacy images it still checks for the original
+pool, worker and breaker blocks. Starting with 5.22.74 it expects exactly
+`status`, `version`, `totalProviders` and `healthyProviders`, with consistent
+counts. Never pass an administrator session to this probe. It retains the observed status
 in the sanitized evidence without claiming online health. The harness also separately
 checks SQLite integrity, credential-record fingerprints, and schema consistency after
 each clean shutdown. It tests anonymous `/api/auth/me`

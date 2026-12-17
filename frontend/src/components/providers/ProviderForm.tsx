@@ -574,7 +574,7 @@ export function ProviderForm({ form, onChange, editing, provider, onProviderUpda
             />
             <Input
               label="Session token limit"
-              tooltip="Operator-configured ceiling on tokens per session window — NOT the actual upstream provider's allowance. Set conservatively to get an early warning before you hit the real provider limit. Pre-fix the proxy showed Devin-Anthropic-Max-VG at 256% because this was set to 20M while Anthropic's actual Pro Max session allowance is much higher. The dashboard surfaces 'over limit' when usage exceeds THIS value, not when the upstream rejects. Set blank or 0 to disable session-window enforcement."
+              tooltip="Set an early warning threshold for session usage. The dashboard shows over limit when usage exceeds this value. Your provider sets its own allowance. Leave blank or enter 0 to disable enforcement."
               type="number"
               value={form.usage_session_limit_tokens == null ? '' : String(form.usage_session_limit_tokens)}
               onChange={e => set({ usage_session_limit_tokens: e.target.value === '' ? null : Number(e.target.value) })}

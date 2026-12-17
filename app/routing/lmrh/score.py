@@ -26,8 +26,8 @@ from app.routing.lmrh.types import (
 # provider-hint=anthropic or fallback-chain=anthropic, they mean "any
 # anthropic-shape provider" — including the multiple OAuth tiers
 # (claude-oauth, anthropic-oauth) and the direct API. Strict equality
-# against provider_type/provider_name was too narrow; paperless-ai-
-# analyzer's ``fallback-chain=anthropic;require`` was unmatchable on
+# against provider_type/provider_name was too narrow. A client's
+# ``fallback-chain=anthropic;require`` was unmatchable on
 # any claude-oauth provider, which would have hard-failed every call
 # the moment the dim went from unknown (silently ignored) to
 # recognized. This map expands a family token into the set of
@@ -69,7 +69,7 @@ _PROVIDER_FAMILY_TYPES: dict[str, frozenset[str]] = {
 def _provider_hint_match(token: str, provider_name: str, provider_type: str) -> bool:
     """True when ``token`` matches the provider — by exact name, exact type,
     OR family expansion (e.g. ``anthropic`` covers ``claude-oauth``).
-    Strict-match callers (``provider-hint=Devin-Anthropic-Max-VG``) still
+    Strict-match callers (``provider-hint=Example-Chat-A``) still
     work; family-match callers (``fallback-chain=anthropic``) now also
     work without forcing them to enumerate every provider_type variant.
     """
@@ -248,7 +248,7 @@ def score_candidate(profile: CapabilityProfile, hint: LMRHHint) -> tuple[float, 
             # v3.0.25 — provider-hint=name (positive selection; existing).
             # Score-only here — endpoint's pinned_provider_id handles hard.
             # v3.0.70 — fallback-chain= recognized as a synonym of
-            # provider-hint. paperless-ai-analyzer ships this dim on
+            # provider-hint. document-client ships this dim on
             # every call (1153 events/2h sample) with ``;require`` —
             # before this alias, the dim was unknown so the hard
             # constraint was silently dropped and the caller got an

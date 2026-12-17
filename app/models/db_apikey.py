@@ -46,7 +46,7 @@ class ApiKey(Base):
     # (rows persist until purged via /v1/memory or admin endpoint).
     # Operator opt-in per key — different teams have different retention
     # needs (hub wants room-archival-driven cleanup; tax wants year-long
-    # carryover; paperless wants per-document cycle). Default behavior
+    # carryover; the client wants per-document cycle). Default behavior
     # unchanged for keys that don't set this.
     caller_memory_ttl_days = Column(Integer, nullable=True)
     # v4.4.20 — per-row admin-edit timestamp (Unix float). Mirrors the

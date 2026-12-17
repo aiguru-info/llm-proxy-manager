@@ -120,7 +120,7 @@ def chat_completions_to_responses(body: dict, *, access_programs: dict | None = 
     if body.get("top_p") is not None:
         out["top_p"] = body["top_p"]
     # v3.0.23 (Q4): map OpenAI Chat Completions ``reasoning_effort`` (the
-    # field DevinGPT's reasoning slider sends) to the Responses API's
+    # field ChatClient's reasoning slider sends) to the Responses API's
     # ``reasoning.effort`` so the slider isn't silently dropped on the
     # codex-oauth path. Caller may pass it at top level OR inside
     # extra_body — try both. Codex Responses accepts low/medium/high/xhigh

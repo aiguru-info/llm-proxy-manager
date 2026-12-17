@@ -7,10 +7,15 @@ outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-b
 
 # Gateway status (2026-12-17)
 
-Both gateways run 5.22.72 from the maintenance branch. The 5.22.73
-review candidate combines that release with the disabled local model
-source. Deployment and enrollment of the local model remain on hold.
+Both gateways run 5.22.72 from the maintenance branch. The merged 5.22.73
+source combines that release with the disabled local model preset. Deployment and enrollment of the local model remain on hold.
 The separate 5.23 accelerator work is outside this candidate.
+
+The 5.22.74 review keeps public liveness and peer heartbeats on `/health`.
+Before a rollout, migrate diagnostic consumers to `/cluster/health` using a
+current administrator session. Recheck dashboard health polling, peer sends
+and recovery on each node. A successful public heartbeat alone cannot
+confirm synchronization. Keep metrics access controls under separate review.
 
 On the review branch, check the admin response for `pending_user_sync_peers`
 after account changes. A nonzero count means the local change succeeded and

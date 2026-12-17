@@ -51,7 +51,13 @@ with opener.open('http://127.0.0.1:3000/health',timeout=3) as r:
 assert isinstance(health,dict)
 assert health.get('status') in ('healthy','degraded')
 assert health.get('version')==__version__
-assert {'dbPool','workers','circuitBreakers'} <= health.keys()
+if tuple(map(int,__version__.split('.'))) >= (5,22,74):
+    assert set(health)=={'status','version','totalProviders','healthyProviders'}
+    total,ready=health['totalProviders'],health['healthyProviders']
+    assert type(total) is int and type(ready) is int and 0 <= ready <= total
+    assert (health['status']=='healthy') == (ready>0)
+else:
+    assert {'dbPool','workers','circuitBreakers'} <= health.keys()
 try:
     opener.open('http://127.0.0.1:3000/api/auth/me',timeout=3)
 except urllib.error.HTTPError as e:

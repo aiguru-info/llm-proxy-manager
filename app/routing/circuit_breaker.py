@@ -414,7 +414,7 @@ AUTH_ERROR_PATTERNS = [
     # the provider flapped on the generic 120s hold-down forever instead of
     # being skipped for 24h and flagged "Needs re-auth".
     #
-    # Observed on Devin-Codex-Gmail: 4,457 requests / 1 success over 24 days,
+    # Observed on Example-Codex: 4,457 requests / 1 success over 24 days,
     # auto_skip_until frozen at 2026-08-20, and 104 of 320 /v1/messages
     # requests hard-failing 400 in a single day. Not xAI-specific — OpenAI
     # uses the same phrasing, so any OpenAI-family provider with a bad key
@@ -536,7 +536,7 @@ _UPSTREAM_5XX_PATTERNS = [
 # v3.8.2 note below) — a caller's malformed request is not the provider's
 # fault. Misfiled as upstream_5xx, a caller asking Cohere for
 # max_tokens=32000 (cap: 8192) counted as a PROVIDER failure. Repeated, it
-# drove Devin-Cohere's breaker open and exponential backoff locked a
+# drove Example-Cohere's breaker open and exponential backoff locked a
 # perfectly healthy provider out for ~17 hours on 2026-08-18.
 _CLIENT_ERROR_OVERRIDE_PATTERNS = [
     "badrequesterror",
@@ -661,7 +661,7 @@ _auth_failure_history: dict[str, list[float]] = {}
 # DB-persisted auto_skip — and once an earlier auto_skip_until expires it is
 # routed to again, fails, and flaps forever.
 #
-# That is not hypothetical. Devin-Codex-Gmail sat at 0/55 successes over six
+# That is not hypothetical. Example-Codex sat at 0/55 successes over six
 # hours with auto_skip_until stuck at 2026-08-20 (expired 16 days earlier),
 # because its ~3 requests per 30 minutes straddled the window boundary. Its
 # breaker cycled open -> hold-down -> closed indefinitely, and because
@@ -719,8 +719,8 @@ async def record_auth_failure(provider_id: str, error_text: str) -> None:
         # v5.22.49 — the in-memory hold is a SHORT exponential backoff keyed
         # on the consecutive auth-failure streak, NOT a flat 24h on failure
         # #1. Pre-fix, a single transient 401 benched a fully-usable provider
-        # for a day (observed 2026-10-31: Devin-Codex-Gmail — the Daybreak
-        # account, OAuth valid 8 more days — and Devin-Cohere both stuck OPEN
+        # for a day (observed 2026-10-31: Example-Codex — the Daybreak
+        # account, OAuth valid 8 more days — and Example-Cohere both stuck OPEN
         # with failures=0 and ~12h remaining), and record_success could never
         # clear it because the breaker never reached half-open within the
         # hold. Now a blip recovers in ~base seconds; a genuinely dead
@@ -745,7 +745,7 @@ async def record_auth_failure(provider_id: str, error_text: str) -> None:
         #
         # So one transient auth error stopped being a recoverable local blip
         # and became a fleet-wide 24-hour sidelining. Measured 2026-09-26:
-        # both nodes fell to 3/7 providers, and Devin-Cohere was benched for
+        # both nodes fell to 3/7 providers, and Example-Cohere was benched for
         # 24h on a record of 8 successes and 1 failure in six hours. The
         # threshold this replaced existed for exactly that case.
         #
