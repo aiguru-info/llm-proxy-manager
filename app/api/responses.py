@@ -53,12 +53,13 @@ from starlette.requests import Request as StarletteRequest
 from app.api._responses_stream import response_tool_settings, response_usage, responses_stream
 from app.compliance import wants_sse_prelude
 from app.models.database import get_db
+from app.routing.local_egress import local_egress_scope
 from app.utils.disconnect_watchdog import watch_for_disconnect
 
 logger = logging.getLogger(__name__)
 
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(local_egress_scope)])
 
 
 def _translate_request(body: dict[str, Any]) -> dict[str, Any]:

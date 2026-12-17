@@ -46,12 +46,13 @@ from app.routing.litellm_binding import (
     OWN_DISPATCHER_PROVIDER_TYPES as OWN_DISPATCHER_PROVIDER_TYPES,
 )
 from app.routing.litellm_binding import clamp_thinking_budget
+from app.routing.local_egress import local_egress, local_egress_scope
 from app.routing.retry import acompletion_with_retry
 from app.routing.router import select_provider as select_provider
 from app.utils.disconnect_watchdog import watch_for_disconnect
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(local_egress_scope)])
 
 
 # pool-leak-audit: watchdog+bounded
@@ -118,6 +119,7 @@ async def chat_completions(
         x_webhook_url,
         db,
         endpoint="completions",
+        llm_hint=llm_hint,
     )
     messages_list = body.get("messages", [])
     stream = body.get("stream", False)
@@ -226,7 +228,7 @@ async def chat_completions(
     # v3.8.9 (#267) Phase 4 — proxy-side caller-memory injection.
     # Relocated here in v3.9.5 (Phase 8) so we can gate on the chosen
     # provider's memory_disabled flag. Silent degrade on any store error.
-    if not getattr(route.provider, "memory_disabled", False):
+    if local_egress.get() is None and not getattr(route.provider, "memory_disabled", False):
         from app.memory.inject import maybe_inject_memory
 
         body, _mem_injected = await maybe_inject_memory(
@@ -283,6 +285,8 @@ async def chat_completions(
 
     vision_routed_count = 0
     if route.vision_stripped:
+        if local_egress.get() is not None:
+            raise HTTPException(422, "The selected local provider cannot process images.")
         if _cfg_settings.vision_route_enabled:
             from app.api.vision_route import transcribe_openai
 

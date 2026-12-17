@@ -47,12 +47,13 @@ from app.monitoring.helpers import record_outcome
 from app.observability.otel import llm_span
 from app.routing.aliases import resolve_alias as resolve_alias
 from app.routing.litellm_binding import OWN_DISPATCHER_PROVIDER_TYPES, clamp_thinking_budget
+from app.routing.local_egress import local_egress, local_egress_scope
 from app.routing.retry import acompletion_with_retry  # noqa: F401  (see above)
 from app.routing.router import select_provider as select_provider
 from app.utils.disconnect_watchdog import watch_for_disconnect
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(local_egress_scope)])
 
 
 # pool-leak-audit: watchdog+bounded
@@ -117,6 +118,7 @@ async def messages(
         x_webhook_url,
         db,
         endpoint="messages",
+        llm_hint=llm_hint,
     )
     messages_list = body.get("messages", [])
     stream = body.get("stream", False)
@@ -158,7 +160,7 @@ async def messages(
     #        with the real output. Upstream model never sees the
     #        placeholder.
     _proxy_tools_injected = False
-    if True:  # was: if not stream — lifted in v5.6.1
+    if local_egress.get() is None:
         # v5.7.4 — propagate the API key's MCP policy into the
         # ContextVar the FastMCP wrapper consults so the bridge's
         # list_tools / call_tool round-trip filters by the same
@@ -439,20 +441,21 @@ async def messages(
     # marker. Silent degrade on failure — never breaks live traffic.
     from app.memory.flush import maybe_flush_provider_memory
 
-    await maybe_flush_provider_memory(
-        db,
-        api_key_id=key_record.id,
-        conversation_id=x_conversation_id,
-        memory_tag=x_memory_tag,
-        new_provider_id=route.provider.id,
-    )
+    if local_egress.get() is None:
+        await maybe_flush_provider_memory(
+            db,
+            api_key_id=key_record.id,
+            conversation_id=x_conversation_id,
+            memory_tag=x_memory_tag,
+            new_provider_id=route.provider.id,
+        )
 
     # v3.8.9 (#267) Phase 4 — proxy-side caller-memory injection.
     # Relocated here in v3.9.5 (Phase 8) so we can gate on the chosen
     # provider's memory_disabled flag. Must run BEFORE Fix B translation
     # below (which consumes Anthropic-shape body['system']).
     # Silent degrade on any store error.
-    if not getattr(route.provider, "memory_disabled", False):
+    if local_egress.get() is None and not getattr(route.provider, "memory_disabled", False):
         from app.memory.inject import maybe_inject_memory
 
         body, _mem_injected = await maybe_inject_memory(
@@ -536,6 +539,8 @@ async def messages(
 
     vision_routed_count = 0
     if route.vision_stripped:
+        if local_egress.get() is not None:
+            raise HTTPException(422, "The selected local provider cannot process images.")
         if settings.vision_route_enabled:
             from app.api.vision_route import transcribe_anthropic
 
