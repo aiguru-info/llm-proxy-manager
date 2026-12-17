@@ -13,14 +13,18 @@ from pathlib import Path
 from urllib.request import urlopen
 health = json.load(urlopen("http://127.0.0.1:3000/health", timeout=2))
 assert health["status"] in {"healthy", "degraded"} and health["totalProviders"] == 0
-with sqlite3.connect("file:/app/data/llmproxy.db?mode=ro", uri=True) as db:
-    admin_id = db.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()[0]
+with sqlite3.connect("file:/app/data/llmproxy.db?mode=rw", uri=True) as db:
+    assert db.execute("SELECT count(*) FROM users").fetchone()[0] == 0
+    if sys.argv[1] == "initial":
+        db.execute("CREATE TABLE IF NOT EXISTS fixture_marker (id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO fixture_marker VALUES (lower(hex(randomblob(16))))")
+    marker_id = db.execute("SELECT id FROM fixture_marker").fetchone()[0]
 marker = Path("/app/logs/portable-volume-check")
 if sys.argv[1] == "initial":
-    marker.write_text(admin_id)
+    marker.write_text(marker_id)
 else:
-    assert marker.read_text() == admin_id
-print(json.dumps([os.getuid(), os.getgid(), health["version"], admin_id]))
+    assert marker.read_text() == marker_id
+print(json.dumps([os.getuid(), os.getgid(), health["version"], marker_id]))
 """
 
 

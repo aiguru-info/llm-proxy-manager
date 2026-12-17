@@ -19,7 +19,7 @@ import os as _os  # noqa: E402
 #
 #   1. LLMPROXY_TEST_EPHEMERAL=1 — boot a private throwaway instance for this
 #      run (see tests/_ephemeral.py). Self-contained: no network, no shared
-#      deployment, admin/admin, deleted at exit. This is what CI uses and what
+#      deployment, generated admin password, deleted at exit. This is what CI uses and what
 #      you want locally almost always.
 #   2. LLMPROXY_TEST_BASE_URL=<url> with LLMPROXY_TEST_LIVE=1 — point at a real
 #      deployment on purpose (the smoke instance, a dev node).
@@ -42,26 +42,22 @@ _EXPLICIT_BASE_URL = _os.environ.get("LLMPROXY_TEST_BASE_URL")
 # ``.invalid`` is reserved by RFC 2606 and can never resolve.
 _UNROUTABLE = "http://llmproxy-tests-not-configured.invalid/llm-proxy2"
 
+ADMIN_USER = _os.environ.get("LLMPROXY_TEST_ADMIN_USER", "admin")
+ADMIN_PASS = _os.environ.get("LLMPROXY_TEST_ADMIN_PASS", "")
+if _EPHEMERAL_REQUESTED:
+    # The private fixture owns a fresh admin account for this run.
+    ADMIN_USER = "admin"
+    ADMIN_PASS = uuid.uuid4().hex
+
 if _EPHEMERAL_REQUESTED:
     from tests._ephemeral import start_ephemeral
 
-    BASE_URL = start_ephemeral()
+    BASE_URL = start_ephemeral(ADMIN_PASS)
 elif _EXPLICIT_BASE_URL:
     BASE_URL = _EXPLICIT_BASE_URL
 else:
     BASE_URL = _UNROUTABLE
 
-ADMIN_USER = _os.environ.get("LLMPROXY_TEST_ADMIN_USER", "admin")
-# v4.4.29 — credential moved out of source. Pre-fix the admin password
-# lived in plaintext in this committed file, making it indefinitely
-# visible in git history on a public repo. Now read from
-# LLMPROXY_TEST_ADMIN_PASS at test time (operator sets it in their
-# shell or .env); fall back to the documented default "admin" so a
-# from-scratch checkout against a default-credentials dev box still
-# works. Integration runs that purge tombstones (gated behind
-# LLMPROXY_TEST_PURGE_LIVE=1 since v4.4.24/F-INFRA-001) also need
-# this env var set to authenticate against live.
-ADMIN_PASS = _os.environ.get("LLMPROXY_TEST_ADMIN_PASS", "admin")
 MOCK_PORT = 9876
 DOCKER_BRIDGE_IP = "172.18.0.1"
 # v5.22.38 — the proxy has to be able to reach the mock. A containerised

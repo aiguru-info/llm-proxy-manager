@@ -33,9 +33,8 @@ from tests.conftest import ADMIN_PASS, ADMIN_USER, BASE_URL  # noqa: F401
 # (v4.4.29). This file kept the plaintext production admin password long
 # after conftest.py was fixed, so it stayed readable by anyone on the
 # public repo — confirmed 2026-08-12 by fetching it anonymously from
-# raw.githubusercontent.com. Read from LLMPROXY_TEST_ADMIN_PASS; fall
-# back to the documented default "admin" so a from-scratch checkout
-# against a default-credentials dev box still works.
+# raw.githubusercontent.com. Shared instances use LLMPROXY_TEST_ADMIN_PASS;
+# isolated runs provision their own disposable administrator.
 
 
 @pytest.fixture(scope="session")

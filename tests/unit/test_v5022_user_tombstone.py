@@ -13,7 +13,6 @@ Fix:
   - GET /api/users filters tombstoned rows
   - POST /api/users restores by-username if a tombstoned row exists
   - Login filters tombstoned rows
-  - ensure_default_admin filters tombstoned rows
   - Cluster sync push includes deleted_at + last_user_edit_at
   - Cluster sync apply respects tombstones + LWW
 """
