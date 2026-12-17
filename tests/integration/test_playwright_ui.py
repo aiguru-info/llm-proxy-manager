@@ -315,8 +315,8 @@ class TestLLMProxy2API:
         # run in CI. Assert the shape, not a frozen major.
         assert re.match(r"^\d+\.\d+", data["version"]), data["version"]
         assert int(data["version"].split(".")[0]) >= 5, f"version went backwards: {data['version']}"
-        assert "status" in data
-        assert "circuitBreakers" in data
+        assert set(data) == {"status", "version", "totalProviders", "healthyProviders"}
+        assert page.request.get(f"{BASE_URL}/cluster/health").status == 401
 
     def test_health_no_auth_required(self, page: Page):
         """Health must be public (cluster peers call it without auth)."""
@@ -375,6 +375,64 @@ class TestLLMProxy2UI:
         login(page)
         assert page.url.startswith(BASE_URL)
         expect(page.locator("h1")).to_contain_text("Dashboard")
+
+    def test_dashboard_requests_private_diagnostics(self, page: Page):
+        with page.expect_response("**/cluster/health") as observed:
+            login(page)
+        response = observed.value
+        assert response.status == 200
+        assert "no-store" in response.headers["cache-control"]
+        assert "circuitBreakers" in response.json()
+        summary = page.request.get(f"{BASE_URL}/health").json()
+        assert set(summary) == {"status", "version", "totalProviders", "healthyProviders"}
+
+    @pytest.mark.skipif(
+        os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="Creates a disposable dashboard user"
+    )
+    def test_private_badge_clears_on_denial_and_account_switch(self, page: Page, admin_session):
+        import secrets
+
+        username = f"health-{secrets.token_hex(5)}"
+        password = secrets.token_urlsafe(24)
+        response = admin_session.post(
+            f"{BASE_URL}/api/users", json={"username": username, "password": password}
+        )
+        assert response.status_code == 200
+        user_id = response.json()["id"]
+        private_requests = []
+        summary = {
+            "status": "healthy",
+            "version": "fixture",
+            "totalProviders": 2,
+            "healthyProviders": 1,
+        }
+
+        def diagnostics(route):
+            private_requests.append(route.request.method)
+            if len(private_requests) > 1:
+                route.fulfill(status=403, json={"detail": "Denied"})
+            else:
+                route.fulfill(json={**summary, "circuitBreakers": {"fixture": {"state": "open"}}})
+
+        try:
+            page.route("**/cluster/health", diagnostics)
+            login(page)
+            badge = page.locator("header").get_by_text("Provider tripped", exact=False)
+            expect(badge).to_be_visible()
+            page.locator('[title="Refresh health"]').click()
+            expect(badge).to_be_hidden()
+            page.locator('[title="Sign out"]').click()
+            expect(page).to_have_url(f"{BASE_URL}/login", timeout=8_000)
+            before = len(private_requests)
+            page.fill('input[autocomplete="username"]', username)
+            page.fill('input[autocomplete="current-password"]', password)
+            page.click('button[type="submit"]')
+            expect(page.locator("header")).to_contain_text(username)
+            expect(page.locator("header")).to_contain_text("providers")
+            expect(badge).to_be_hidden()
+            assert len(private_requests) == before
+        finally:
+            admin_session.delete(f"{BASE_URL}/api/users/{user_id}")
 
     def test_dashboard_stat_cards_visible(self, page: Page):
         login(page)

@@ -187,7 +187,7 @@ def _model_family_provider_types(model: str) -> set[str] | None:
 #
 # Their credentials are OAuth session tokens, not API keys. Handing one to
 # litellm posts a session token at a vendor API endpoint, which rejects it —
-# measured 2026-09-18 against Devin-Codex-Gmail:
+# measured 2026-09-18 against Example-Codex:
 #
 #   litellm.acompletion('openai/gpt-5.5', <chatgpt oauth token>)
 #     -> OpenAIException 401 "insufficient permissions ...

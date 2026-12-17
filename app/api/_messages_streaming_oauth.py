@@ -273,7 +273,7 @@ async def _complete_claude_oauth(
     provider_name: str | None = None,
     # v3.0.58: plumb the raw LLM-Hint header through claude-oauth so
     # event_meta.lmrh_hint captures it (the claude-oauth dispatch path
-    # was uninstrumented in v3.0.55, leaving paperless's hint invisible
+    # was uninstrumented in v3.0.55, leaving the client's hint invisible
     # in activity logs even though FastAPI parsed it correctly).
     llm_hint: str | None = None,
 ) -> dict:

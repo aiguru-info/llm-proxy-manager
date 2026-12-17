@@ -565,7 +565,7 @@ RFC7231
 
 An open-source reference implementation of this specification is available
 under the Apache-2.0 license at
-`https://github.com/dblagbro/llm-proxy-manager` (see `app/routing/lmrh.py`).
+`https://github.com/aiguru-info/llm-proxy-manager` (see `app/routing/lmrh.py`).
 The implementation ships as a production-grade Python FastAPI service and
 is deployed across a three-node cluster. It exercises every dimension in
 this document and both header fields.

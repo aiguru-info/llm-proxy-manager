@@ -129,7 +129,7 @@ Optional query params:
   "providers": [
     {
       "id": "8beb17c4bd11de26",
-      "name": "Grok-Web-Devin",
+      "name": "Browser-Example",
       "type": "grok-web",
       "priority": 1,
       "cost_class": "subscription",
@@ -262,7 +262,7 @@ Authorization: Bearer llmp-...
     {
       "rank": 1,
       "provider_id": "...",
-      "provider_name": "Devin-Anthropic-Max-Gmail",
+      "provider_name": "Example-Chat-B",
       "model_id": "claude-sonnet-4-6",
       "score": 0.94,
       "unmet_hints": [],

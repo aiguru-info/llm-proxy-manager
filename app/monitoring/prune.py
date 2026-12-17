@@ -130,7 +130,7 @@ def _error_retention_days() -> int:
 
 def _probe_retention_days() -> int:
     """v3.0.98: probe events (api_key_id='probe-keepalive') age out faster
-    than real-caller events. With paperless paused, ~80% of fleet traffic
+    than real-caller events. With the client paused, ~80% of fleet traffic
     is keepalive probes — keeping all 30 days of them is wasteful when
     nothing's diagnostic past a week. Minimum is whatever the regular
     retention is (probes never live LONGER than real events).

@@ -1000,11 +1000,6 @@ async def _lmrh_warning_middleware(request: _LmrhRequest, call_next):
 
 
 # ── Utility endpoints ────────────────────────────────────────────────────────
-@app.get("/health")
-async def health():
-    return {"status": "ok", "version": __version__}
-
-
 @app.get("/version")
 async def version():
     return {"service": "llm-proxy", "version": __version__, "docs": "/docs"}

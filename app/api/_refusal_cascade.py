@@ -7,7 +7,7 @@ providers (excluding the ones already tried) and returns whichever
 first produces a clean response — or reports chain exhaustion if none
 succeed.
 
-Design decisions locked from DevinGPT team's 2026-07-05 memo:
+Design decisions locked from ChatClient team's 2026-07-05 memo:
 - NO silent substitution: every attempt writes an activity_log row +
   X-Refusal-Retry-* headers. Operator can audit the full chain.
 - Reuses ``refusal_detection.detect_refusal`` (same regex signature
@@ -113,7 +113,7 @@ async def maybe_cascade_on_refusal(
 
     _initial_pattern = _match.pattern_name
     # v5.20.1 note: per-key priority chain (refusal_retry_priority_chain)
-    # is documented in the DevinGPT memo as a future column. It needs a
+    # is documented in the ChatClient memo as a future column. It needs a
     # ``prefer_provider_id`` kwarg on select_provider which doesn't
     # exist yet; that's a v5.20.2 candidate. Today's cascade uses the
     # LMRH ranking with the current provider(s) excluded — same order

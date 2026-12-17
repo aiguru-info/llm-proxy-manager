@@ -121,7 +121,7 @@ async def evaluate_rules_for_provider(
     # utilization (``five_hour``) that hits 100% on session-max well
     # before the weekly cap. Pre-v5.0.15 the rotation logic only looked
     # at ``seven_day_utilization`` — so when a provider's session window
-    # exhausted (e.g. Devin-Anthropic-Max-VG at 100% five-hour / 13%
+    # exhausted (e.g. Example-Chat-A at 100% five-hour / 13%
     # weekly on 2026-06-04) the router kept picking it as if it were
     # healthy. Now we treat the session bucket as a hard 100% cap (no
     # hysteresis — it's not a tunable policy, it's an upstream lockout)

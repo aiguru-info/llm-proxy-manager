@@ -1,4 +1,4 @@
-"""v5.15.3 (#508 P1-5) — /health.oauthAccounts observability block.
+"""v5.15.3 (#508 P1-5) — /cluster/health.oauthAccounts observability block.
 
 Surfaces per-cluster snapshot of the OAuth fan-out state so operators
 can answer: "is my picker actually rotating across accounts?" without
@@ -20,10 +20,7 @@ Snapshot shape returned by ``snapshot_oauth_accounts()``::
       }
     }
 
-Cached for 15s to avoid hitting the DB on every /health call — the
-existing 3s health cache already excludes clusterSync + workers + this
-block from its body; the 15s here is the second-order cheapness for
-tight-loop probers.
+Cached for 15s independently of the public provider counts.
 """
 
 from __future__ import annotations
@@ -158,8 +155,8 @@ async def snapshot_oauth_accounts(db: AsyncSession) -> dict:
         _cache["ts"] = now
         _cache["body"] = body
         return body
-    except Exception as e:
-        return {"error": str(e)[:200]}
+    except Exception:
+        return {"error": "unavailable"}
 
 
 def reset_cache_for_tests() -> None:

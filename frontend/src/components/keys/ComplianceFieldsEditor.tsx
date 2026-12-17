@@ -392,7 +392,7 @@ export function ComplianceFieldsEditor({
               Refusal retry (cascade)
             </p>
             <p className="text-xs text-gray-400">
-              When detection fires, auto-cascade to a different provider (v5.20.1). Non-streaming only. DevinGPT team has this OFF by design — they use client-side retry chain instead.
+              Retry refused requests with another provider. Applies to non-streaming requests only. Leave off if the client manages retries.
             </p>
           </div>
           <Switch

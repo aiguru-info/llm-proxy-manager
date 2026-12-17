@@ -63,7 +63,7 @@ _REFUSAL_RATE_TO_SAFETY_FLOOR: dict[str, int] = {
 # Complements the existing per-provider ``refusal-rate`` (which
 # describes the provider's baseline behavior).
 #
-# Semantics (from DevinGPT team's named use cases):
+# Semantics (from ChatClient team's named use cases):
 #   strict   — creative-writing / policy-sensitive contexts; caller
 #              wants a model that WILL refuse edgy content
 #   default  — no opinion; leave routing alone
@@ -132,7 +132,7 @@ class CapabilityProfile:
     model_id: str
     # v3.0.25: surface the provider's display name on the profile so the
     # LMRH scorer can match exclude= / provider-hint= dims against either
-    # provider_type ("anthropic") or display name ("Devin-Cohere").
+    # provider_type ("anthropic") or display name ("Example-Cohere").
     provider_name: str = ""
     tasks: list[str] = field(default_factory=lambda: ["chat"])
     latency: str = "medium"

@@ -17,8 +17,8 @@ exactly as the local it stood in for, so the moved code needed no edits at all.
 Original rationale, preserved verbatim:
 
     # v3.0.38: claude-oauth on /v1/chat/completions via OpenAI↔Anthropic
-    # wire-format translation. DevinGPT ask 2026-05-01: their stack speaks
-    # OpenAI ChatCompletion only; this lets them reach Devin-Anthropic-Max-VG
+    # wire-format translation. ChatClient ask 2026-05-01: their stack speaks
+    # OpenAI ChatCompletion only; this lets them reach Example-Chat-A
     # without a 600-LOC client-side branch for /v1/messages.
 """
 

@@ -128,7 +128,7 @@ MEMORY_OPERATIONS_TOTAL = Counter(
 # This counter makes the gating header VISIBLE: it increments on
 # every /v1/messages + /v1/chat/completions request, labeled by
 # whether the header was present + which endpoint. The moment a
-# consumer (e.g. DevinGPT) starts sending X-Conversation-Id, the
+# consumer (e.g. ChatClient) starts sending X-Conversation-Id, the
 # ``has_conversation_id="true"`` series climbs and the operator
 # knows caller-memory write-back has begun — without having to
 # diff the caller_memory table or read consumer-side logs.

@@ -93,7 +93,7 @@ explicitly asked the rule to apply changes by itself.
 
 COORDINATION — multiple operators share this proxy. Before you PROPOSE a provider \
 change, call get_recent_changes; if another operator recently changed the same \
-provider, mention it plainly ("dblagbro raised this provider's priority 20 min ago") \
+provider, mention it plainly ("An operator raised this provider's priority 20 min ago") \
 so two people don't fight blind. You can also search every operator's past AIRI \
 conversations with search_conversations to recall an earlier discussion.
 

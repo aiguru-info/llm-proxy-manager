@@ -33,7 +33,7 @@ from app.routing.hedging import record_ttft_sample
 
 # v3.0.50: provider_types whose calls consume a flat-rate subscription
 # quota rather than per-call billing. estimate_cost() returns the
-# litellm-rate value for these calls (paperless ai-analyzer was reading
+# litellm-rate value for these calls (document client was reading
 # $7/hr inflated from cross-family-substituted gpt-4o → codex-oauth
 # routes that cost the operator $0 in real money). Surface the litellm
 # rate as ``quota_usd`` for visibility but record ``cost_usd=0`` so
@@ -585,14 +585,14 @@ async def record_outcome(
     request_body: Any = None,
     response_body: Any = None,
     provider_name: str | None = None,
-    # v3.0.35: new self-serve diagnostic fields per DevinGPT 2026-05-01 ask.
+    # v3.0.35: new self-serve diagnostic fields per ChatClient 2026-05-01 ask.
     # All optional + backwards-compat — older callers stay working.
     requested_model: str | None = None,
     had_lmrh_hint: bool = False,
     lmrh_warnings: list[str] | None = None,
     # v3.0.55: capture the raw LLM-Hint header value so post-hoc cost /
     # routing diagnostics don't have to guess at what the caller sent.
-    # 2026-05-04 burn diagnosis hit a wall on this — paperless's hint was
+    # 2026-05-04 burn diagnosis hit a wall on this — the client's hint was
     # silently rerouting them off claude-oauth onto Vertex (economy-tier
     # mismatch) and we couldn't see the hint to confirm.
     lmrh_hint_raw: str | None = None,
@@ -616,7 +616,7 @@ async def record_outcome(
     blocked_company: str | None = None,
     served_company: str | None = None,
 ) -> None:
-    # v3.0.50: classify provider as subscription vs per-call so paperless's
+    # v3.0.50: classify provider as subscription vs per-call so the client's
     # cost ticker (and api_keys.total_cost_usd) doesn't inflate from
     # cross-family substitutions that route to codex-oauth at $0 real cost.
     # v3.0.57: prefer the explicit Provider.cost_class column when set;
@@ -703,7 +703,7 @@ async def record_outcome(
         # whatever revoked the key is fixed (admin re-keyed, OAuth refreshed, etc.)
         clear_auth_failure(provider_id)
         # v2.8.5: human-friendly message — use provider_name when given.
-        # Reads e.g. "Devin-VG · claude-sonnet-4-6" instead of just "claude-oauth".
+        # Reads e.g. "Example-A · claude-sonnet-4-6" instead of just "claude-oauth".
         msg_prefix = "[probe] " if is_probe else ""
         msg = f"{msg_prefix}{provider_name} · {model}" if provider_name else f"{msg_prefix}{model}"
         # v3.7.13 R5 — branch-agnostic meta fields (provider/key

@@ -43,11 +43,11 @@ def build_capability_header(
         "cheapest"        — cascade cheap-first step picked this
         "p2c"             — PeakEWMA + power-of-two-choices tie-break
 
-    v3.0.37: model_override (DevinGPT report 2026-05-01). The capability
+    v3.0.37: model_override (ChatClient report 2026-05-01). The capability
     profile carries the provider's canonical model id (e.g. ``gpt-4o``)
     while the caller may have asked for a specific variant (e.g.
     ``gpt-4o-mini``). The header used to report the canonical, leaving
-    DevinGPT's substitution detector with a header/body mismatch.
+    ChatClient's substitution detector with a header/body mismatch.
     Passing the caller's model resolves to the correct value.
     """
     model_str = model_override or profile.model_id

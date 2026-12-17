@@ -482,10 +482,10 @@ export interface ClusterStatus {
 export interface HealthStatus {
   status: 'healthy' | 'degraded'
   version: string
-  nodeId: string | null
+  nodeId?: string | null
   totalProviders: number
   healthyProviders: number
-  circuitBreakers: Record<string, CircuitBreakerInfo>
+  circuitBreakers?: Record<string, CircuitBreakerInfo>
 }
 
 export interface ExternalStatus {

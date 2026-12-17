@@ -1,9 +1,6 @@
 """v5.22.7 — minimal SMTP sender.
 
-Mirrors the sender that has been working in the operator's DevinGPT project
-(smtplib + STARTTLS against smtpauth.earthlink.net:587, with an explicit
-HELO/EHLO name because that relay requires one). Deliberately dependency-light:
-no new packages, no async mail library.
+Uses smtplib with STARTTLS. Relays can require an explicit HELO/EHLO name.
 
 Config comes from the runtime settings store (so it is editable in the admin UI)
 and falls back to env-backed Pydantic settings:

@@ -92,6 +92,8 @@ async def test_worker_heartbeat_refreshes_on_cached_health(monkeypatch):
     import time
     from unittest.mock import AsyncMock
 
+    from fastapi import Response
+
     from app.api import cluster
     from app.monitoring import worker_heartbeat
 
@@ -99,8 +101,8 @@ async def test_worker_heartbeat_refreshes_on_cached_health(monkeypatch):
     monkeypatch.setattr(cluster, "_oauth_accounts_snapshot", AsyncMock(return_value=[]))
     snapshots = AsyncMock(side_effect=[[{"stale": True}], [{"stale": False}]])
     monkeypatch.setattr(worker_heartbeat, "snapshot_all", snapshots)
-    assert (await cluster.health())["workers"] == [{"stale": True}]
-    assert (await cluster.health())["workers"] == [{"stale": False}]
+    assert (await cluster.health_diagnostics(Response()))["workers"] == [{"stale": True}]
+    assert (await cluster.health_diagnostics(Response()))["workers"] == [{"stale": False}]
 
 
 def test_health_envelope_workers_block_uses_snapshot_all():

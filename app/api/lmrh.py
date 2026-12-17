@@ -72,7 +72,7 @@ def _builtin_dim_names() -> set[str]:
     substring-check opt-out.
 
     v3.0.70: ``fallback-chain`` added as a synonym of ``provider-hint``.
-    paperless-ai-analyzer ships ``fallback-chain=anthropic;require`` on
+    document-client ships ``fallback-chain=anthropic;require`` on
     every call (1153 events / 2h observed); pre-v3.0.70 the dim was
     unknown so the ``;require`` hard constraint was silently dropped
     (and the caller got an ``unknown-dim:fallback-chain`` warning header
@@ -119,7 +119,7 @@ class RegisterRequest(BaseModel):
     examples: list[str] = Field(default_factory=list)
     owner_app: str | None = Field(
         None,
-        description="Free-form identifier for traceability (e.g. 'paperless-ai-analyzer')",
+        description="Free-form identifier for traceability (e.g. 'document-client')",
     )
 
 

@@ -147,7 +147,7 @@ async def chat_completions(
     # v3.0.27 inline rationale (preserved): reject embedding-only model
     # names at chat entry. Cohere's chat API returns 400 on `embed-*`
     # slugs; OpenAI does the same on `text-embedding-*`. Misroute
-    # discovered when Devin-Cohere's default_model (embed-english-v3.0)
+    # discovered when Example-Cohere's default_model (embed-english-v3.0)
     # was reached via the default-fallthrough path on a chat call.
     # a clear pointer than let it fail upstream.
     from app.routing.router import _is_embedding_model

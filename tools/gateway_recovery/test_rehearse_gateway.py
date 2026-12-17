@@ -451,10 +451,10 @@ def test_successful_create_verifies_image_passwd_before_any_start(tmp_path):
     assert not any(call[0] == "start" for call in fake.calls)
 
 
-def execute_probe(monkeypatch, payload, health_http=200, auth_http=401):
+def execute_probe(monkeypatch, payload, health_http=200, auth_http=401, image_version="5.22.54"):
     """Execute the actual container probe with synthetic HTTP/import responses only."""
     version = types.ModuleType("app.__version__")
-    version.__version__ = "5.22.54"
+    version.__version__ = image_version
     monkeypatch.setitem(sys.modules, "app.__version__", version)
     calls = []
 
@@ -536,3 +536,11 @@ def test_actual_probe_rejects_non_success_http(monkeypatch):
 def test_actual_probe_keeps_exact_anonymous_denial_requirement(monkeypatch, auth_http):
     with pytest.raises(AssertionError):
         execute_probe(monkeypatch, health_payload(), auth_http=auth_http)
+
+
+def test_minimal_heartbeat_for_current_images(monkeypatch):
+    body = {"version": "5.22.74", "status": "degraded", "totalProviders": 2, "healthyProviders": 0}
+    execute_probe(monkeypatch, body, image_version="5.22.74")
+    for change in ({"workers": {}}, {"healthyProviders": 3}, {"status": "healthy"}):
+        with pytest.raises(AssertionError):
+            execute_probe(monkeypatch, body | change, image_version="5.22.74")

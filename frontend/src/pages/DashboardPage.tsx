@@ -1,7 +1,8 @@
+import { useGatewayHealth } from '@/api/useGatewayHealth'
 import { useQuery } from '@tanstack/react-query'
 import { Server, Activity, DollarSign, Zap, AlertTriangle, Clock, Gauge } from 'lucide-react'
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
-import { clusterApi, monitoringApi, providersApi } from '@/api'
+import { monitoringApi, providersApi } from '@/api'
 import { StatCard } from '@/components/ui/StatCard'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
@@ -22,7 +23,7 @@ function fmtLatency(ms: number) {
 }
 
 export function DashboardPage() {
-  const { data: health } = useQuery({ queryKey: ['health'], queryFn: clusterApi.health, refetchInterval: 15_000 })
+  const { data: health } = useGatewayHealth()
   const { data: metrics } = useQuery({ queryKey: ['metrics', 24], queryFn: () => monitoringApi.metrics(24), refetchInterval: 60_000 })
   const { data: providers } = useQuery({ queryKey: ['providers'], queryFn: providersApi.list, refetchInterval: 30_000 })
   const { data: activity } = useQuery({ queryKey: ['activity'], queryFn: () => monitoringApi.activity({ limit: 20 }), refetchInterval: 10_000 })

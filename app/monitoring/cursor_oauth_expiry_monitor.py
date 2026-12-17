@@ -290,7 +290,7 @@ async def _run_one_sweep(
             # 7 days out from expiry: refresh doesn't run (7 > 1),
             # `_refresh_ok=False`, warning fires. Nothing for the
             # operator to act on — refresh will handle it at day 1.
-            # Devin-Codex-Gmail was firing daily warnings for 6 days
+            # Example-Codex was firing daily warnings for 6 days
             # ahead of its refresh window.
             #
             # New gate: suppress the warning if the provider IS

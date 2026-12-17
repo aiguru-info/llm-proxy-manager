@@ -156,7 +156,7 @@ async def dispatch_codex_oauth(
     v3.0.97: now calls ``record_outcome`` so real codex-oauth traffic shows
     up in activity_log + metrics. Pre-v3.0.97 this dispatch path had ZERO
     logging — only keepalive probes were visible for codex-oauth providers.
-    Operator question on 2026-05-07 ("logs for Devin-Codex-Gmail provider
+    Operator question on 2026-05-07 ("logs for Example-Codex provider
     don't have any response messages") surfaced this. Real callers get the
     same record_outcome treatment as the claude-oauth path now.
     """

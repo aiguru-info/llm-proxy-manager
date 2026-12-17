@@ -966,7 +966,7 @@ async def messages(
             lmrh_hint_raw=llm_hint or None,
         )
         # 2026-09-10 diagnostic — a ChatGPT-oauth-plan provider
-        # (Devin-Codex-Gmail) was observed dispatching an ``xai/``-prefixed
+        # (Example-Codex) was observed dispatching an ``xai/``-prefixed
         # model, so litellm posted a ChatGPT OAuth token to api.x.ai and got
         # back "Incorrect API key provided". The old message named only the
         # provider id, which hid the mismatch. Logging the provider type and
