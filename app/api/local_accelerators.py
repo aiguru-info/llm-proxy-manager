@@ -25,6 +25,9 @@ async def list_accelerators(_: AdminUser = Depends(require_admin)) -> dict[str, 
     snap = await collect_snapshot()
     result = snapshot_as_api(snap)
     if snap.enabled:
+        from app.resources.queue import waiting_room
+
+        result["ollama"]["queue_depth"] = waiting_room.depth
         result["ollama"]["residency"] = residency.status(
             [model.name for model in snap.ollama_models], snap.ollama_ok
         )

@@ -53,8 +53,9 @@ async def maybe_extract_memory_writes(
     """
     try:
         from app.config import settings
+        from app.routing.local_egress import local_egress
 
-        if not getattr(settings, "caller_memory_enabled", False):
+        if local_egress.get() or not getattr(settings, "caller_memory_enabled", False):
             return 0
         if not conversation_id:
             return 0

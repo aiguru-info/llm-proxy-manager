@@ -725,6 +725,12 @@ class Settings(BaseSettings):
     local_accel_enabled: bool = Field(False, alias="LOCAL_ACCEL_ENABLED")
     local_accel_manage_residency: bool = Field(False, alias="LOCAL_ACCEL_MANAGE_RESIDENCY")
     local_accel_admission_enabled: bool = Field(False, alias="LOCAL_ACCEL_ADMISSION_ENABLED")
+    local_accel_async_enabled: bool = Field(False, alias="LOCAL_ACCEL_ASYNC_ENABLED")
+    local_accel_queue_max: int = Field(2, ge=1, le=128, alias="LOCAL_ACCEL_QUEUE_MAX")
+    local_accel_queue_max_wait_sec: int = Field(
+        120, ge=1, le=3600, alias="LOCAL_ACCEL_QUEUE_MAX_WAIT_SEC"
+    )
+    local_accel_sync_wait_max_sec: int = Field(20, ge=0, alias="LOCAL_ACCEL_SYNC_WAIT_MAX_SEC")
     local_accel_ram_reserve_mb: int = Field(6144, ge=0, alias="LOCAL_ACCEL_RAM_RESERVE_MB")
     local_accel_vram_headroom_mb: int = Field(512, ge=0, alias="LOCAL_ACCEL_VRAM_HEADROOM_MB")
     local_accel_max_in_flight: int = Field(1, ge=1, alias="LOCAL_ACCEL_MAX_IN_FLIGHT")

@@ -46,12 +46,13 @@ from app.routing.litellm_binding import (
     OWN_DISPATCHER_PROVIDER_TYPES as OWN_DISPATCHER_PROVIDER_TYPES,
 )
 from app.routing.litellm_binding import clamp_thinking_budget
+from app.routing.local_egress import local_egress, local_egress_scope
 from app.routing.retry import acompletion_with_retry
 from app.routing.router import select_provider as select_provider
 from app.utils.disconnect_watchdog import watch_for_disconnect
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(local_egress_scope)])
 
 
 # pool-leak-audit: watchdog+bounded
@@ -118,6 +119,7 @@ async def chat_completions(
         x_webhook_url,
         db,
         endpoint="completions",
+        llm_hint=llm_hint,
     )
     messages_list = body.get("messages", [])
     stream = body.get("stream", False)
@@ -186,6 +188,7 @@ async def chat_completions(
     # messages.py uses the actionable variant.
     # v3.0.38 still applies: claude-oauth is reachable from /v1/chat/completions
     # via the OpenAI↔Anthropic wire-format translator — no exclusion needed.
+    from app.api._accelerator_queue import queue_or_refuse, replay_if_requested
     from app.api._compliance_handler import raise_for_no_substitute_exception
     from app.api._request_pipeline import (
         resolve_auto_model_into_body,
@@ -195,7 +198,10 @@ async def chat_completions(
     # v5.0.0 → v5.0.9 — `ComplianceNoSubstituteError` / `…NoLocalProviderError`
     # → 503 conversion extracted to ``_compliance_handler.raise_for_no_substitute_exception``.
     from app.compliance import ComplianceNoSubstituteError
+    from app.resources.errors import ResourceUnavailable
 
+    if replay := await replay_if_requested(db, request, key_record):
+        return replay
     try:
         route = await select_provider_with_503(
             db,
@@ -211,6 +217,8 @@ async def chat_completions(
             # (and max_completion_tokens on newer clients).
             requested_max_tokens=(body.get("max_tokens") or body.get("max_completion_tokens")),
         )
+    except ResourceUnavailable as exc:
+        return await queue_or_refuse(exc, db, request, key_record, body, messages_list, hint)
     except ComplianceNoSubstituteError as _exc:
         await raise_for_no_substitute_exception(
             _exc,
@@ -226,7 +234,7 @@ async def chat_completions(
     # v3.8.9 (#267) Phase 4 — proxy-side caller-memory injection.
     # Relocated here in v3.9.5 (Phase 8) so we can gate on the chosen
     # provider's memory_disabled flag. Silent degrade on any store error.
-    if not getattr(route.provider, "memory_disabled", False):
+    if local_egress.get() is None and not getattr(route.provider, "memory_disabled", False):
         from app.memory.inject import maybe_inject_memory
 
         body, _mem_injected = await maybe_inject_memory(
@@ -283,6 +291,8 @@ async def chat_completions(
 
     vision_routed_count = 0
     if route.vision_stripped:
+        if local_egress.get() is not None:
+            raise HTTPException(422, "The selected local provider cannot process images.")
         if _cfg_settings.vision_route_enabled:
             from app.api.vision_route import transcribe_openai
 
