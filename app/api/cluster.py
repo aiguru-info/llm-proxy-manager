@@ -15,6 +15,7 @@ from app.auth.admin import AdminUser, require_admin
 from app.cluster.auth import sign_payload as sign_payload
 from app.cluster.auth import verify_cluster_request, verify_payload
 from app.cluster.manager import apply_sync, get_cluster_status
+from app.cluster.sync import PartialSyncError, report_partial_sync
 from app.config import settings
 from app.models.database import get_db
 from app.routing.circuit_breaker import get_all_states
@@ -36,6 +37,17 @@ _HEALTH_CACHE: dict = {"ts": 0.0, "body": None}
 _HEALTH_CACHE_TTL_SEC = 3.0
 
 
+def _provider_health(ids: list[str]) -> dict:
+    # Routing may try a half-open provider. Reading health must never start a probe.
+    states = get_all_states()
+    healthy = sum(states.get(pid, {}).get("state", "closed") == "closed" for pid in ids)
+    return {
+        "status": "healthy" if healthy else "degraded",
+        "totalProviders": len(ids),
+        "healthyProviders": healthy,
+    }
+
+
 @router.get("/health")
 async def health():
     """Public health endpoint — also used by cluster peers for heartbeat.
@@ -45,57 +57,26 @@ async def health():
 
     now = _time.time()
     if _HEALTH_CACHE["body"] is not None and now - _HEALTH_CACHE["ts"] < _HEALTH_CACHE_TTL_SEC:
-        # Re-evaluate CB state + pool snapshot on every call; only the
-        # provider count is cached. v3.10.3 — the cache-hit path
-        # previously re-added only ``circuitBreakers``, so ``dbPool`` was
-        # absent on every cache hit (i.e. ~2 of every 3s window). Both
-        # are excluded from the cached body (line below) precisely so
-        # they stay live — both must therefore be re-added here.
-        # v5.4.0 — worker heartbeats join CB + dbPool as always-live.
-        cached = _HEALTH_CACHE["body"]
-        return {
-            **cached,
-            "circuitBreakers": get_all_states(),
-            "dbPool": _db_pool_snapshot(),
-            "workers": await _workers_snapshot(),
-            "clusterSync": _cluster_sync_snapshot(),
-            "oauthAccounts": await _oauth_accounts_snapshot(),
-        }
+        provider_ids = _HEALTH_CACHE["body"]
+    else:
+        from sqlalchemy import select
 
-    from sqlalchemy import select
+        from app.models.database import AsyncSessionLocal
+        from app.models.db import Provider
 
-    from app.models.database import AsyncSessionLocal
-    from app.models.db import Provider
-    from app.routing.circuit_breaker import is_available
+        async with AsyncSessionLocal() as db:
+            ids = select(Provider.id).where(
+                Provider.enabled.is_(True), Provider.deleted_at.is_(None)
+            )
+            provider_ids = list(await db.scalars(ids))
+        _HEALTH_CACHE.update(ts=now, body=provider_ids)
 
-    async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Provider).where(Provider.enabled.is_(True)))
-        providers = result.scalars().all()
-
-    total = len(providers)
-    healthy = 0
-    for p in providers:
-        if await is_available(p.id):
-            healthy += 1
-
-    body = {
-        "status": "healthy" if healthy > 0 else "degraded",
+    return {
+        **_provider_health(provider_ids),
+        "circuitBreakers": get_all_states(),
+        "dbPool": _db_pool_snapshot(),
         "version": __version__,
         "nodeId": settings.cluster_node_id,
-        "totalProviders": total,
-        "healthyProviders": healthy,
-        "circuitBreakers": get_all_states(),
-        # v3.9.8 — pool diagnostics. Surfaces SQLAlchemy QueuePool state
-        # so operators can spot leaks without having to exec into the
-        # container. Surfaced after the 2026-05-14 gateway pool-exhaustion
-        # incident, which took 13h to manifest and was diagnosed by
-        # running ``engine.pool.checkedout()`` inside the container —
-        # making this visible at the health endpoint eliminates that step.
-        # The signals to watch:
-        #   checked_out climbing monotonically over hours = slow leak
-        #   overflow > 0 = pool is saturated and burning overflow budget
-        #   waited > 0 (cumulative) on subsequent calls = checkouts blocked
-        "dbPool": _db_pool_snapshot(),
         # v5.4.0 — per-worker liveness (BUG-069 / BUG-074). Each entry:
         # ``{name, last_run, age_sec, status, note, stale}``. ``stale``
         # is True when ``age_sec > 3 * expected_interval_sec`` (the
@@ -111,13 +92,6 @@ async def health():
         # picker actually rotating?" without touching the DB.
         "oauthAccounts": await _oauth_accounts_snapshot(),
     }
-    _HEALTH_CACHE["ts"] = now
-    _HEALTH_CACHE["body"] = {
-        k: v
-        for k, v in body.items()
-        if k not in ("circuitBreakers", "dbPool", "workers", "clusterSync", "oauthAccounts")
-    }
-    return body
 
 
 def _db_pool_snapshot() -> dict:
@@ -257,7 +231,11 @@ async def cluster_sync(
         raise HTTPException(403, "Invalid cluster signature")
 
     payload = json.loads(body)
-    await apply_sync(db, payload)
+    try:
+        await apply_sync(db, payload)
+    except PartialSyncError as exc:
+        await report_partial_sync(db, exc.sections)
+        raise HTTPException(503, detail={"failed_sections": exc.sections}) from exc
     return {"ok": True}
 
 
@@ -427,8 +405,7 @@ async def force_sync_now(
             results[peer_id] = False
             continue
         try:
-            await push_sync(peer, AsyncSessionLocal)
-            results[peer_id] = True
+            results[peer_id] = await push_sync(peer, AsyncSessionLocal)
         except Exception:
             results[peer_id] = False
     return {"pushed_to": results, "peer_count": len(_peers)}
@@ -462,6 +439,7 @@ async def list_cluster_peers(
             "added_at": r.added_at.isoformat() if r.added_at else None,
             "removed_at": r.removed_at.isoformat() if r.removed_at else None,
             "active": r.removed_at is None,
+            "allow_legacy_transport": r.legacy_transport_url == r.url,
         }
         for r in rows
     ]
@@ -471,6 +449,7 @@ class _PeerCreate(BaseModel):
     id: str = _Field(..., min_length=1, max_length=64)
     url: str = _Field(..., min_length=1, max_length=512)
     name: str | None = None
+    allow_legacy_transport: bool = False
 
 
 @router.post("/cluster/peers")
@@ -493,21 +472,13 @@ async def add_cluster_peer(
 
     if body.id == (settings.cluster_node_id or ""):
         raise HTTPException(400, "cannot add self as peer")
-    if "://" not in body.url:
-        raise HTTPException(400, "url must include scheme (http:// or https://)")
-    # v5.0.25 / Batch 4 (BUG-062) — enforce HTTPS in production.
-    # Cluster sync carries every api_key + provider config across the
-    # wire; plaintext http:// would leak the entire credential store
-    # on any path between nodes. Allow http:// only when DEBUG=true
-    # (operator dev environments).
-    if not body.url.startswith("https://"):
-        if not getattr(settings, "debug", False):
-            raise HTTPException(
-                400,
-                "cluster peer URLs must use https:// in production "
-                "(cluster sync carries credentials). Set DEBUG=true "
-                "to allow http:// for local development.",
-            )
+    if not body.url.startswith(("https://", "http://")):
+        raise HTTPException(400, "url must use https:// or http://")
+    if body.url.startswith("http://") and not body.allow_legacy_transport:
+        raise HTTPException(
+            400, "cluster peer URLs must use https:// unless legacy transport is enabled"
+        )
+    exception_url = body.url if body.allow_legacy_transport else None
     existing = (
         await db.execute(select(ClusterPeer).where(ClusterPeer.id == body.id).limit(1))
     ).scalar_one_or_none()
@@ -519,6 +490,7 @@ async def add_cluster_peer(
                 id=body.id,
                 url=body.url,
                 name=body.name,
+                legacy_transport_url=exception_url,
                 added_at=now_dt,
                 last_user_edit_at=now_ts,
             )
@@ -526,12 +498,48 @@ async def add_cluster_peer(
     else:
         # Restore or update an existing row (clears tombstone too).
         existing.url = body.url
+        existing.legacy_transport_url = exception_url
         if body.name is not None:
             existing.name = body.name
         existing.removed_at = None
         existing.last_user_edit_at = now_ts
     await db.commit()
     return {"ok": True, "id": body.id, "url": body.url}
+
+
+class _PeerTransport(BaseModel):
+    url: str = _Field(..., min_length=1, max_length=512)
+    allow_legacy_transport: bool
+
+
+@router.put("/cluster/peers/{peer_id}/transport")
+async def set_peer_transport(
+    peer_id: str,
+    body: _PeerTransport,
+    db: AsyncSession = Depends(get_db),
+    _: AdminUser = Depends(require_admin),
+):
+    """Update only this node's connection to the URL the operator reviewed."""
+    from sqlalchemy import update
+
+    from app.cluster.manager import peers
+    from app.models.db import ClusterPeer
+
+    exception_url = body.url if body.allow_legacy_transport else None
+    result = await db.execute(
+        update(ClusterPeer)
+        .where(
+            ClusterPeer.id == peer_id, ClusterPeer.url == body.url, ClusterPeer.removed_at.is_(None)
+        )
+        .values(legacy_transport_url=exception_url)
+    )
+    if result.rowcount != 1:
+        raise HTTPException(409, "Peer changed or removed; refresh before editing transport")
+    await db.commit()
+    peer = peers.get(peer_id)
+    if peer and peer.url == body.url:
+        peer.legacy_transport_url = exception_url
+    return {"allow_legacy_transport": body.allow_legacy_transport}
 
 
 @router.delete("/cluster/peers/{peer_id}")
@@ -555,6 +563,7 @@ async def remove_cluster_peer(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, "peer not found")
+    row.legacy_transport_url = None
     row.removed_at = datetime.utcnow()
     row.last_user_edit_at = _t.time()
     await db.commit()

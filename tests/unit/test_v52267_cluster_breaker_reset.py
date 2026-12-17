@@ -32,8 +32,8 @@ def calls(monkeypatch):
 @pytest.fixture
 def two_peers(monkeypatch):
     peers = {
-        "www2": SimpleNamespace(id="www2", url="http://www2:3000/", status="healthy"),
-        "dead": SimpleNamespace(id="dead", url="http://dead:3000", status="unreachable"),
+        "www2": SimpleNamespace(id="www2", url="https://www2:3000/", status="healthy"),
+        "dead": SimpleNamespace(id="dead", url="https://dead:3000", status="unreachable"),
     }
     monkeypatch.setattr(manager, "peers", peers)
     monkeypatch.setattr(settings, "cluster_enabled", True)
@@ -65,7 +65,7 @@ def test_reset_everywhere_pushes_signed_to_live_peers(calls, two_peers, monkeypa
     assert out == [{"peer_id": "www2", "status": "ok"}]
     assert len(sent) == 1  # unreachable peer skipped
     url, body, headers = sent[0]
-    assert url == "http://www2:3000/cluster/circuit-breaker-reset"
+    assert url == "https://www2:3000/cluster/circuit-breaker-reset"
     assert json.loads(body) == {"provider_id": "p1"}
     expected = hmac.new(b"s" * 40, body, hashlib.sha256).hexdigest()
     assert headers["X-Cluster-Sig"] == expected

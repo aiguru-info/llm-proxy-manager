@@ -41,8 +41,8 @@ accounts or make a fleet-wide UID reservation.
 Run `make test-gateway-container GATEWAY_IMAGE=<local-release-image>` on a Docker test
 host. The check starts the image with its default user, isolated networking and fresh
 anonymous data and log volumes. It verifies the gateway's health endpoint and effective
-UID/GID, then replaces the container and checks that its original SQLite admin row
-and a non-root log marker persist. It removes its disposable containers and volumes.
+UID/GID, then replaces the container and checks that the user table stays empty and matching
+SQLite and non-root log markers persist. It removes its disposable containers and volumes.
 No host account, SSH key, forwarding service or model-provider credentials are involved.
 
 ## Release source and image

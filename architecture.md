@@ -1,19 +1,21 @@
-> Grok security candidate 1.2.0 / repository 5.22.55 is **not deployed**.
-> See [docs/grok-bridge-security.md](docs/grok-bridge-security.md) for the staged access boundary and release gates.
+# LLM Proxy Manager architecture
 
-> 2026-11-10 security candidate: gateway **5.22.54 is not deployed**.
-> Production remains 5.22.53. Source history is reconciled with the Whisper
-> release without changing deployed application behavior. Dependency changes,
-> tests and release blockers are tracked in [the security release note](docs/gateway-5.22.54-security.md).
+See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
-# llm-proxy-v2 Architecture
+## Dashboard and API-key access
+
+A new database has no dashboard login until an operator runs the local bootstrap command described in the README. Each dashboard request resolves the session against its active user. A newer account edit invalidates the session, including edits received through replication. When an API-key route policy cannot be read, the gateway returns HTTP 503 before dispatch.
+
+After committing an account edit, the sender signs a message containing only the changed user rows and waits up to five seconds for peers in parallel. A missing acknowledgment leaves the local edit intact. Admin operations report a pending peer count, and periodic full sync retries delivery. Revocation on another node takes effect when the edit is applied there. Partial commits raise a dashboard activity warning when logging is enabled.
+
+Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling.
 
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
 and OpenAI Responses (`/v1/responses`) requests, routes them to the best available
 upstream provider via litellm, and returns responses in the caller's expected wire
-format. v5.0.0 (2026-06-04) added a per-key + system-wide compliance enforcement layer
+format. The Responses endpoint adapts the authenticated chat stream to typed SSE events. Outbound peer TLS policy belongs to the local peer entry and defaults to certificate verification. v5.0.0 (2026-06-04) added a per-key + system-wide compliance enforcement layer
 that can block configured companies (10 built-in + operator-defined customs) at the
 provider-routing, model-family, and client-product layers — with audit-grade event
 logging, daily integrity hash chain, and cluster-quorum policy push.

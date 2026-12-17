@@ -11,8 +11,7 @@ Run with:
     python -m pytest tests/integration/test_v5205_load_detail_button.py -v -s
 
 Smoke instance (llm-proxy2-smoke) is the test target — separate DB,
-safe to exercise; auth is the same admin/admin default the project
-CLAUDE.md ships with.
+safe to exercise with its configured dashboard account.
 """
 
 from __future__ import annotations

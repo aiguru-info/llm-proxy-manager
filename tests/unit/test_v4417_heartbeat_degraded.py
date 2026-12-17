@@ -166,7 +166,7 @@ def test_source_classifies_three_buckets():
     from pathlib import Path
 
     src = Path("app/cluster/manager.py").read_text()
-    fn = src[src.index("async def _ping_peer(") : src.index("async def _ping_peer(") + 3500]
+    fn = src[src.index("async def _ping_peer(") : src.index("async def _sync_loop(")]
     assert "resp.status_code != 200" in fn
     assert 'peer.status = "degraded"' in fn
     assert 'peer.status = "unreachable"' in fn

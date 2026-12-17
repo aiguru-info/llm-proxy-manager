@@ -7,8 +7,7 @@ could only run somewhere that URL resolves, could not run on a clean CI runner
 at all, and wrote to a deployment other people use.
 
 None of that was necessary. The app boots standalone against a throwaway SQLite
-file in a couple of seconds, creates ``admin``/``admin`` on first boot when no
-users exist, and serves the built frontend from ``frontend/dist`` — so an
+file in a couple of seconds and serves the built frontend from ``frontend/dist`` — so an
 integration run can own its own deployment for the length of the session and
 delete it afterwards.
 
@@ -63,7 +62,7 @@ class EphemeralDeployment:
             s.bind(("127.0.0.1", 0))
             return s.getsockname()[1]
 
-    def start(self) -> EphemeralDeployment:
+    def start(self, password: str) -> EphemeralDeployment:
         self.tmpdir = tempfile.mkdtemp(prefix="llmproxy-ephemeral-")
         self.port = self._free_port()
         self.log_path = os.path.join(self.tmpdir, "uvicorn.log")
@@ -115,6 +114,14 @@ class EphemeralDeployment:
                 )
             try:
                 with urllib.request.urlopen(f"{self.base_url}/health", timeout=2):
+                    subprocess.run(
+                        [sys.executable, "-m", "app.auth.bootstrap"],
+                        input=password,
+                        text=True,
+                        check=True,
+                        env=env,
+                        timeout=30,
+                    )
                     return self
             except (urllib.error.URLError, OSError):
                 time.sleep(_POLL_INTERVAL_SEC)
@@ -148,11 +155,11 @@ class EphemeralDeployment:
 _INSTANCE: EphemeralDeployment | None = None
 
 
-def start_ephemeral() -> str:
+def start_ephemeral(password: str) -> str:
     """Boot the shared ephemeral instance (idempotent) and return its base URL."""
     global _INSTANCE
     if _INSTANCE is None:
-        _INSTANCE = EphemeralDeployment().start()
+        _INSTANCE = EphemeralDeployment().start(password)
     return _INSTANCE.base_url
 
 

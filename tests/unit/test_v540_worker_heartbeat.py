@@ -88,48 +88,19 @@ def test_cluster_sync_push_loop_calls_worker_heartbeat_tick():
 # ── /health envelope surface ────────────────────────────────────────
 
 
-def test_health_envelope_includes_workers_block_in_source():
-    """Both code paths (cache-miss + cache-hit) must include the
-    workers block. Pin prevents the v3.10.3 regression of dropping a
-    field from the cache-hit branch."""
-    src = Path("app/api/cluster.py").read_text()
-    # cache-miss path
-    assert '"workers": await _workers_snapshot()' in src
-    # cache-hit path also writes workers (look for second occurrence)
-    workers_count = src.count('"workers": await _workers_snapshot()')
-    assert workers_count >= 2, (
-        f"workers field must appear in both cache-miss AND cache-hit branches; "
-        f"found {workers_count} occurrence(s)"
-    )
-    # Excluded from the cached body so it stays live.
-    #
-    # v5.22.35 — was an exact match on
-    # ``k not in ("circuitBreakers", "dbPool", "workers")``. That set has since
-    # legitimately grown to include ``clusterSync`` and ``oauthAccounts``, so
-    # every correct addition broke this test and it landed in
-    # known_failures.txt. Required-subset check instead: growth is fine, a drop
-    # is not. Same fix as
-    # ``test_v398_pool_diagnostics_in_health.test_health_cache_excludes_dbPool``,
-    # which asserts the same tuple from the other side.
-    import ast
+async def test_worker_heartbeat_refreshes_on_cached_health(monkeypatch):
+    import time
+    from unittest.mock import AsyncMock
 
-    excluded = set()
-    for node in ast.walk(ast.parse(src)):
-        if not isinstance(node, ast.Compare) or len(node.ops) != 1:
-            continue
-        if not isinstance(node.ops[0], ast.NotIn):
-            continue
-        rhs = node.comparators[0]
-        if isinstance(rhs, (ast.Tuple, ast.List, ast.Set)):
-            excluded |= {
-                e.value
-                for e in rhs.elts
-                if isinstance(e, ast.Constant) and isinstance(e.value, str)
-            }
-    assert "workers" in excluded, (
-        "the workers block must stay OUT of the 3s /health cache or operators "
-        f"see stale heartbeats. Found excluded: {sorted(excluded)}"
-    )
+    from app.api import cluster
+    from app.monitoring import worker_heartbeat
+
+    monkeypatch.setattr(cluster, "_HEALTH_CACHE", {"ts": time.time(), "body": []})
+    monkeypatch.setattr(cluster, "_oauth_accounts_snapshot", AsyncMock(return_value=[]))
+    snapshots = AsyncMock(side_effect=[[{"stale": True}], [{"stale": False}]])
+    monkeypatch.setattr(worker_heartbeat, "snapshot_all", snapshots)
+    assert (await cluster.health())["workers"] == [{"stale": True}]
+    assert (await cluster.health())["workers"] == [{"stale": False}]
 
 
 def test_health_envelope_workers_block_uses_snapshot_all():

@@ -214,9 +214,20 @@ function ClusterPeersPanel() {
   })
   const addMut = useMutation({
     mutationFn: clusterApi.addPeer,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['cluster-peers'] }); toast.success('Peer added') },
+    onSuccess: () => {
+      setId(''); setUrl(''); setName(''); setVerifyPeer(true)
+      qc.invalidateQueries({ queryKey: ['cluster-peers'] })
+      toast.success('Peer added')
+    },
     onError:   (e: Error) => toast.error(e.message),
   })
+  const transportMut = useMutation({
+    mutationFn: ({peer, enabled}: {peer: ClusterPeerRow; enabled: boolean}) =>
+      clusterApi.setPeerTransport(peer.id, peer.url, enabled),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['cluster-peers'] }); toast.success('Peer transport saved') },
+    onError: (e: Error) => toast.error(e.message),
+  })
+  const [verifyPeer, setVerifyPeer] = useState(true)
   const removeMut = useMutation({
     mutationFn: (id: string) => clusterApi.removePeer(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['cluster-peers'] }); toast.success('Peer removed') },
@@ -242,8 +253,11 @@ function ClusterPeersPanel() {
       toast.error('url must include scheme (http:// or https://)')
       return
     }
-    addMut.mutate({ id: trim(id), url: trim(url), name: trim(name) || undefined })
-    setId(''); setUrl(''); setName('')
+    if (verifyPeer && trim(url).startsWith('http://')) {
+      toast.error('Use an HTTPS URL or clear “Require verified HTTPS” for this peer.')
+      return
+    }
+    addMut.mutate({ id: trim(id), url: trim(url), name: trim(name) || undefined, allow_legacy_transport: !verifyPeer })
   }
 
   const active = (peers ?? []).filter(p => p.active)
@@ -268,8 +282,12 @@ function ClusterPeersPanel() {
             <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 bg-gray-50 dark:bg-gray-800/50">
               <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
                 Add peer: enter the remote node's CLUSTER_NODE_ID and its public URL (no trailing slash).
-                Replicates to existing peers within ~60s.
+                The peer address replicates to other nodes. Clearing “Require verified HTTPS” allows unverified HTTPS or HTTP for this connection on this node only.
               </p>
+              <label className="flex items-center gap-2 text-sm mb-2">
+                <input type="checkbox" checked={verifyPeer} onChange={e => setVerifyPeer(e.target.checked)} />
+                Require verified HTTPS for this peer
+              </label>
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                 <input
                   className="sm:col-span-3 px-2.5 py-1.5 text-sm rounded border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600"
@@ -317,6 +335,13 @@ function ClusterPeersPanel() {
                       </div>
                       <div className="text-xs text-gray-500 dark:text-gray-400 font-mono truncate">{p.url}</div>
                     </div>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={!p.allow_legacy_transport}
+                        disabled={transportMut.isPending}
+                        aria-label={`Require verified HTTPS for ${p.id} on this node`}
+                        onChange={e => transportMut.mutate({peer: p, enabled: !e.target.checked})} />
+                      Require verified HTTPS
+                    </label>
                     <Button
                       size="sm"
                       variant="danger"

@@ -548,15 +548,12 @@ async def me_compliance(
     If neither auth path works, 401.
     """
     from app.auth.admin import require_any_user
-    from app.auth.keys import verify_api_key
+    from app.auth.keys import presented_api_key, verify_api_key
 
     # Try api_key path first.
-    auth_header = request.headers.get("authorization") or ""
-    raw_key: str | None = None
-    if auth_header.lower().startswith("bearer "):
-        raw_key = auth_header[7:].strip() or None
-    if not raw_key:
-        raw_key = request.headers.get("x-api-key")
+    raw_key = presented_api_key(
+        request.headers.get("x-api-key"), request.headers.get("authorization")
+    )
 
     system_block_raw = get_setting("compliance_system_blocked_companies", []) or []
     if isinstance(system_block_raw, str):
