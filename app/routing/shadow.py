@@ -154,6 +154,8 @@ async def _embed_cosine(
 
             async with AsyncSessionLocal() as _db:
                 _p = await _db.get(Provider, provider_id)
+            if is_local_batch(_p):
+                return None
             if _p is not None and _p.enabled and _p.deleted_at is None:
                 from app.routing.router import build_litellm_kwargs, build_litellm_model
 

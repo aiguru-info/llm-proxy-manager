@@ -530,7 +530,12 @@ async def maybe_serve_from_cache(
     """
     from fastapi.responses import JSONResponse, StreamingResponse
 
-    from app.cache.middleware import decide_cacheable, maybe_check
+    from app.cache.middleware import CacheDecision, decide_cacheable, maybe_check
+
+    # An embedding lookup can send the local prompt to a second provider.
+    if is_local_batch(getattr(route, "provider", None)):
+        resp_headers["X-Cache-Status"] = "bypass"
+        return CacheDecision(False, "local_batch"), None
 
     cache_decision = decide_cacheable(
         x_cache_header=x_cache_header,

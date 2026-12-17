@@ -34,6 +34,9 @@ The [Qwen3 Coder preset](docs/examples/local-qwen.json) supplies the context
 limit and timeout. The OpenAI adapter uses an inert placeholder to avoid
 inheriting a hosted API key. Both the gateway and client retry budgets are
 zero. Streaming and ordinary requests stay on the selected provider.
+These requests bypass the semantic cache to keep prompts out of external
+embedding calls. Background run summaries and cache embeddings also skip
+batch providers.
 
 ### Gateway runtime identity
 

@@ -13,11 +13,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api import completions, messages, models, providers, responses
 from app.api._provider_schemas import ProviderCreate, ProviderUpdate
 from app.auth.keys import generate_api_key
+from app.cache.semantic import SemanticCache
 from app.config import settings
 from app.models.database import get_db
-from app.models.db import ApiKey, Base, ModelAlias, Provider
+from app.models.db import ApiKey, Base, ModelAlias, ModelCapability, Provider
 from app.monitoring import keepalive, tool_capability_prober
 from app.routing.router import select_provider
+from app.routing.shadow import _embed_cosine
+from app.runs.compaction import _pick_compaction_model
 
 PRESET = json.loads(Path("docs/examples/local-qwen.json").read_text())
 MODEL = "qwen3-coder-30b-a3b"
@@ -121,6 +124,30 @@ async def test_no_background_inference(gateway, monkeypatch):
     probe.assert_not_awaited()
 
 
+async def test_compaction_skips_local_capabilities(gateway):
+    _, db, local = gateway
+    db.add(ModelCapability(provider_id=local.id, model_id=MODEL, cost_tier="economy"))
+    await db.commit()
+    assert await _pick_compaction_model(db) == ("claude-haiku-4-5", None)
+    with pytest.raises(ValueError, match="Local batch"):
+        await _pick_compaction_model(db, override=MODEL)
+    db.add(ModelCapability(provider_id=local.id, model_id="haiku-test"))
+    db.add(ModelCapability(provider_id="regular", model_id="gpt-4o", cost_tier="economy"))
+    await db.commit()
+    model, provider = await _pick_compaction_model(db)
+    assert (model, provider.id) == ("gpt-4o", "regular")
+
+
+async def test_batch_cannot_be_pinned_for_background_embeddings(gateway, monkeypatch):
+    _, _, local = gateway
+    embed = AsyncMock()
+    monkeypatch.setattr("litellm.aembedding", embed)
+    monkeypatch.setattr(settings, "semantic_cache_provider_id", local.id)
+    assert await SemanticCache()._embed("test") is None
+    assert await _embed_cosine("a", "b", MODEL, 2) is None
+    embed.assert_not_awaited()
+
+
 async def test_alias_cannot_route_into_or_out_of_local_batch(gateway, monkeypatch):
     client, db, local = gateway
     db.add(ModelAlias(alias="some-alias", model_id=MODEL, provider_id=local.id))
@@ -195,6 +222,9 @@ async def test_local_chat_wire(gateway, monkeypatch, endpoint, outcome):
     requests = []
     # Even with a hedging header and a learned latency budget, no backup may start.
     budget = Mock(return_value=1)
+    cache = AsyncMock(return_value=None)
+    monkeypatch.setattr(settings, "semantic_cache_enabled", True)
+    monkeypatch.setattr("app.cache.middleware.maybe_check", cache)
     monkeypatch.setattr(settings, "hedge_enabled", True)
     monkeypatch.setattr(completions, "wait_budget_ms", budget)
     monkeypatch.setattr("app.api._messages_response_dispatch.wait_budget_ms", budget)
@@ -240,9 +270,12 @@ async def test_local_chat_wire(gateway, monkeypatch, endpoint, outcome):
             "stream": outcome in ("stream", "stream_no_tools", "empty_stream"),
         }
     response = await client.post(
-        f"/v1/{endpoint}", json=body, headers={"x-hedge": "on", "x-cot-cascade": "on"}
+        f"/v1/{endpoint}",
+        json=body,
+        headers={"x-hedge": "on", "x-cot-cascade": "on", "x-cache": "on"},
     )
     budget.assert_not_called()
+    cache.assert_not_awaited()
     assert len(requests) == 1, response.text
     request = requests[0]
     assert str(request.url) == f"{BASE}/chat/completions"

@@ -13,6 +13,7 @@ call fails, we log once and return miss/no-op (never break the request).
 import logging
 
 from app.config import settings
+from app.providers.local_batch import is_local_batch
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,8 @@ class SemanticCache:
 
                 async with AsyncSessionLocal() as db:
                     p = await db.get(Provider, provider_id)
+                if is_local_batch(p):
+                    return None
                 if p is not None and p.enabled and p.deleted_at is None:
                     from app.routing.router import build_litellm_kwargs, build_litellm_model
 
