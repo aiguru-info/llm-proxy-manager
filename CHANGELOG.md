@@ -8737,3 +8737,9 @@ When cutting a new tag:
 1. `git tag -a vX.Y.Z HEAD -m "vX.Y.Z — short description"`
 2. Add a section to this file in chronological-reverse order
 3. Lead with the *why* and *what behavior changes* for operators / API consumers — not just *what files changed*
+
+### Unreleased local accelerator changes
+
+Added an admin-only, opt-in Ollama residency control for a dedicated
+single-worker backend. Added a Windows-native SQLite default and focused
+Windows accelerator CI coverage.
