@@ -216,7 +216,7 @@ there.
 3. **Operator: replace the OpenRouter key.**
 4. **Capture the claude.ai "Reset for free" request** from a real click, so the advisor's
    redemption step can be implemented.
-5. **Parked:** v5.23 local-accelerator issues #1 and #5 to #10, pending a local model host.
+5. The local accelerator work for issues #1 and #5 to #10 is in development. Runtime verification still needs a representative model host and a native Windows run.
    Spec: `docs/5.23-local-accelerator-orchestration-backpressure-design.md`.
 
 ## Resume commands

@@ -117,6 +117,34 @@ async def test_signed_push_checks_peer_transport(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_plain_http_exception_is_per_peer_and_reversible(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setattr(manager, "sign_payload", lambda _: "fixture-signature")
+    received = []
+
+    async def reply(reader, writer):
+        request = await reader.readuntil(b"\r\n\r\n")
+        received.append(request.lower())
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    async with await asyncio.start_server(reply, "127.0.0.1", 0) as server:
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        legacy = manager.PeerNode("legacy", "Legacy", url, legacy_transport_url=url)
+        strict = manager.PeerNode("strict", "Strict", url)
+        await manager._push_to_peer(legacy, {}, 2)
+        with pytest.raises(ValueError, match="require HTTPS"):
+            await manager._push_to_peer(strict, {}, 2)
+        legacy.legacy_transport_url = None
+        with pytest.raises(ValueError, match="require HTTPS"):
+            await manager._push_to_peer(legacy, {}, 2)
+    assert len(received) == 1
+    assert b"x-cluster-sig: fixture-signature" in received[0]
+
+
+@pytest.mark.asyncio
 async def test_legacy_peer_setting_is_local_and_bound_to_url(monkeypatch):
     from app.cluster.sync_handlers import _apply_cluster_peers
     from app.cluster.transport import peer_http_options
