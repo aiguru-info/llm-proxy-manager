@@ -129,3 +129,34 @@ async def test_cancelled_request_releases_capacity(snap, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert admission.local_requests_in_flight() == 0
+
+
+@pytest.mark.asyncio
+async def test_lmrh_required_warm_excludes_cold_and_remote(monkeypatch, snap):
+    from app.resources import routing
+    from app.routing.lmrh import parse_hint, score_candidate
+    from app.routing.lmrh.types import CapabilityProfile
+
+    snap.ollama_models = [OllamaResident("small:latest")]
+
+    async def snapshot():
+        return snap
+
+    monkeypatch.setattr(routing, "collect_snapshot", snapshot)
+    local = SimpleNamespace(provider_type="ollama", base_url=settings.local_accel_ollama_url)
+    cloud = SimpleNamespace(provider_type="openai", base_url=None)
+    providers = {"a": local, "b": cloud}
+    profiles = [
+        CapabilityProfile("a", "ollama", "small"),
+        CapabilityProfile("b", "openai", "other"),
+    ]
+    hint = parse_hint("accelerator=local;require, residency=warm;require")
+    await routing.describe_accelerators(profiles, providers, None, quote=True, hint=hint)
+    assert score_candidate(profiles[0], hint)[0] > 0
+    assert score_candidate(profiles[1], hint)[0] == float("-inf")
+    assert profiles[0].predicted_load_ms == 0
+    profiles[0] = CapabilityProfile("a", "ollama", "small")
+    await routing.describe_accelerators(profiles, providers, "large", quote=True, hint=hint)
+    assert profiles[0].residency == "cold"
+    assert profiles[0].predicted_load_ms is None
+    assert score_candidate(profiles[0], hint)[0] == float("-inf")
