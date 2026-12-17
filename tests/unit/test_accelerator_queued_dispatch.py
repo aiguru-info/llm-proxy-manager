@@ -131,3 +131,21 @@ async def test_native_transport_no_redirect_proxy_or_fallback(pin, monkeypatch):
         await dispatch.infer(pin, [{"role": "user", "content": "fixture"}], 20)
     assert [str(r.url) for r in seen] == [pin.base + "/api/chat"]
     assert "authorization" not in seen[0].headers
+
+
+@pytest.mark.parametrize(
+    "url,ok",
+    [
+        ("http://127.0.0.1:11434", True),
+        ("http://10.0.0.3", True),
+        ("http://[fd12::3]", True),
+        ("http://100.22.3.5", False),
+        ("https://hosted.invalid", False),
+        ("http://user:pass@127.0.0.1", False),
+        ("http://127.0.0.1/redirect", False),
+        ("https://[::1]:0", False),
+        ("http://192.168.1.2?param=value", False),
+    ],
+)
+def test_local_origin(url, ok):
+    assert dispatch.local_origin(url) is ok

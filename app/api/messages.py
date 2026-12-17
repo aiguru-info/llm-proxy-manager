@@ -308,6 +308,7 @@ async def messages(
     # /v1/messages and /v1/chat/completions now go through the same code
     # path here — prevents future divergence bugs like the v3.0.99
     # gemini-routing-to-claude-oauth incident.
+    from app.api._accelerator_queue import queue_or_refuse, replay_if_requested
     from app.api._compliance_handler import raise_for_no_substitute_exception
     from app.api._request_pipeline import (
         resolve_auto_model_into_body,
@@ -318,7 +319,10 @@ async def messages(
     # → 503 conversion extracted to ``_compliance_handler.raise_for_no_substitute_exception``.
     # The except catches both because NoLocalProvider is a subclass.
     from app.compliance import ComplianceNoSubstituteError
+    from app.resources.errors import ResourceUnavailable
 
+    if replay := await replay_if_requested(db, request, key_record):
+        return replay
     try:
         route = await select_provider_with_503(
             db,
@@ -335,6 +339,8 @@ async def messages(
             # upstream client-error rejection that trips their breaker.
             requested_max_tokens=max_tokens,
         )
+    except ResourceUnavailable as exc:
+        return await queue_or_refuse(exc, db, request, key_record, body, messages_list, hint)
     except ComplianceNoSubstituteError as _exc:
         await raise_for_no_substitute_exception(
             _exc,

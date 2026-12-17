@@ -186,6 +186,7 @@ async def chat_completions(
     # messages.py uses the actionable variant.
     # v3.0.38 still applies: claude-oauth is reachable from /v1/chat/completions
     # via the OpenAI↔Anthropic wire-format translator — no exclusion needed.
+    from app.api._accelerator_queue import queue_or_refuse, replay_if_requested
     from app.api._compliance_handler import raise_for_no_substitute_exception
     from app.api._request_pipeline import (
         resolve_auto_model_into_body,
@@ -195,7 +196,10 @@ async def chat_completions(
     # v5.0.0 → v5.0.9 — `ComplianceNoSubstituteError` / `…NoLocalProviderError`
     # → 503 conversion extracted to ``_compliance_handler.raise_for_no_substitute_exception``.
     from app.compliance import ComplianceNoSubstituteError
+    from app.resources.errors import ResourceUnavailable
 
+    if replay := await replay_if_requested(db, request, key_record):
+        return replay
     try:
         route = await select_provider_with_503(
             db,
@@ -211,6 +215,8 @@ async def chat_completions(
             # (and max_completion_tokens on newer clients).
             requested_max_tokens=(body.get("max_tokens") or body.get("max_completion_tokens")),
         )
+    except ResourceUnavailable as exc:
+        return await queue_or_refuse(exc, db, request, key_record, body, messages_list, hint)
     except ComplianceNoSubstituteError as _exc:
         await raise_for_no_substitute_exception(
             _exc,

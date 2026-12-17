@@ -7,6 +7,8 @@ environment variables, redirects, peer delegation, or model fallback are used.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ipaddress import ip_address, ip_network
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -22,6 +24,31 @@ from app.resources.residency import model_tag
 
 class DispatchDenied(Exception):
     """The original authorization, provider or local endpoint changed."""
+
+
+_LOCAL_NETWORKS = tuple(
+    ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+
+
+def local_origin(base: str) -> bool:
+    try:
+        parts = urlsplit(base)
+        if (
+            parts.scheme not in {"http", "https"}
+            or parts.username is not None
+            or parts.query
+            or parts.fragment
+            or parts.path not in {"", "/"}
+            or parts.port == 0
+        ):
+            return False
+        if parts.hostname == "localhost":
+            return True
+        ip = ip_address(parts.hostname or "")
+        return ip.is_loopback or any(ip in network for network in _LOCAL_NETWORKS)
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -42,7 +69,9 @@ async def authorize(db, pin: Pin, hint, messages: list, max_tokens: int | None):
         admission_enabled()
         and settings.local_accel_async_enabled
         and settings.local_accel_backend == "ollama"
+        and settings.local_accel_max_in_flight == 1
         and pin.base == settings.local_accel_ollama_url.rstrip("/")
+        and local_origin(pin.base)
         and pin.node == (settings.cluster_node_id or "local")
     ):
         raise DispatchDenied
@@ -108,4 +137,7 @@ async def infer(pin: Pin, messages: list, max_tokens: int | None):
     content = data["message"]["content"]
     if not isinstance(content, str) or data["message"].get("tool_calls"):
         raise DispatchDenied
-    return content, int(data.get("prompt_eval_count", 0)), int(data.get("eval_count", 0))
+    usage = (data.get("prompt_eval_count", 0), data.get("eval_count", 0))
+    if any(type(tokens) is not int or tokens < 0 for tokens in usage):
+        raise DispatchDenied
+    return content, *usage
