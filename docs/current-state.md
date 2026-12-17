@@ -1,3 +1,11 @@
+# Gateway audit release candidate
+
+The deployed gateway version is 5.22.70. Candidate 5.22.72 is based on that release. It adds streamed Responses, dashboard session and API-key policy fixes, explicit first-install administrator provisioning, and per-peer transport settings.
+
+In Settings → Cluster Peers, leave **Require verified HTTPS** checked on both ends of a trusted pair. Enter the DNS name on the peer certificate. A container-local DNS mapping can route it over the private network. For older external software, clear the checkbox on its outgoing peer entry. The exception is local to this node and address. Each signed request still requires the cluster HMAC. See [peer replication tests](testing.md#peer-replication-transport-and-acknowledgment).
+
+New installations provision their first administrator with `python -m app.auth.bootstrap` inside the gateway container after schema initialization. Changing a dashboard account invalidates earlier sessions for that account.
+
 # Dashboard URL (2026-12-16)
 
 The primary and backup serve the dashboard and API at `/llm-proxy/`. The old dashboard and admin paths return HTTP 410 Gone. Existing clients using `/llm-proxy2/v1/` reach the same authenticated API as `/llm-proxy/v1/` through an internal nginx rewrite. Clients should use `/llm-proxy/v1/` for new configurations. The application container is still named `llm-proxy2`.

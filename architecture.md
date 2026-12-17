@@ -18,7 +18,7 @@ A new database has no dashboard login until an operator runs the local bootstrap
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
 and OpenAI Responses (`/v1/responses`) requests, routes them to the best available
 upstream provider via litellm, and returns responses in the caller's expected wire
-format. v5.0.0 (2026-06-04) added a per-key + system-wide compliance enforcement layer
+format. The Responses endpoint adapts the authenticated chat stream to typed SSE events. Outbound peer TLS policy belongs to the local peer entry and defaults to certificate verification. v5.0.0 (2026-06-04) added a per-key + system-wide compliance enforcement layer
 that can block configured companies (10 built-in + operator-defined customs) at the
 provider-routing, model-family, and client-product layers — with audit-grade event
 logging, daily integrity hash chain, and cluster-quorum policy push.
