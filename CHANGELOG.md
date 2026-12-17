@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.0 (unreleased)
+
+- Operators can opt into exclusive Ollama residency management on a single-worker backend.
+- Native Windows installations use a user-local SQLite path by default. The focused Windows workflow checks accelerator telemetry and model binding.
+
 ### v5.22.73 (unreleased)
 
 Combines the 5.22.72 gateway fixes with the disabled local model preset from

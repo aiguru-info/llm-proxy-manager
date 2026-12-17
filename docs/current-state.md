@@ -1,3 +1,10 @@
+# Local accelerator development (5.23.0)
+
+This review builds on 5.22.73. Residency control requires explicit opt-in.
+Keep it off on shared or multi-worker backends. A native Windows CI check
+covers the probe and model binding. Physical accelerator validation remains
+outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
+
 # Gateway status (2026-12-17)
 
 Both gateways run 5.22.72 from the maintenance branch. The 5.22.73

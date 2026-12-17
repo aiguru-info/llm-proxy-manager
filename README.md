@@ -4,7 +4,7 @@ Self-hosted LLM routing gateway — Python/FastAPI rewrite of llm-proxy v1.
 
 **LMRH semantic routing · circuit breaker failover · CoT-E augmentation · cluster sync · Run runtime · per-provider keep-alive probes · proxy-side caller memory (#267) · AIRI conversational config (v4.0+) · voice IO (v4.2+v4.3) · React dashboard**
 
-Current version: **v5.22.73** (see [CHANGELOG.md](CHANGELOG.md))
+Current version: **v5.23.0** (see [CHANGELOG.md](CHANGELOG.md))
 
 ## v4 highlights
 
@@ -66,6 +66,14 @@ volumes:
   gateway-data:
   gateway-logs:
 ```
+
+Native Windows accelerator testing uses Python 3.13. From the repository
+directory, install `requirements-dev.txt` and run
+`python -m uvicorn app.main:app --host 127.0.0.1 --port 3000`.
+The default SQLite file is `%USERPROFILE%/.llm-proxy/llmproxy.db`.
+Set `DATABASE_URL` to use another existing directory. Set
+`LOCAL_ACCEL_ENABLED=true` to enable read-only telemetry for the configured
+Ollama backend.
 
 The image provides its own non-root runtime account. Docker initializes fresh named
 volumes from the image directories. Restored volumes must be writable by the image's

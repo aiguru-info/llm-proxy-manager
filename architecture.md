@@ -10,6 +10,13 @@ After committing an account edit, the sender signs a message containing only the
 
 Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling.
 
+## Optional local accelerator
+
+An administrator can opt into model transitions on one dedicated Ollama backend.
+A process-local lock serializes transitions. The gateway checks the observed
+model list before declaring a transition complete. Use a single worker per
+managed backend. See the [design and limits](docs/5.23-local-accelerator-orchestration-backpressure-design.md).
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
