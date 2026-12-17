@@ -1,6 +1,6 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.73. Residency control requires explicit opt-in.
+This review builds on 5.22.74. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
@@ -9,9 +9,9 @@ outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-b
 
 Both gateways run 5.22.72 from the maintenance branch. The merged 5.22.73
 source combines that release with the disabled local model preset. Deployment and enrollment of the local model remain on hold.
-The separate 5.23 accelerator work is outside this candidate.
+The accelerator changes above remain separate from the 5.22 release line.
 
-The 5.22.74 review keeps public liveness and peer heartbeats on `/health`.
+Version 5.22.74 on main keeps public liveness and peer heartbeats on `/health`.
 Before a rollout, migrate diagnostic consumers to `/cluster/health` using a
 current administrator session. Recheck dashboard health polling, peer sends
 and recovery on each node. A successful public heartbeat alone cannot
