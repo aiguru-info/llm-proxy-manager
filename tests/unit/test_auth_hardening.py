@@ -86,3 +86,34 @@ async def test_peer_role_edit_invalidates_existing_receiver_session(accounts):
         row.update(role="user", last_user_edit_at=time.time())
         await apply_sync(receiver, {"source_node": "test-sender", "users": [row]})
         assert await admin._get_session(token) is None
+
+
+async def test_concurrent_demotions_preserve_a_live_administrator(tmp_path):
+    import asyncio
+
+    from app.api.users import UserUpdate, update_user
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'users.sqlite'}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with sessions.begin() as db:
+            db.add_all(
+                User(id=i, username=i, role="admin", password_hash="unused") for i in ("a", "b")
+            )
+
+        async def demote(user_id):
+            async with sessions() as db:
+                try:
+                    await update_user(user_id, UserUpdate(role="user"), db=db, admin=None)
+                except HTTPException as exc:
+                    assert exc.detail == "Cannot demote the last admin user"
+                    return exc.status_code
+                return 200
+
+        assert sorted(await asyncio.gather(demote("a"), demote("b"))) == [200, 400]
+        async with sessions() as db:
+            assert len((await db.scalars(select(User.id).where(User.role == "admin"))).all()) == 1
+    finally:
+        await engine.dispose()
