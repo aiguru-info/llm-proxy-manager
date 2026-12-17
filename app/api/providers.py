@@ -18,6 +18,7 @@ from app.models.database import get_db
 from app.models.db import ModelCapability as ModelCapability
 from app.models.db import Provider
 from app.monitoring.status import register_provider
+from app.providers.local_batch import is_local_batch
 from app.providers.scanner import scan_provider_models as scan_provider_models
 from app.providers.scanner import test_provider as test_provider
 from app.routing.capability_inference import infer_capability_profile as infer_capability_profile
@@ -265,7 +266,8 @@ async def create_provider(
 
     # v2.8.2: bump any existing provider already at this priority +1 (chained)
     # BEFORE inserting so the new row gets the requested slot cleanly.
-    await _bump_priority_conflicts(db, data["priority"])
+    if not is_local_batch(body):
+        await _bump_priority_conflicts(db, data["priority"])
 
     provider = Provider(id=secrets.token_hex(8), **data)
     # v5.0.0 — auto-derive owner_company from provider_type for compliance
@@ -395,6 +397,8 @@ async def update_provider(
     _: AdminUser = Depends(require_admin),
 ):
     p = await _get_or_404(db, provider_id)
+    if is_local_batch(p) and not is_local_batch(body):
+        raise HTTPException(422, "Updates to a local batch provider must retain local_batch=true")
     # Row-relative type gate (v5.22.44): refuse only a CHANGE into a closed type.
     from app.api._provider_type_policy import validate_provider_type_change
 
@@ -492,7 +496,7 @@ async def update_provider(
     # v2.8.2: if priority changed, bump any other provider already at the new
     # priority +1 (chain-reaction) so this update takes the slot it asked for.
     new_priority = data.get("priority")
-    if new_priority is not None and new_priority != p.priority:
+    if not is_local_batch(body) and new_priority is not None and new_priority != p.priority:
         await _bump_priority_conflicts(db, new_priority, exclude_id=p.id)
 
     # v3.0.12: reject renames that would collide with another active row.

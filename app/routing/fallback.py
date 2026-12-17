@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.providers.local_batch import is_local_batch
 from app.routing.litellm_binding import OWN_DISPATCHER_PROVIDER_TYPES
 from app.routing.lmrh import LMRHHint
 from app.routing.router import RouteResult, select_provider
@@ -138,7 +139,7 @@ async def try_ranked_non_streaming(
             else:
                 chain.add(current.provider.name, f"err:{type(exc).__name__}")
             # Fall through to next candidate
-            if len(tried) >= cap:
+            if len(tried) >= cap or is_local_batch(current.provider):
                 break
 
         # Pick the next-best provider, excluding anyone already attempted.

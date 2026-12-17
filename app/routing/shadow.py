@@ -20,6 +20,8 @@ import random
 
 from sqlalchemy.ext.asyncio import AsyncSession as AsyncSession
 
+from app.providers.local_batch import is_local_batch
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,7 +63,7 @@ async def run_shadow_compare(
                 await db.execute(select(Provider).where(Provider.id == candidate_provider_id))
             ).scalar_one_or_none()
 
-        if not p or not p.enabled:
+        if not p or not p.enabled or is_local_batch(p):
             return
 
         cand_model = build_litellm_model(p)
@@ -152,6 +154,8 @@ async def _embed_cosine(
 
             async with AsyncSessionLocal() as _db:
                 _p = await _db.get(Provider, provider_id)
+            if is_local_batch(_p):
+                return None
             if _p is not None and _p.enabled and _p.deleted_at is None:
                 from app.routing.router import build_litellm_kwargs, build_litellm_model
 

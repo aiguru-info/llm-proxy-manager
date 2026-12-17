@@ -30,6 +30,8 @@ import random
 
 import httpx
 
+from app.providers.local_batch import is_local_batch
+
 logger = logging.getLogger(__name__)
 
 WARMUP_DELAY_SEC = 120
@@ -298,7 +300,7 @@ async def _probe_loop_once() -> dict:
         )
         for p in rs:
             model = p.default_model
-            if not model:
+            if not model or is_local_batch(p):
                 out["skipped"] += 1
                 continue
             try:

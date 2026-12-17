@@ -35,6 +35,8 @@ import logging
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.providers.local_batch import is_local_batch
+
 logger = logging.getLogger(__name__)
 
 
@@ -277,7 +279,7 @@ async def stream_with_empty_guard(
         except Exception:
             # Audit write must never break the failover loop.
             pass
-        if attempt >= max_attempts:
+        if attempt >= max_attempts or is_local_batch(attempt_route.provider):
             break
         # v5.7.13 — cumulative exclusion + cross-family fallback.
         # Previously: exclude_provider_id was single-valued, which made

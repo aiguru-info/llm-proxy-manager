@@ -39,6 +39,7 @@ from app.cot.sse import (
     to_anthropic_response,
 )
 from app.monitoring.helpers import record_outcome
+from app.providers.local_batch import is_local_batch
 from app.routing.litellm_binding import clamp_thinking_budget
 from app.routing.retry import acompletion_with_retry
 
@@ -80,7 +81,9 @@ async def dispatch_non_streaming(ctx: MessagesDispatchCtx):
     from app.routing.fallback import try_ranked_non_streaming
 
     lmrh_cascade = hint.get("cascade").value if (hint and hint.get("cascade")) else None
-    do_cascade = cascade_requested(lmrh_cascade, x_cot_cascade)
+    do_cascade = not is_local_batch(route.provider) and cascade_requested(
+        lmrh_cascade, x_cot_cascade
+    )
 
     async def _call_with_route(r):
         # Rebuild extra kwargs for THIS route's provider (api_key, etc.)
@@ -210,7 +213,8 @@ async def dispatch_non_streaming(ctx: MessagesDispatchCtx):
 
     # Wave 3 #16 — shadow traffic (sampled, fire-and-forget)
     if (
-        settings.shadow_traffic_rate > 0
+        not is_local_batch(route.provider)
+        and settings.shadow_traffic_rate > 0
         and settings.shadow_candidate_provider_id
         and settings.shadow_candidate_provider_id != route.provider.id
         and not has_tools

@@ -21,6 +21,25 @@ logging, daily integrity hash chain, and cluster-quorum policy push.
 The live version and the next release candidate are recorded in
 [the deployment status](docs/current-state.md).
 
+### Local batch routing
+
+An administrator can mark a keyless, self-hosted `compatible` provider with
+`extra_config.local_batch`. Its base URL must use a private IPv4 address.
+The router separates these providers before capacity checks, ranking and
+fallback. An exact request for a configured batch model can use only its
+matching providers, subject to the usual key, policy and breaker checks.
+Disabling the row keeps the name reserved. Aliases cannot redirect it.
+
+The [Qwen3 Coder preset](docs/examples/local-qwen.json) supplies the context
+limit and timeout. The OpenAI adapter uses an inert placeholder to avoid
+inheriting a hosted API key. Both the gateway and client retry budgets are
+zero. Streaming and ordinary requests stay on the selected provider.
+These requests bypass the semantic cache to keep prompts out of external
+embedding calls. Background run summaries and cache embeddings also skip
+batch providers.
+
+### Gateway runtime identity
+
 In the 5.22.69 candidate the gateway image defines its own runtime identity
 (UID/GID 640:640). Docker-managed volumes hold the gateway data and logs across
 container replacement. A fresh installation requires no host service account or

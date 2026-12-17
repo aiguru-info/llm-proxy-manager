@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import ModelCapability, Provider, RunMessage
+from app.providers.local_batch import is_local_batch
 from app.routing.retry import acompletion_with_retry
 from app.runs.tokens import (
     compaction_target,
@@ -62,7 +63,14 @@ async def _pick_compaction_model(
     one when found because cost attribution + circuit-breaker integration
     require a provider id.
     """
+    # This background picker bypasses the request router, including its key
+    # scope and retry limits. Exclude batch rows before applying LIMIT.
+    batch = Provider.extra_config["local_batch"].as_boolean()
     if override:
+        if await db.scalar(
+            select(Provider.id).where(Provider.default_model == override, batch.is_(True)).limit(1)
+        ):
+            raise ValueError("Local batch models cannot be used for run compaction")
         # Find first provider with this model in its capabilities
         res = await db.execute(
             select(ModelCapability, Provider)
@@ -76,6 +84,8 @@ async def _pick_compaction_model(
         )
         row = res.first()
         if row is not None:
+            if is_local_batch(row[1]):
+                raise ValueError("Local batch models cannot be used for run compaction")
             return override, row[1]
         return override, None
 
@@ -85,6 +95,7 @@ async def _pick_compaction_model(
         .join(Provider, Provider.id == ModelCapability.provider_id)
         .where(
             ModelCapability.model_id.like("%haiku%"),
+            batch.is_not(True),
             Provider.enabled == True,  # noqa: E712
             Provider.deleted_at.is_(None),
         )
@@ -97,6 +108,7 @@ async def _pick_compaction_model(
             .join(Provider, Provider.id == ModelCapability.provider_id)
             .where(
                 ModelCapability.cost_tier == "economy",
+                batch.is_not(True),
                 Provider.enabled == True,  # noqa: E712
                 Provider.deleted_at.is_(None),
             )

@@ -28,6 +28,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.providers.local_batch import is_local_batch
 
 logger = logging.getLogger(__name__)
 
@@ -394,7 +395,9 @@ async def select_provider_with_503(
                 _Provider.deleted_at.is_(None),
             )
         )
-        if not any(is_self_hosted_provider(p) for p in rs.scalars().all()):
+        if not any(
+            is_self_hosted_provider(p) and not is_local_batch(p) for p in rs.scalars().all()
+        ):
             raise ComplianceNoLocalProviderError()
     try:
         return await select_provider(
@@ -408,6 +411,7 @@ async def select_provider_with_503(
             # entirely (the LMRH hint layered above carries the routing
             # constraints); a literal model name still flows through.
             model_override=None if _logical else requested_model,
+            requested_alias=parsed_slug.bare_model if alias else None,
             sort_mode=parsed_slug.sort_mode,
             api_key_id=key_record.id,  # v3.0.45 tenant scoping
             est_input_tokens=_estimate_input_tokens(messages),  # v4.1 context gate
@@ -526,7 +530,12 @@ async def maybe_serve_from_cache(
     """
     from fastapi.responses import JSONResponse, StreamingResponse
 
-    from app.cache.middleware import decide_cacheable, maybe_check
+    from app.cache.middleware import CacheDecision, decide_cacheable, maybe_check
+
+    # An embedding lookup can send the local prompt to a second provider.
+    if is_local_batch(getattr(route, "provider", None)):
+        resp_headers["X-Cache-Status"] = "bypass"
+        return CacheDecision(False, "local_batch"), None
 
     cache_decision = decide_cacheable(
         x_cache_header=x_cache_header,

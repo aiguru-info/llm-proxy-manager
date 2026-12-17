@@ -1,3 +1,19 @@
+# Local coding model (5.22.71 candidate, undeployed)
+
+The [provider template](examples/local-qwen.json) is disabled. It creates no
+rows on startup. For an approved installation, add the private server's
+`base_url` ending in `/v1` to a private copy, leave the upstream key empty
+and use the existing admin provider API. Set `owned_by_key_id` to restrict
+use to an internal client. Install the routing change on every peer before
+enabling the row. Older versions ignore the `local_batch` restriction.
+Confirm the provider and model on each peer before sending any work.
+
+Request `qwen3-coder-30b-a3b` directly through `/v1/chat/completions`.
+The server processes one request at a time. Its context window is 32,768
+tokens. Allow for a long wait before the first token. A client or intermediate
+HTTP timeout can still end a request before the 900-second upstream timeout.
+Disable the provider before rolling back to a version without this restriction.
+
 # Dashboard URL (2026-12-16)
 
 The primary and backup serve the dashboard and API at `/llm-proxy/`. The old dashboard and admin paths return HTTP 410 Gone. Existing clients using `/llm-proxy2/v1/` reach the same authenticated API as `/llm-proxy/v1/` through an internal nginx rewrite. Clients should use `/llm-proxy/v1/` for new configurations. The application container is still named `llm-proxy2`.

@@ -33,6 +33,8 @@ from datetime import UTC, datetime
 from datetime import timezone as timezone
 from typing import Any
 
+from app.providers.local_batch import is_local_batch
+
 logger = logging.getLogger(__name__)
 
 
@@ -90,7 +92,9 @@ async def maybe_cascade_on_refusal(
         attempted_provider_ids=[getattr(initial_route.provider, "id", "?")],
     )
 
-    if not getattr(key_record, "refusal_retry_enabled", False):
+    if not getattr(key_record, "refusal_retry_enabled", False) or is_local_batch(
+        initial_route.provider
+    ):
         return _no_op
 
     # v5.20.1 — detection reuses the v5.20.0 regex module for

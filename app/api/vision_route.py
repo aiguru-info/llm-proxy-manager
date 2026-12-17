@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import Provider
+from app.providers.local_batch import is_local_batch
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ async def pick_vision_provider(
         "haiku",
     )
     for p in candidates:
-        if exclude_provider_id and p.id == exclude_provider_id:
+        if is_local_batch(p) or (exclude_provider_id and p.id == exclude_provider_id):
             continue
         model = (p.default_model or "").lower()
         if any(h in model for h in vision_hints):

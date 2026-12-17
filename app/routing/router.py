@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.db import ModelCapability, Provider, ProviderMetric
+from app.providers.local_batch import is_local_batch
 from app.routing.capability_inference import infer_capability_profile
 from app.routing.circuit_breaker import is_available
 
@@ -222,6 +223,11 @@ async def _load_profile(db: AsyncSession, provider: Provider) -> CapabilityProfi
         )
         profile.provider_name = provider.name or ""
 
+    if is_local_batch(provider):
+        profile.context_length = provider.extra_config["context_length"]
+        profile.latency = "high"
+        profile.regions = ["local"]
+
     # Populate avg_ttft_ms from the most recent metric bucket for LMRH scoring
     metric_res = await db.execute(
         select(ProviderMetric)
@@ -351,6 +357,7 @@ async def select_provider(
     # their current behaviour; opt in per caller.
     requested_max_tokens: int | None = None,
     blocked_companies: set[str] | None = None,
+    requested_alias: str | None = None,
 ) -> RouteResult:
     """
     Select the best available provider+model for this request.
@@ -370,10 +377,25 @@ async def select_provider(
     """
     if sort_mode == "floor":
         prefer_cheapest = True  # collapse onto the existing cheapest path
-    result = await db.execute(
-        select(Provider).where(Provider.enabled.is_(True)).order_by(Provider.priority)
-    )
-    providers = result.scalars().all()
+    # Include disabled matches so a temporarily disabled private model cannot
+    # silently send the same request to a hosted provider.
+    eligible = Provider.enabled.is_(True)
+    if model_override:
+        eligible = eligible | (Provider.default_model == model_override)
+    if requested_alias:
+        eligible = eligible | (Provider.default_model == requested_alias)
+    result = await db.execute(select(Provider).where(eligible).order_by(Provider.priority))
+    rows = result.scalars().all()
+    batch = [p for p in rows if is_local_batch(p)]
+    if requested_alias and any(p.default_model in (requested_alias, model_override) for p in batch):
+        raise RuntimeError("Request the local batch model directly without an alias")
+    local_matches = [p for p in batch if model_override and p.default_model == model_override]
+    if local_matches:
+        if exclude_provider_id or exclude_provider_ids:
+            raise RuntimeError("Local batch models cannot be fallback targets")
+        providers = [p for p in local_matches if p.enabled and p.deleted_at is None]
+    else:
+        providers = [p for p in rows if p.enabled and not is_local_batch(p)]
 
     if not providers:
         raise RuntimeError("No providers configured")
@@ -392,7 +414,7 @@ async def select_provider(
         reorder_claude_oauth_by_utilization,
     )
 
-    pre_filter_count = len(providers)
+    eligible_providers = providers
     providers = [p for p in providers if not is_currently_at_capacity(p)]
 
     # v4.4 M-4 (Path A) — per-node bridge auth filter. For providers
@@ -474,14 +496,13 @@ async def select_provider(
         # alternative. Log loudly so the operator sees it.
         import logging as _log
 
+        if local_matches:
+            raise RuntimeError("Local batch provider unavailable")
         _log.getLogger(__name__).warning(
             "external_rotation.all_providers_at_capacity falling_back_to=%d",
-            pre_filter_count,
+            len(eligible_providers),
         )
-        result = await db.execute(
-            select(Provider).where(Provider.enabled.is_(True)).order_by(Provider.priority)
-        )
-        providers = result.scalars().all()
+        providers = eligible_providers
 
     # Pin to a specific provider when an alias demands it
     if pinned_provider_id:
@@ -1018,7 +1039,7 @@ async def select_provider(
     # key or task=reasoning hint, with cot_enabled) was computed for the
     # capability gate above. CoT-E engages only when the CHOSEN provider also
     # lacks native reasoning.
-    cot_engaged = needs_reasoning and not best_profile.native_reasoning
+    cot_engaged = needs_reasoning and not best_profile.native_reasoning and not local_matches
 
     # v3.0.36: when the family filter empty-fell-back, the chosen provider
     # is from a different family than the caller asked for. Substitute the

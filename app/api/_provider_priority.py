@@ -2,6 +2,8 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.providers.local_batch import is_local_batch
+
 
 async def bump_priority_conflicts(
     db: AsyncSession,
@@ -52,6 +54,8 @@ async def bump_priority_conflicts(
     # row sits at the next priority. Already-bumped rows don't re-bump.
     by_priority: dict[int, list] = {}
     for row in snap:
+        if is_local_batch(row):
+            continue
         by_priority.setdefault(row.priority, []).append(row)
 
     current_priority = target_priority
@@ -103,6 +107,8 @@ async def normalize_priority_ties(db: AsyncSession, *, provider_model, logger_na
     bumped: list[tuple[str, int, int]] = []  # (id, old, new)
     seen_priorities: set[int] = set()
     for row in rows:
+        if is_local_batch(row):
+            continue
         if row.priority not in seen_priorities:
             seen_priorities.add(row.priority)
             continue
