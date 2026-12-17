@@ -292,6 +292,7 @@ async def init_db():
         await conn.run_sync(Base.metadata.create_all)
         # Add new columns to existing tables (SQLite doesn't support IF NOT EXISTS for columns)
         for stmt in [
+            "ALTER TABLE cluster_peers ADD COLUMN legacy_transport_url VARCHAR(512)",
             "ALTER TABLE providers ADD COLUMN hold_down_sec INTEGER",
             # v5.22.7 — self-service password reset needs a delivery address
             "ALTER TABLE users ADD COLUMN email TEXT",

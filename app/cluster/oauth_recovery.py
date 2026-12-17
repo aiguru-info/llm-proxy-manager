@@ -35,7 +35,8 @@ from dataclasses import dataclass
 import httpx
 
 from app.cluster.auth import cluster_auth_configured, sign_payload
-from app.cluster.manager import _parse_peers
+from app.cluster.manager import configured_peer_nodes as _parse_peers
+from app.cluster.transport import peer_http_options
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -88,47 +89,47 @@ async def pull_oauth_state_from_peers(provider_id: str) -> PeerOAuthState | None
     # <1s; a down/slow peer used to stall each dispatch attempt ~10s, which
     # (× candidates × retries) produced the CamReview 180s+ hangs. 4s still
     # tolerates a slow-but-alive peer while failing fast on a dead one.
-    async with httpx.AsyncClient(timeout=4.0, verify=False) as client:
-        for peer in peers:
-            url = f"{peer.url.rstrip('/')}/cluster/oauth-pull/{provider_id}"
-            try:
+    for peer in peers:
+        url = f"{peer.url.rstrip('/')}/cluster/oauth-pull/{provider_id}"
+        try:
+            async with httpx.AsyncClient(timeout=4.0, **peer_http_options(peer)) as client:
                 r = await client.get(url, headers=headers)
-            except Exception as e:
-                logger.debug("oauth_recovery.peer_unreachable peer=%s err=%s", peer.id, e)
-                continue
-            if r.status_code != 200:
-                logger.debug(
-                    "oauth_recovery.peer_returned_non_200 peer=%s status=%d",
-                    peer.id,
-                    r.status_code,
-                )
-                continue
-            try:
-                data = r.json()
-            except Exception:
-                continue
-            api_key = data.get("api_key")
-            if not isinstance(api_key, str) or not api_key:
-                continue
-            expires_at = data.get("oauth_expires_at")
-            try:
-                expires_at = float(expires_at) if expires_at is not None else None
-            except (TypeError, ValueError):
-                expires_at = None
-            # Skip already-expired peer state (would be useless to adopt).
-            if expires_at is not None and expires_at <= now:
-                continue
-            candidates.append(
-                PeerOAuthState(
-                    api_key=api_key,
-                    oauth_refresh_token=data.get("oauth_refresh_token") or None,
-                    oauth_expires_at=expires_at,
-                    last_user_edit_at=data.get("last_user_edit_at"),
-                    updated_at_iso=data.get("updated_at"),
-                    extra_config=data.get("extra_config"),
-                    source_peer_id=peer.id,
-                )
+        except Exception as e:
+            logger.debug("oauth_recovery.peer_unreachable peer=%s err=%s", peer.id, e)
+            continue
+        if r.status_code != 200:
+            logger.debug(
+                "oauth_recovery.peer_returned_non_200 peer=%s status=%d",
+                peer.id,
+                r.status_code,
             )
+            continue
+        try:
+            data = r.json()
+        except Exception:
+            continue
+        api_key = data.get("api_key")
+        if not isinstance(api_key, str) or not api_key:
+            continue
+        expires_at = data.get("oauth_expires_at")
+        try:
+            expires_at = float(expires_at) if expires_at is not None else None
+        except (TypeError, ValueError):
+            expires_at = None
+        # Skip already-expired peer state (would be useless to adopt).
+        if expires_at is not None and expires_at <= now:
+            continue
+        candidates.append(
+            PeerOAuthState(
+                api_key=api_key,
+                oauth_refresh_token=data.get("oauth_refresh_token") or None,
+                oauth_expires_at=expires_at,
+                last_user_edit_at=data.get("last_user_edit_at"),
+                updated_at_iso=data.get("updated_at"),
+                extra_config=data.get("extra_config"),
+                source_peer_id=peer.id,
+            )
+        )
 
     if not candidates:
         return None

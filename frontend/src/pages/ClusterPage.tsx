@@ -217,6 +217,13 @@ function ClusterPeersPanel() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['cluster-peers'] }); toast.success('Peer added') },
     onError:   (e: Error) => toast.error(e.message),
   })
+  const transportMut = useMutation({
+    mutationFn: ({peer, enabled}: {peer: ClusterPeerRow; enabled: boolean}) =>
+      clusterApi.setPeerTransport(peer.id, peer.url, enabled),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['cluster-peers'] }); toast.success('Peer transport saved') },
+    onError: (e: Error) => toast.error(e.message),
+  })
+  const [legacy, setLegacy] = useState(false)
   const removeMut = useMutation({
     mutationFn: (id: string) => clusterApi.removePeer(id),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['cluster-peers'] }); toast.success('Peer removed') },
@@ -242,8 +249,8 @@ function ClusterPeersPanel() {
       toast.error('url must include scheme (http:// or https://)')
       return
     }
-    addMut.mutate({ id: trim(id), url: trim(url), name: trim(name) || undefined })
-    setId(''); setUrl(''); setName('')
+    addMut.mutate({ id: trim(id), url: trim(url), name: trim(name) || undefined, allow_legacy_transport: legacy })
+    setId(''); setUrl(''); setName(''); setLegacy(false)
   }
 
   const active = (peers ?? []).filter(p => p.active)
@@ -270,6 +277,10 @@ function ClusterPeersPanel() {
                 Add peer: enter the remote node's CLUSTER_NODE_ID and its public URL (no trailing slash).
                 Replicates to existing peers within ~60s.
               </p>
+              <label className="flex items-center gap-2 text-sm mb-2">
+                <input type="checkbox" checked={legacy} onChange={e => setLegacy(e.target.checked)} />
+                Allow unverified HTTPS or plaintext HTTP for this peer on this node
+              </label>
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                 <input
                   className="sm:col-span-3 px-2.5 py-1.5 text-sm rounded border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600"
@@ -317,6 +328,13 @@ function ClusterPeersPanel() {
                       </div>
                       <div className="text-xs text-gray-500 dark:text-gray-400 font-mono truncate">{p.url}</div>
                     </div>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={p.allow_legacy_transport}
+                        disabled={transportMut.isPending}
+                        aria-label={`Allow legacy transport to ${p.id} on this node`}
+                        onChange={e => transportMut.mutate({peer: p, enabled: e.target.checked})} />
+                      Allow unverified HTTPS or HTTP
+                    </label>
                     <Button
                       size="sm"
                       variant="danger"

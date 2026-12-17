@@ -30,6 +30,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.cluster.auth import cluster_auth_configured, sign_payload
+from app.cluster.transport import peer_http_options
 from app.config import settings
 from app.models.db import Run
 
@@ -183,7 +184,7 @@ async def _push_to_peers(
     async def push_one(peer):
         url = f"{peer.url.rstrip('/')}/cluster/sync"
         try:
-            async with httpx.AsyncClient(timeout=timeout, verify=False) as client:
+            async with httpx.AsyncClient(timeout=timeout, **peer_http_options(peer)) as client:
                 r = await client.post(url, content=body, headers=headers)
                 results[peer.id] = 200 <= r.status_code < 300
         except Exception as e:
@@ -245,7 +246,7 @@ async def _retry_terminal_push(
         still_failing: list[str] = []
         for peer in peers:
             try:
-                async with httpx.AsyncClient(timeout=5.0, verify=False) as client:
+                async with httpx.AsyncClient(timeout=5.0, **peer_http_options(peer)) as client:
                     r = await client.post(
                         f"{peer.url.rstrip('/')}/cluster/sync",
                         content=body,
