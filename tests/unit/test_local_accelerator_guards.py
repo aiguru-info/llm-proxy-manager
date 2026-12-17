@@ -154,3 +154,46 @@ async def test_warm_requirement_rechecked_without_admission(monkeypatch, managem
         {"type": "http", "path": "/v1/messages"}, None, None
     )
     observed.assert_awaited_once_with(force=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base", "environment", "expected", "kind"),
+    [
+        (None, None, "http://127.0.0.1:11434", "local-gpu-0"),
+        (None, "http://other:11434", "http://other:11434", "remote"),
+        ("http://localhost:11434/", "http://other:11434", "http://127.0.0.1:11434", "local-gpu-0"),
+    ],
+)
+async def test_ollama_dispatch_and_guards_use_same_endpoint(
+    monkeypatch, base, environment, expected, kind
+):
+    from app.resources import routing
+    from app.resources.probe import HostSnapshot
+    from app.routing.litellm_binding import build_litellm_kwargs
+
+    if environment:
+        monkeypatch.setenv("OLLAMA_API_BASE", environment)
+    else:
+        monkeypatch.delenv("OLLAMA_API_BASE", raising=False)
+    monkeypatch.setattr(settings, "local_accel_enabled", True)
+    monkeypatch.setattr(settings, "local_accel_manage_residency", True)
+    monkeypatch.setattr(settings, "local_accel_admission_enabled", False)
+    monkeypatch.setattr(settings, "local_accel_ollama_url", "http://127.0.0.1:11434")
+    observed = AsyncMock(return_value=HostSnapshot(enabled=True, ts=0, ollama_ok=True))
+    monkeypatch.setattr(routing, "collect_snapshot", observed)
+    p = SimpleNamespace(
+        provider_type="ollama", base_url=base, api_key=None, timeout_sec=None, extra_config={}
+    )
+    assert build_litellm_kwargs(p)["api_base"] == expected
+    profiles = [CapabilityProfile("p", "ollama", "example")]
+    await routing.describe_accelerators(profiles, {"p": p}, "example", quote=True, hint=None)
+    assert profiles[0].accelerator == kind
+
+    async def dispatch(scope, receive, send):
+        await admission.admit_route(p, "ollama/example", None, "test")
+        assert admission.local_requests_in_flight() == int(kind == "local-gpu-0")
+
+    await admission.AcceleratorRequestScope(dispatch)(
+        {"type": "http", "path": "/v1/messages"}, None, None
+    )

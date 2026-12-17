@@ -8,6 +8,7 @@ on:
       - 'app/routing/lmrh/**'
       - 'app/config.py'
       - 'app/routing/litellm_binding.py'
+      - 'app/providers/ollama_endpoint.py'
       - 'app/routing/aliases.py'
       - 'tests/unit/test_local_accel*.py'
       - 'tests/unit/test_local_provider_defaults.py'
