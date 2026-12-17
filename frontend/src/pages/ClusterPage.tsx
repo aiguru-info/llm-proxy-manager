@@ -214,7 +214,11 @@ function ClusterPeersPanel() {
   })
   const addMut = useMutation({
     mutationFn: clusterApi.addPeer,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['cluster-peers'] }); toast.success('Peer added') },
+    onSuccess: () => {
+      setId(''); setUrl(''); setName(''); setVerifyPeer(true)
+      qc.invalidateQueries({ queryKey: ['cluster-peers'] })
+      toast.success('Peer added')
+    },
     onError:   (e: Error) => toast.error(e.message),
   })
   const transportMut = useMutation({
@@ -249,8 +253,11 @@ function ClusterPeersPanel() {
       toast.error('url must include scheme (http:// or https://)')
       return
     }
+    if (verifyPeer && trim(url).startsWith('http://')) {
+      toast.error('Use an HTTPS URL or clear “Require verified HTTPS” for this peer.')
+      return
+    }
     addMut.mutate({ id: trim(id), url: trim(url), name: trim(name) || undefined, allow_legacy_transport: !verifyPeer })
-    setId(''); setUrl(''); setName(''); setVerifyPeer(true)
   }
 
   const active = (peers ?? []).filter(p => p.active)
