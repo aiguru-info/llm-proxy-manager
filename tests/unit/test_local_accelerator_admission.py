@@ -1,0 +1,85 @@
+import asyncio
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
+
+from app.config import settings
+from app.resources import admission
+from app.resources.admission import AdmissionRequest, Admit, evaluate
+from app.resources.errors import ResourceUnavailable
+from app.resources.probe import GpuSnapshot, HostSnapshot, OllamaResident
+
+
+@pytest.fixture
+def snap(monkeypatch):
+    monkeypatch.setattr(settings, "local_accel_enabled", True)
+    monkeypatch.setattr(settings, "local_accel_admission_enabled", True)
+    return HostSnapshot(
+        enabled=True,
+        ts=0,
+        ollama_ok=True,
+        ram_available_mb=13000,
+        gpus=[GpuSnapshot("local-gpu-0", "fixture", vram_free_mb=3000)],
+    )
+
+
+def test_host_watermarks_precede_cold_load(snap):
+    req = AdmissionRequest("coder", estimated_ram_mb=8000, estimated_vram_mb=5000)
+    assert evaluate(req, snap).code == "ram_watermark"
+    snap.ram_available_mb = 25000
+    assert evaluate(req, snap).code == "vram_exhausted"
+    snap.ollama_models = [OllamaResident("coder:latest")]
+    assert isinstance(evaluate(req, snap), Admit)
+
+
+@pytest.mark.asyncio
+async def test_stream_slot_scoped_to_request_and_caller(monkeypatch, snap):
+    snap.ollama_models = [OllamaResident("coder")]
+
+    async def snapshot():
+        return snap
+
+    monkeypatch.setattr(admission, "collect_snapshot", snapshot)
+    app = FastAPI()
+    app.add_middleware(admission.AcceleratorRequestScope)
+    started, release = asyncio.Event(), asyncio.Event()
+    provider = SimpleNamespace(provider_type="ollama", base_url=settings.local_accel_ollama_url)
+
+    @app.exception_handler(ResourceUnavailable)
+    async def refused(_, exc):
+        return exc.to_response()
+
+    @app.post("/v1/messages")
+    async def endpoint(request: Request):
+        await admission.admit_route(provider, "ollama/coder", None, request.headers["x-test-key"])
+
+        async def chunks():
+            started.set()
+            await release.wait()
+            yield b"done"
+
+        return StreamingResponse(chunks())
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+
+        def post(key):
+            return client.post("/v1/messages", headers={"x-test-key": key})
+
+        first = asyncio.create_task(post("key1"))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            for key, status in [("key1", 429), ("key2", 503)]:
+                resp = await post(key)
+                assert resp.status_code == status
+                assert int(resp.headers["retry-after"]) > 0
+                assert resp.json()["error"]["type"] == "resource_unavailable"
+        finally:
+            release.set()
+            assert (await first).status_code == 200
+        assert (await post("key2")).content == b"done"
+    assert admission.local_requests_in_flight() == 0
