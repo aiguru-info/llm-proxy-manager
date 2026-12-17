@@ -2,7 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
-### v5.22.74 (unreleased)
+### v5.22.75 (unreleased)
+
+- Warn administrators when an account change succeeds locally but a peer has yet to confirm it. Verify the peer before relying on a revocation.
+
+### v5.22.74
 
 - Limit public `GET /health` to status, version and provider counts, including for signed-in callers.
 - Move breaker, worker, node, database, peer and OAuth diagnostics to `GET /cluster/health`. This requires a current dashboard administrator session. Update monitors before upgrading if they consume these fields.
