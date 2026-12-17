@@ -87,9 +87,9 @@ async def chat_completions(
 ):
     # Accept Bearer token or x-api-key (completions.py only — the
     # Anthropic-compatible /v1/messages requires x-api-key).
-    token = x_api_key
-    if not token and authorization and authorization.startswith("Bearer "):
-        token = authorization[7:]
+    from app.auth.keys import presented_api_key
+
+    token = presented_api_key(x_api_key, authorization)
     # v5.7.23 — Phase 2 refactor: tenant ctx + compliance UA +
     # emergency stop + telemetry + contextvars all live in the shared
     # helper now (was duplicated verbatim with messages.py). The

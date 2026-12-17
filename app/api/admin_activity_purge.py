@@ -46,6 +46,7 @@ from app.cluster.auth import (
     cluster_auth_configured,
     verify_cluster_request,
 )
+from app.cluster.transport import peer_http_options
 from app.config import settings as settings
 from app.models.database import get_db
 from app.models.db import ActivityLog, CompliancePolicyChange
@@ -187,7 +188,7 @@ async def _fan_out_to_peers(
     for peer in list(_peers.values()):
         url = f"{peer.url.rstrip('/')}/cluster/activity-log/purge"
         try:
-            async with httpx.AsyncClient(timeout=15.0, verify=False) as client:
+            async with httpx.AsyncClient(timeout=15.0, **peer_http_options(peer)) as client:
                 resp = await client.post(url, json=body, headers=headers)
             if resp.status_code == 200:
                 data = resp.json() if resp.content else {}

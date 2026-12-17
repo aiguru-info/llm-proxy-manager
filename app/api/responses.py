@@ -17,14 +17,6 @@ Strategy: don't duplicate the 800-LOC chat_completions handler. Instead:
 
 Limitations (intentional, documented):
 
-- **Streaming** is NOT translated — Responses SSE has a different event
-  schema (`response.created`, `response.output_text.delta`, etc.) than
-  ChatCompletions. If a Responses caller sets ``stream=true`` we return
-  HTTP 501 with a clear ``X-Compliance-Note`` pointing them to
-  ``/v1/chat/completions`` for streaming until v5.1+ implements the
-  full SSE translation. The Hub team's migration plan retires
-  ``/v1/responses`` entirely when bots flip to OpenCode, so this is
-  unlikely to bite.
 - ``previous_response_id`` / ``store`` / ``metadata`` / ``include`` —
   these are stateful Responses features (server-side state machine).
   We don't store responses; these fields are silently dropped and the
@@ -54,10 +46,12 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request as StarletteRequest
 
+from app.api._responses_stream import response_tool_settings, response_usage, responses_stream
+from app.compliance import wants_sse_prelude
 from app.models.database import get_db
 from app.utils.disconnect_watchdog import watch_for_disconnect
 
@@ -174,6 +168,19 @@ def _translate_request(body: dict[str, Any]) -> dict[str, Any]:
         if src in body and body[src] is not None:
             out[dst] = body[src]
 
+    if out.get("stream") is True:
+        out["stream_options"] = {"include_usage": True}
+    if isinstance(out.get("tools"), list):
+        out["tools"] = [
+            {"type": "function", "function": {k: v for k, v in tool.items() if k != "type"}}
+            if isinstance(tool, dict) and tool.get("type") == "function" and "name" in tool
+            else tool
+            for tool in out["tools"]
+        ]
+    choice = out.get("tool_choice")
+    if isinstance(choice, dict) and choice.get("type") == "function" and "name" in choice:
+        out["tool_choice"] = {"type": "function", "function": {"name": choice["name"]}}
+
     # reasoning.effort → reasoning_effort
     reasoning = body.get("reasoning")
     if isinstance(reasoning, dict) and reasoning.get("effort"):
@@ -182,7 +189,7 @@ def _translate_request(body: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _translate_response(cc_response: dict[str, Any]) -> dict[str, Any]:
+def _translate_response(cc_response: dict[str, Any], request: dict | None = None) -> dict[str, Any]:
     """ChatCompletions JSON response → Responses-shape JSON.
 
     See module docstring for the field-by-field mapping.
@@ -224,18 +231,6 @@ def _translate_response(cc_response: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    usage_cc = cc_response.get("usage") or {}
-    usage_r = {
-        "input_tokens": usage_cc.get("prompt_tokens", 0),
-        "output_tokens": usage_cc.get("completion_tokens", 0),
-        "total_tokens": usage_cc.get("total_tokens", 0),
-    }
-    # Carry reasoning-token detail if present (newer chat-completions)
-    if "completion_tokens_details" in usage_cc:
-        details = usage_cc["completion_tokens_details"] or {}
-        if "reasoning_tokens" in details:
-            usage_r["output_tokens_details"] = {"reasoning_tokens": details["reasoning_tokens"]}
-
     return {
         "id": f"resp_{uuid.uuid4().hex[:24]}",
         "object": "response",
@@ -243,7 +238,8 @@ def _translate_response(cc_response: dict[str, Any]) -> dict[str, Any]:
         "status": status,
         "model": cc_response.get("model") or "",
         "output": output_items,
-        "usage": usage_r,
+        "usage": response_usage(cc_response.get("usage") or {}),
+        **response_tool_settings(request or {}),
         "metadata": None,
     }
 
@@ -305,7 +301,7 @@ async def responses(
     """Translate OpenAI Responses-shape → ChatCompletions, dispatch through
     the existing handler, translate back.
 
-    Streaming intentionally not supported in v5.0.x (see module docstring).
+    Streamed results use the Responses SSE event vocabulary.
     """
     try:
         raw_body = await request.json()
@@ -313,23 +309,6 @@ async def responses(
         raise HTTPException(400, "Invalid JSON body")
     if not isinstance(raw_body, dict):
         raise HTTPException(400, "Responses body must be a JSON object")
-
-    if raw_body.get("stream"):
-        raise HTTPException(
-            status_code=501,
-            detail={
-                "error": {
-                    "type": "not_implemented",
-                    "message": (
-                        "/v1/responses streaming is not yet supported by this proxy. "
-                        "Use /v1/chat/completions with stream=true, or call /v1/responses "
-                        "with stream=false. Streaming Responses SSE translation is on the "
-                        "v5.1 roadmap."
-                    ),
-                }
-            },
-            headers={"X-Compliance-Note": "responses-streaming-not-implemented"},
-        )
 
     cc_body = _translate_request(raw_body)
     proxied_request = _BodyOverrideRequest(request, cc_body)
@@ -358,13 +337,23 @@ async def responses(
         x_memory_tag=x_memory_tag,
     )
 
-    # Preserve compliance + budget headers from the chat_completions response
-    if isinstance(cc_response, JSONResponse):
-        cc_json = _json.loads(cc_response.body)
-        translated = _translate_response(cc_json)
-        out_headers = dict(cc_response.headers)
-        # JSONResponse computes the wire length of the translated body.
-        out_headers.pop("content-length", None)
+    if (
+        isinstance(cc_response, (JSONResponse, StreamingResponse))
+        and cc_response.status_code != 200
+    ):
+        return cc_response
+    if isinstance(cc_response, dict):
+        cc_response = JSONResponse(content=cc_response)
+    if isinstance(cc_response, (JSONResponse, StreamingResponse)):
+        if isinstance(cc_response, StreamingResponse) or raw_body.get("stream") is True:
+            response = responses_stream(cc_response, raw_body, wants_sse_prelude(request.headers))
+        else:
+            translated = _translate_response(_json.loads(cc_response.body), raw_body)
+            headers = dict(cc_response.headers)
+            headers.pop("content-length", None)
+            response = JSONResponse(
+                content=translated, headers=headers, background=cc_response.background
+            )
         # v5.14.1 — also fire hooks under handler_id="responses". The
         # inner completions.py call already fired with id "completions";
         # rerunning here lets hub-side hooks that key on the caller-
@@ -376,7 +365,7 @@ async def responses(
 
             await apply_response_hooks(
                 handler_id="responses",
-                resp_headers=out_headers,
+                resp_headers=response.headers,
                 context=HookContext(
                     # The delegated handler authenticates the key.
                     api_key_id=None,
@@ -385,9 +374,7 @@ async def responses(
             )
         except Exception:
             pass
-        return JSONResponse(content=translated, headers=out_headers)
-    if isinstance(cc_response, dict):
-        return JSONResponse(content=_translate_response(cc_response))
+        return response
     # Defensive: if chat_completions returned something unexpected, surface
     # as-is rather than mangling.
     return cc_response

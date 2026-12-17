@@ -87,6 +87,7 @@ async def _scan_once() -> dict:
     """One scan. Returns the decision dict (for tests + heartbeat note)."""
     global _last_fired_at
 
+    from app.models.database import AsyncSessionLocal
     from app.monitoring.activity import log_event
     from app.monitoring.cluster_sync_metrics import snapshot
 
@@ -119,24 +120,26 @@ async def _scan_once() -> dict:
     # Fire.
     _last_fired_at = now
     try:
-        await log_event(
-            event_type="cluster_sync.403_rate_elevated",
-            severity="warning",
-            message=(
-                f"Cluster-sync 403 rate elevated: "
-                f"{snap['recent_403_pct']:.1f}% over last 1h "
-                f"({snap['status_403_1h']}/{snap['attempts_1h']} attempts), "
-                f"threshold={threshold:.1f}%"
-            ),
-            event_meta={
-                "recent_403_pct": snap["recent_403_pct"],
-                "attempts_1h": snap["attempts_1h"],
-                "status_403_1h": snap["status_403_1h"],
-                "status_200_1h": snap["status_200_1h"],
-                "threshold_pct": threshold,
-                "cluster_sync_fresh": snap["cluster_sync_fresh"],
-            },
-        )
+        async with AsyncSessionLocal() as db:
+            await log_event(
+                db,
+                event_type="cluster_sync.403_rate_elevated",
+                severity="warning",
+                message=(
+                    f"Cluster-sync 403 rate elevated: "
+                    f"{snap['recent_403_pct']:.1f}% over last 1h "
+                    f"({snap['status_403_1h']}/{snap['attempts_1h']} attempts), "
+                    f"threshold={threshold:.1f}%"
+                ),
+                metadata={
+                    "recent_403_pct": snap["recent_403_pct"],
+                    "attempts_1h": snap["attempts_1h"],
+                    "status_403_1h": snap["status_403_1h"],
+                    "status_200_1h": snap["status_200_1h"],
+                    "threshold_pct": threshold,
+                    "cluster_sync_fresh": snap["cluster_sync_fresh"],
+                },
+            )
         decision["fired"] = True
         decision["reason"] = "alerted"
     except Exception as e:

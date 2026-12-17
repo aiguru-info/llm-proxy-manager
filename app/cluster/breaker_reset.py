@@ -22,6 +22,7 @@ import logging
 import httpx
 
 from app.cluster.auth import cluster_auth_configured, sign_payload
+from app.cluster.transport import peer_http_options
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,9 @@ async def reset_local(provider_id: str) -> None:
 async def _post_peer(peer, body: bytes, sig: str) -> dict:
     url = f"{peer.url.rstrip('/')}{PEER_PATH}"
     try:
-        async with httpx.AsyncClient(timeout=_PEER_TIMEOUT_SEC, verify=False) as client:
+        async with httpx.AsyncClient(
+            timeout=_PEER_TIMEOUT_SEC, **peer_http_options(peer)
+        ) as client:
             resp = await client.post(
                 url,
                 content=body,

@@ -59,3 +59,37 @@ import smoke ok · a test for new behavior · version bump for shippable changes
 - Streaming/DB change → pool + thread + `/health` behavior under load; **soak** (leaks manifest over
   time). See `architecture.md` "DB pool leak diagnostic path".
 - UI change → Playwright. Auth/compliance change → authz + audit + `security-reviewer`.
+
+### Peer replication transport and acknowledgment
+
+Use HTTPS peer URLs whose hostnames or IP addresses appear in the serving
+certificates' subject alternative names. Verify private DNS routing and the
+certificate chain from each container before rollout. For a private issuer,
+mount the public CA bundle read-only and configure `SSL_CERT_FILE` to include
+all roots needed by other HTTPX clients in the same container. Check both
+persisted peers and environment seeds. A certificate mismatch makes the
+peer unavailable until the address and configured trust agree. Prefer a
+certificate-matching DNS name routed to the private interface. Settings →
+Cluster Peers provides a “Require verified HTTPS” checkbox for each
+outgoing connection. Clearing it skips HTTPS certificate verification or
+permits plaintext HTTP on that specific URL, exposing replicated credentials
+to interception. New, migrated, and replicated peers default to verified HTTPS.
+The exception stays local and clears when a peer URL changes or is removed.
+In a two-node deployment each direction has its own setting. The caller checks
+the serving peer’s certificate. Signed cluster requests still require the
+cluster HMAC in either transport mode. Ordinary API clients keep their normal
+API-key or session authentication.
+
+An inbound sync that rolls back a section returns HTTP 503 with
+`detail.failed_sections`. Other committed sections remain durable. The next
+periodic full push retries reconciliation. A manual sync reports each peer's
+actual result; a non-200 push does not refresh its success timestamp.
+
+## Gateway acceptance checks for 5.22.73
+
+Run `make test` in an isolated environment. The following checks use fixtures.
+
+- `test_audit_acceptance.py` uses separate sender and receiver databases. It signs account edits, verifies the receiving HTTP handler denies unsigned writes, and checks that the next protected request rejects an old session after demotion, deletion or bulk deletion. An unavailable peer produces a pending count. Network partitions still delay convergence.
+- The same file replays a permitted and a forbidden request with a synthetic restricted key during a policy store outage. Both must return 503 before dispatch. It also checks persistent rejection alerts, browser probe deadlines and overlapping probes.
+- `test_sync_integrity.py` covers trusted and untrusted TLS, a failed commit with a dashboard warning, retry and recovery. `test_auth_hardening.py` covers explicit provisioning and the empty user table requirement. `test_memory_http_isolation.py` exercises two keys with the same conversation identifier.
+- The health cache tests change worker, pool and breaker state between two reads while the provider list remains cached. Half-open providers remain eligible for trial requests and count as recovering until the breaker closes.

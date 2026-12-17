@@ -9,8 +9,11 @@ Run these on each release, on a **real browser**, against the live fleet.
 
 ## Every release
 
-- [ ] `GET /llm-proxy2/health` on all 3 nodes → `status:healthy`, the
-      expected `version`, `healthyProviders` matches expectations.
+- [ ] Check `GET /llm-proxy/health` on both gateways. Verify the expected
+      version, provider count, individual breaker states and fresh peer sync.
+      A half-open breaker still needs successful requests to confirm recovery.
+- [ ] Verify that the legacy `/llm-proxy2/v1/models` requires authentication
+      and the retired `/llm-proxy2/health` returns HTTP 410.
 - [ ] Log in on a real browser; the dashboard and the Routing/LMRH page
       render with no console errors.
 - [ ] Spot-check the release's headline feature end-to-end.

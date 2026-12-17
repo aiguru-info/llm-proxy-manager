@@ -33,9 +33,8 @@ from tests.conftest import ADMIN_PASS, ADMIN_USER, BASE_URL  # noqa: F401
 # (v4.4.29). This file kept the plaintext production admin password long
 # after conftest.py was fixed, so it stayed readable by anyone on the
 # public repo — confirmed 2026-08-12 by fetching it anonymously from
-# raw.githubusercontent.com. Read from LLMPROXY_TEST_ADMIN_PASS; fall
-# back to the documented default "admin" so a from-scratch checkout
-# against a default-credentials dev box still works.
+# raw.githubusercontent.com. Shared instances use LLMPROXY_TEST_ADMIN_PASS;
+# isolated runs provision their own disposable administrator.
 
 
 @pytest.fixture(scope="session")
@@ -89,6 +88,48 @@ def test_reset_and_sso_links_use_the_dashboard_mount(page):
     sso_link = page.get_by_role("link", name="Fixture SSO")
     expect(sso_link).to_be_visible()
     assert sso_link.evaluate("link => link.href") == f"{BASE_URL}/api/auth/sso/start"
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Peer configuration changes require a disposable gateway",
+)
+def test_required_peer_https_is_local_to_the_selected_peer(page):
+    login(page)
+    peer_api = f"{BASE_URL}/cluster/peers"
+    peer_ids = ("test-tls-selected", "test-tls-control")
+    try:
+        for peer_id in peer_ids:
+            response = page.request.post(
+                peer_api, data={"id": peer_id, "url": f"https://{peer_id}.invalid"}
+            )
+            assert response.ok
+        page.goto(f"{BASE_URL}/cluster")
+        expect(
+            page.get_by_label("Require verified HTTPS for this peer", exact=True)
+        ).to_be_checked()
+        selected, control = [
+            page.get_by_label(f"Require verified HTTPS for {peer_id} on this node", exact=True)
+            for peer_id in peer_ids
+        ]
+        expect(selected).to_be_checked()
+        expect(control).to_be_checked()
+        for required in (False, True):
+            with page.expect_response(
+                lambda r: (
+                    r.request.method == "PUT" and r.url == f"{peer_api}/{peer_ids[0]}/transport"
+                )
+            ) as saved:
+                selected.click()
+            assert saved.value.ok
+            assert saved.value.json()["allow_legacy_transport"] is (not required)
+            page.reload()
+            expect(selected).to_be_checked(checked=required)
+            expect(control).to_be_checked()
+            assert page.request.get(f"{BASE_URL}/api/auth/session").json()["authenticated"] is True
+    finally:
+        for peer_id in peer_ids:
+            page.request.delete(f"{peer_api}/{peer_id}")
 
 
 @pytest.mark.skipif(

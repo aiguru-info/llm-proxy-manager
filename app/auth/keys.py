@@ -191,6 +191,16 @@ async def verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord:
 # ── v3.0.8 (item 5): single Depends() for x-api-key OR Bearer auth ─────────
 
 
+def presented_api_key(x_api_key: str | None, authorization: str | None) -> str | None:
+    """Resolve the same caller identity for route policy and endpoint authentication."""
+    bearer = None
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip() or None
+    if x_api_key and bearer and x_api_key != bearer:
+        raise HTTPException(400, "Conflicting API key headers")
+    return x_api_key or bearer
+
+
 async def get_api_key_record(
     x_api_key: str | None = None,
     authorization: str | None = None,
@@ -210,10 +220,7 @@ async def get_api_key_record(
         async def handler(key: ApiKeyRecord = Depends(resolve_api_key_dep), ...):
             ...
     """
-    raw_key = x_api_key
-    if not raw_key and authorization:
-        if authorization.lower().startswith("bearer "):
-            raw_key = authorization[7:].strip()
+    raw_key = presented_api_key(x_api_key, authorization)
     if not raw_key:
         raise HTTPException(401, "Missing API key")
     return await verify_api_key(db, raw_key)

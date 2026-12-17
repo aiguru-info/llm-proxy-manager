@@ -2,14 +2,30 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
-### v5.22.71 (unreleased)
+### v5.22.73 (unreleased)
+
+Combines the 5.22.72 gateway fixes with the disabled local model preset from
+5.22.71. No local provider is created or enabled on upgrade.
+
+- Dashboard account edits are sent to peers immediately. Admin responses report pending peers when delivery fails.
+- Partial sync and elevated rejection rates produce activity warnings when logging is enabled.
+- Health reads no longer start probes or count half-open providers as healthy. Browser probes allow 120 seconds and overlapping checks on the same process share a guard.
+
+### v5.22.72 (maintenance release)
+
+- Peer connections verify HTTPS by default. Administrators can opt a single outgoing URL into unverified HTTPS or HTTP. Cluster request signing applies in both modes. A partially applied replication push returns a retryable failure.
+- Dashboard requests recheck the current user, existing sessions expire after an account edit, and concurrent edits preserve the last active administrator. Operators explicitly provision the initial administrator.
+- Restricted API requests fail closed if the key policy store is unavailable. Conflicting credentials return HTTP 400.
+- The Responses API streams text, refusals and function calls through the authenticated Chat Completions path.
+
+### v5.22.71 (source only)
 
 Added a disabled [local Qwen3 Coder preset](docs/examples/local-qwen.json) for
 OpenAI-compatible LAN servers. The caller must request `qwen3-coder-30b-a3b`
 explicitly. The preset allows 900 seconds per upstream request and keeps
 the server out of automatic selection, failover and synthetic probes.
 
-### v5.22.70 (unreleased)
+### v5.22.70 (gateway release)
 
 Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for session checks and sign-in requests. The sign-in form includes a keyboard-accessible show/hide password button.
 

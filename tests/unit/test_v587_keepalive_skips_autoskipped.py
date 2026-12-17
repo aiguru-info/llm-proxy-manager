@@ -16,10 +16,10 @@ import inspect
 def test_keepalive_sweep_consults_auto_skip_until():
     from app.monitoring import keepalive as mod
 
-    src = inspect.getsource(mod._probe_all_once)
+    src = inspect.getsource(mod._probe_allowed)
     assert "auto_skip_until" in src, (
         "v5.8.7 introduced an auto_skip_until check in the keepalive "
-        "sweep; the symbol must be present in _probe_all_once."
+        "sweep; the symbol must be present in the shared probe guard."
     )
     assert "keepalive.skipped_auto_skip" in src, (
         "the auto-skipped branch must log keepalive.skipped_auto_skip "

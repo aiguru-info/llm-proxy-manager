@@ -31,7 +31,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import UTC
+from datetime import UTC, datetime
+from functools import wraps
 
 import httpx
 import litellm
@@ -236,6 +237,49 @@ async def _had_recent_traffic(db: AsyncSession, provider_id: str, lookback_sec: 
     return (res.scalar() or 0) > 0
 
 
+_SUBSCRIPTION_TYPES = {"claude-oauth", "ChatGPT-oauth-plan", "anthropic-oauth", "grok-web"}
+_probing: set[str] = set()
+
+
+def _probe_allowed(provider: Provider) -> bool:
+    if not provider.enabled or provider.deleted_at or is_local_batch(provider):
+        return False
+    if not _probe_interval_sec() or _backoff_skip(provider.id):
+        return False
+    if (
+        not settings.keepalive_probe_per_call_providers
+        and provider.provider_type not in _SUBSCRIPTION_TYPES
+    ):
+        return False
+    until = provider.auto_skip_until
+    if until is not None:
+        if isinstance(until, str):
+            until = datetime.fromisoformat(until)
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        if until > datetime.now(UTC):
+            logger.debug("keepalive.skipped_auto_skip provider=%s", provider.id)
+            return False
+    return True
+
+
+def _guard_probe(probe):
+    """The sweep and half-open transition can race for the same provider."""
+
+    @wraps(probe)
+    async def guarded(provider):
+        if provider.id in _probing or not _probe_allowed(provider):
+            return
+        _probing.add(provider.id)
+        try:
+            await probe(provider)
+        finally:
+            _probing.discard(provider.id)
+
+    return guarded
+
+
+@_guard_probe
 async def _probe_one(provider: Provider) -> None:
     """Send one synthetic call to a provider. All errors swallowed —
     keep-alive is best-effort, doesn't block routing.
@@ -247,9 +291,6 @@ async def _probe_one(provider: Provider) -> None:
     kept slipping through and re-cycling Grok every ~65 min. Fix: gate
     at the choke point instead of the caller.
     """
-    # Half-open circuit breakers can call this directly, outside the sweep.
-    if is_local_batch(provider):
-        return
     # v5.19.1 — chronic-CB gate. Same logic as v5.17.1 sweep gate but
     # applied here so ALL callers benefit. When consecutive_opens >= N
     # (default 5) AND the backoff window is still active, drop this
@@ -374,15 +415,19 @@ async def _probe_one(provider: Provider) -> None:
             complete_grok_web,
         )
 
+        # Browser navigation, submission and reply settling share one deadline.
+        # The direct HTTP provider has no browser setup or serialized UI lock.
+        extra = provider.extra_config or {}
+        timeout = 120.0 if extra.get("bridge_url") else float(_probe_timeout_sec("grok-web"))
         try:
             resp = await asyncio.wait_for(
                 complete_grok_web(
-                    provider.extra_config or {},
+                    extra,
                     messages=[{"role": "user", "content": prompt}],
                     model=model,
-                    timeout=float(_probe_timeout_sec("grok-web")),
+                    timeout=timeout,
                 ),
-                timeout=float(_probe_timeout_sec("grok-web")),
+                timeout=timeout,
             )
             success = True
             usage = resp.get("usage") or {}
@@ -640,75 +685,13 @@ async def _probe_all_once() -> int:
     # failures). When the breaker closes, probes resume automatically.
     from app.routing.circuit_breaker import is_available
 
-    # v3.0.56: skip probes on PER-CALL provider types by default.
-    # Synthetic probes on Cohere / OpenAI / Vertex / Google etc. burn
-    # real $ every 5 min × 24h × 4 nodes = ~1152 probes/day per
-    # provider × ~$0.001/call → ~$120/year/provider in pure synthetic
-    # noise. Subscription-tier providers (claude-oauth, codex-oauth,
-    # anthropic-oauth) cost $0 per probe so we keep probing them.
-    # Operator can re-enable per-call probes globally via
-    # settings.keepalive_probe_per_call_providers=True if needed.
-    probe_per_call = getattr(settings, "keepalive_probe_per_call_providers", False)
-    # v3.2.10: grok-web added — operator's grok.com subscription is
-    # cost=$0 per probe (same as other OAuth subscriptions), so worth
-    # the every-5-min health check. Without this, the bridge container
-    # could lose its session and we wouldn't notice until organic
-    # traffic 401s. Probes now fire grok-web → bridge → grok.com,
-    # exercising the full pipeline including Cloudflare cookie freshness.
-    SUBSCRIPTION_TYPES = {"claude-oauth", "ChatGPT-oauth-plan", "anthropic-oauth", "grok-web"}
     for p in providers:
-        if is_local_batch(p):
+        # Check auto_skip_until and the cost policy before a breaker transition
+        # can schedule another probe. The guard repeats this on the auto path.
+        if not _probe_allowed(p):
             continue
-        if not probe_per_call and p.provider_type not in SUBSCRIPTION_TYPES:
-            logger.debug(
-                "keepalive.skipped_per_call provider=%s type=%s",
-                p.id,
-                p.provider_type,
-            )
-            continue
-        # v5.9.2 — check auto_skip_until BEFORE is_available. v5.8.7
-        # added the auto_skip_until gate but placed it AFTER the
-        # is_available CB check. The CB's hold_down expires every 120s,
-        # and the keepalive sweep aligns close enough to that window
-        # that probes slip through, fail, record_failure resets
-        # hold_down → 120s, and the cycle repeats indefinitely. Moving
-        # the auto_skip_until check first means "operator must re-auth"
-        # is the strongest signal — it strictly dominates CB hysteresis
-        # and silences the cycle.
-        auto_skip_until = getattr(p, "auto_skip_until", None)
-        if auto_skip_until is not None:
-            try:
-                from datetime import datetime as _dt
-
-                if hasattr(auto_skip_until, "tzinfo"):
-                    askdt = auto_skip_until
-                else:
-                    askdt = _dt.fromisoformat(str(auto_skip_until).replace("Z", "+00:00"))
-                if askdt.tzinfo is None:
-                    askdt = askdt.replace(tzinfo=UTC)
-                if askdt > _dt.now(UTC):
-                    logger.debug(
-                        "keepalive.skipped_auto_skip provider=%s until=%s",
-                        p.id,
-                        askdt.isoformat(),
-                    )
-                    continue
-            except Exception:
-                pass
         if not await is_available(p.id):
             logger.debug("keepalive.skipped_breaker_open provider=%s", p.id)
-            continue
-        # v5.17.1 chronic-CB gate MOVED to ``_probe_one`` in v5.19.1 so
-        # both the sweep path AND the ``circuit_breaker._auto_probe`` path
-        # honor it. The auto-probe was slipping through the sweep-side
-        # gate and re-cycling Grok every ~65 min (CB hold-down window).
-        # v3.3.3: skip providers in rate-limit back-off window.
-        if _backoff_skip(p.id):
-            logger.debug(
-                "keepalive.skipped_rate_limit_backoff provider=%s remaining=%.0fs",
-                p.id,
-                max(0.0, _probe_backoff_until.get(p.id, 0.0) - time.time()),
-            )
             continue
         try:
             await _probe_one(p)

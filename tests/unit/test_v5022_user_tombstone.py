@@ -13,7 +13,6 @@ Fix:
   - GET /api/users filters tombstoned rows
   - POST /api/users restores by-username if a tombstoned row exists
   - Login filters tombstoned rows
-  - ensure_default_admin filters tombstoned rows
   - Cluster sync push includes deleted_at + last_user_edit_at
   - Cluster sync apply respects tombstones + LWW
 """
@@ -68,20 +67,37 @@ def test_alter_table_users_in_database_bootstrap():
 # ── Cluster-sync pins ───────────────────────────────────────────────
 
 
-def test_sync_payload_includes_user_deleted_at():
-    """_build_sync_payload's users section must include deleted_at and
-    last_user_edit_at so peers can apply LWW + tombstone."""
-    src = Path("app/cluster/manager.py").read_text()
-    # Find the users serializer block
-    users_block_start = src.find("users = [")
-    assert users_block_start != -1
-    users_block = src[users_block_start : users_block_start + 1500]
-    assert "deleted_at" in users_block, (
-        "manager push payload no longer includes user.deleted_at — peers can't learn about deletes."
-    )
-    assert "last_user_edit_at" in users_block, (
-        "manager push payload no longer includes user.last_user_edit_at — LWW gate has no input."
-    )
+async def test_sync_payload_includes_user_deleted_at():
+    """Full sync retries committed tombstones, including their conflict timestamp."""
+    from datetime import datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.cluster.manager import _build_sync_payload
+    from app.models.db import Base, User
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with async_sessionmaker(engine)() as db:
+            deleted = datetime(2026, 1, 1)
+            db.add(
+                User(
+                    id="fixture",
+                    username="fixture",
+                    password_hash="unused",
+                    deleted_at=deleted,
+                    last_user_edit_at=123.5,
+                )
+            )
+            await db.commit()
+            payload = await _build_sync_payload(db)
+            (row,) = payload["users"]
+            assert row["deleted_at"] == deleted.isoformat()
+            assert row["last_user_edit_at"] == 123.5
+    finally:
+        await engine.dispose()
 
 
 def test_sync_apply_users_uses_lww_not_insert_if_missing():

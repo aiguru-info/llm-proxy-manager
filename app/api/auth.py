@@ -21,6 +21,7 @@ from app.auth.admin import (
     touch_session,
     verify_password,
 )
+from app.cluster.manager import push_user_edits
 from app.models.database import get_db
 from app.models.db import User
 from app.observability.request_context import extract_client_ip_from_request
@@ -412,5 +413,6 @@ async def password_reset_confirm(
         other.used_at = now
     await db.commit()
 
+    await push_user_edits([user])
     log.info("password_reset.confirm ok user=%s ip=%s", user.id, client_ip)
     return {"ok": True, "username": user.username}

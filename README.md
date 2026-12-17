@@ -4,7 +4,7 @@ Self-hosted LLM routing gateway — Python/FastAPI rewrite of llm-proxy v1.
 
 **LMRH semantic routing · circuit breaker failover · CoT-E augmentation · cluster sync · Run runtime · per-provider keep-alive probes · proxy-side caller memory (#267) · AIRI conversational config (v4.0+) · voice IO (v4.2+v4.3) · React dashboard**
 
-Current version: **v5.22.70** (see [CHANGELOG.md](CHANGELOG.md))
+Current version: **v5.22.73** (see [CHANGELOG.md](CHANGELOG.md))
 
 ## v4 highlights
 
@@ -33,7 +33,7 @@ Current version: **v5.22.70** (see [CHANGELOG.md](CHANGELOG.md))
 | Primary | https://www.voipguru.org/llm-proxy/ |
 | Backup | https://www2.voipguru.org/llm-proxy/ |
 
-**Default login on first boot**: `admin` / `admin` — change immediately after first login via the Users page.
+**First sign-in.** After the gateway is ready, run `docker compose exec llm-proxy2 python -m app.auth.bootstrap`, enter a password of 12 to 72 UTF-8 bytes at the hidden prompt, and sign in as `admin`. Bootstrap requires a completely empty user table. Existing and soft-deleted accounts are preserved.
 
 Set `COMPLIANCE_DISCLAIMER_URL` to the published disclaimer for your deployment to show its link on the compliance page.
 

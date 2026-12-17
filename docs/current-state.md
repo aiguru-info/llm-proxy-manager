@@ -1,4 +1,24 @@
-# Local coding model (5.22.71 candidate, undeployed)
+# Gateway status (2026-12-17)
+
+Both gateways run 5.22.72 from the maintenance branch. The 5.22.73
+review candidate combines that release with the disabled local model
+source. Deployment and enrollment of the local model remain on hold.
+The separate 5.23 accelerator work is outside this candidate.
+
+On the review branch, check the admin response for `pending_user_sync_peers`
+after account changes. A nonzero count means the local change succeeded and
+another peer may still accept an old session. Verify sync and retry delivery
+through the cluster controls. A half-open breaker counts as recovering.
+Browser keepalive probes now have a 120-second deadline. User request
+timeouts are unchanged.
+
+5.22.72 adds streamed Responses, dashboard session and API-key policy fixes, explicit first-install administrator provisioning, and per-peer transport settings.
+
+In Settings → Cluster Peers, leave **Require verified HTTPS** checked on both ends of a trusted pair. Enter the DNS name on the peer certificate. A container-local DNS mapping can route it over the private network. For older external software, clear the checkbox on its outgoing peer entry. The exception is local to this node and address. Each signed request still requires the cluster HMAC. See [peer replication tests](testing.md#peer-replication-transport-and-acknowledgment).
+
+New installations provision their first administrator with `python -m app.auth.bootstrap` inside the gateway container after schema initialization. Changing a dashboard account invalidates earlier sessions for that account.
+
+## Local coding model (disabled)
 
 The [provider template](examples/local-qwen.json) is disabled. It creates no
 rows on startup. For an approved installation, add the private server's
@@ -18,7 +38,7 @@ Disable the provider before rolling back to a version without this restriction.
 
 The primary and backup serve the dashboard and API at `/llm-proxy/`. The old dashboard and admin paths return HTTP 410 Gone. Existing clients using `/llm-proxy2/v1/` reach the same authenticated API as `/llm-proxy/v1/` through an internal nginx rewrite. Clients should use `/llm-proxy/v1/` for new configurations. The application container is still named `llm-proxy2`.
 
-# ✅ Live now — 2026-11-20 (v5.22.68, both nodes)
+# Earlier deployment notes (5.22.68 through 5.22.70)
 
 - **Dashboard rollout:** The first 5.22.70 backup trial rolled back when a direct POST to `/admin/api/auth/login` returned 405. A follow-up candidate forwards this legacy request to the canonical login endpoint.
 - **v5.22.70 candidate:** repairs AI Integration rotation, dashboard sign-in after a nested page reload, and page contrast. The login form includes a password visibility control.

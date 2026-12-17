@@ -40,6 +40,31 @@ def get_peer_total_cost(key_id: str) -> float:
     return sum(costs.get(key_id, 0.0) for costs in _peer_key_costs.values())
 
 
+async def report_partial_sync(db: AsyncSession, sections: list[str]) -> None:
+    """Alert the receiving operator without disclosing any replicated values."""
+    from app.monitoring.activity import log_event
+
+    try:
+        await log_event(
+            db,
+            event_type="cluster_sync.partial",
+            severity="warning",
+            message="Incomplete peer sync. Failed sections: " + ", ".join(sections),
+            metadata={"failed_sections": sections},
+        )
+    except Exception as exc:
+        # A failing database may also prevent the activity warning.
+        logger.warning("cluster_sync.alert_failed error=%s", type(exc).__name__)
+
+
+class PartialSyncError(Exception):
+    """One or more independent sync sections failed to persist."""
+
+    def __init__(self, sections: list[str]):
+        self.sections = sections
+        super().__init__(", ".join(sections))
+
+
 async def apply_sync(db: AsyncSession, payload: dict) -> None:
     """Merge incoming user/key/provider/settings data from a peer (insert-if-missing strategy).
 
@@ -54,26 +79,22 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     atomicity for the merge to make sense) — while bounding each lock
     hold to one table's worth of writes.
 
-    Helper closure ``_section_commit`` keeps the existing failure
-    semantics: a per-section commit failure logs and continues to the
-    next section (the prior failure pattern was "one section fails →
-    everything rolls back"; we deliberately accept partial sync on
-    error in exchange for short locks).
+    On a commit failure, roll back that section and continue with the
+    remaining sections. Report any failed sections after the final commit.
     """
+    failed_sections = []
 
-    async def _section_commit(label: str) -> None:
+    async def _section_commit(label: str) -> bool:
         try:
             await db.commit()
         except Exception as exc:
             logger.warning(
-                "cluster_sync.section_commit_failed label=%s err=%s",
-                label,
-                exc,
+                "cluster_sync.section_commit_failed label=%s error=%s", label, type(exc).__name__
             )
-            try:
-                await db.rollback()
-            except Exception:
-                pass
+            failed_sections.append(label)
+            await db.rollback()
+            return False
+        return True
 
     # v5.0.22 — users merge now respects soft-delete tombstones +
     # LWW (BUG-070). Pre-fix this was insert-if-missing which made
@@ -138,6 +159,10 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
                         existing.email = u_data.get("email")
                 existing.last_user_edit_at = incoming_edit
     await _section_commit("users")
+    if payload.get("user_edits_only") and payload.keys() <= {"users", "user_edits_only"}:
+        if failed_sections:
+            raise PartialSyncError(failed_sections)
+        return
 
     source_node = payload.get("source_node", "unknown")
 
@@ -145,11 +170,10 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     # Behavior identical; the helper returns the per-key peer_cost map.
     peer_costs = await _apply_api_keys(db, payload.get("api_keys", []))
 
-    _peer_key_costs[source_node] = peer_costs
-
     # v5.0.5 — commit api_keys before starting providers so the write
     # lock is released between sections (see apply_sync docstring).
-    await _section_commit("api_keys")
+    if await _section_commit("api_keys") and "api_keys" in payload:
+        _peer_key_costs[source_node] = peer_costs
 
     # v5.0.10 — providers merge extracted to ``sync_handlers._apply_providers``.
     # Behavior identical; ``register_provider`` runs inside the helper.
@@ -196,11 +220,13 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
         bumped = await normalize_priority_ties(db)
         if bumped:
             logger.info("cluster_sync_normalized_ties count=%s", bumped)
-    except Exception:
-        logger.exception("priority-tie normalization failed during sync apply")
+    except Exception as exc:
+        failed_sections.append("provider_priorities")
+        logger.warning("cluster_sync.normalization_failed error=%s", type(exc).__name__)
 
     # v5.0.5 — commit settings before runs.
-    await _section_commit("settings")
+    if not await _section_commit("settings"):
+        settings_to_apply.clear()
 
     # R5: ingest replicated Run state. Last-write-wins by updated_at.
     # Workers do NOT spawn here — only the owner_node_id node spawns; if
@@ -604,7 +630,8 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     # so we can invalidate the middleware cache after commit
     # (BUG-018 fix).
     blocked_ips_changed = await _apply_blocked_ips(db, payload.get("blocked_ips", []))
-    await _section_commit("blocked_ips")
+    if not await _section_commit("blocked_ips"):
+        blocked_ips_changed = False
     await _apply_ai_reviews(db, payload.get("api_key_ai_reviews", []))
     await _section_commit("ai_reviews")
     await _apply_external_usage_snapshots(db, payload.get("external_usage_snapshots", []))
@@ -653,6 +680,9 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
             len(settings_to_apply),
             list(settings_to_apply),
         )
+
+    if failed_sections:
+        raise PartialSyncError(failed_sections)
 
 
 # v3.9.8 (P5 refactor) — per-table handlers live in sync_handlers.py.

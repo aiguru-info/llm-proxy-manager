@@ -18,10 +18,10 @@ def test_auto_skip_check_appears_before_is_available_in_source():
 
     src = inspect.getsource(mod._probe_all_once)
     # Both markers should exist
-    assert "auto_skip_until" in src, "auto_skip_until gate missing"
+    assert "_probe_allowed(p)" in src, "auto_skip_until gate missing"
     assert "is_available(p.id)" in src, "CB is_available check missing"
     # auto_skip_until check must appear FIRST.
-    idx_auto = src.find("auto_skip_until")
+    idx_auto = src.find("_probe_allowed(p)")
     idx_avail = src.find("is_available(p.id)")
     assert 0 <= idx_auto < idx_avail, (
         f"v5.9.2 requires auto_skip_until check (idx {idx_auto}) to come "

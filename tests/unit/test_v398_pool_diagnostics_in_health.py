@@ -43,45 +43,38 @@ def test_dbPool_snapshot_never_raises():
     assert "except Exception" in fn
 
 
-def test_health_cache_excludes_dbPool():
-    """Pool state must be live (re-read on every /health call) — not
-    cached for 3s like the static fields. Cluster.py already excludes
-    circuitBreakers from the cache; dbPool joins that exclusion.
-    v5.4.0 added ``workers`` to the same exclusion set (BUG-069).
+async def test_health_cache_excludes_dbPool(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
 
-    v5.22.34 — this asserted the exclusion tuple as an exact string,
-    ``k not in ("circuitBreakers", "dbPool", "workers")``. The set has since
-    legitimately grown to include ``clusterSync`` and ``oauthAccounts``, so
-    every correct addition broke the test and it ended up in
-    known_failures.txt — the same failure mode as the v5.22.30 lock test.
-    A required-subset check instead: growth is fine, a drop is not.
-    """
-    import ast
+    from app.api import cluster
+    from app.models import database
+    from app.monitoring import worker_heartbeat
 
-    src = Path("app/api/cluster.py").read_text()
-
-    # Collect every `k not in (...)` membership tuple in the module.
-    excluded = set()
-    for node in ast.walk(ast.parse(src)):
-        if not isinstance(node, ast.Compare) or len(node.ops) != 1:
-            continue
-        if not isinstance(node.ops[0], ast.NotIn):
-            continue
-        rhs = node.comparators[0]
-        if isinstance(rhs, (ast.Tuple, ast.List, ast.Set)):
-            excluded |= {
-                e.value
-                for e in rhs.elts
-                if isinstance(e, ast.Constant) and isinstance(e.value, str)
-            }
-
-    required = {"circuitBreakers", "dbPool", "workers"}
-    missing = required - excluded
-    assert not missing, (
-        f"these keys must stay OUT of the 3s /health cache: {sorted(missing)}. "
-        f"Caching them serves stale pool/breaker/worker state, which is the "
-        f"v3.9.8 and BUG-069 regression. Found excluded: {sorted(excluded)}"
+    db = AsyncMock()
+    db.scalars.return_value = ["fixture"]
+    factory = Mock()
+    factory.return_value.__aenter__ = AsyncMock(return_value=db)
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(database, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(cluster, "_HEALTH_CACHE", {"ts": 0, "body": None})
+    monkeypatch.setattr(
+        cluster, "_db_pool_snapshot", Mock(side_effect=[{"in_use": 1}, {"in_use": 2}])
     )
+    monkeypatch.setattr(cluster, "_oauth_accounts_snapshot", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        worker_heartbeat, "snapshot_all", AsyncMock(side_effect=[["before"], ["after"]])
+    )
+    states = {"fixture": {"state": "half-open"}}
+    monkeypatch.setattr(cluster, "get_all_states", lambda: states.copy())
+    first = await cluster.health()
+    states["fixture"] = {"state": "closed"}
+    second = await cluster.health()
+    db.scalars.assert_awaited_once()
+    assert [first["dbPool"]["in_use"], second["dbPool"]["in_use"]] == [1, 2]
+    assert [first["workers"], second["workers"]] == [["before"], ["after"]]
+    assert first["circuitBreakers"]["fixture"]["state"] == "half-open"
+    assert first["healthyProviders"] == 0 and first["status"] == "degraded"
+    assert second["healthyProviders"] == 1 and second["status"] == "healthy"
 
 
 def test_snapshot_function_runs_against_live_engine():
