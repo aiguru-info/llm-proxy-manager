@@ -3,6 +3,16 @@
 Pointer + quality-gate summary. The full strategy and case detail live in the root **`test-plan.md`**
 and **`qa-notes.md`** — this file does not duplicate them.
 
+## Gateway health boundaries
+
+Verify the four public heartbeat fields with and without a session. Use
+`tests/unit/test_health_privacy.py` for denial, role changes and revocation.
+Run the ephemeral browser checks for account switching and failed refreshes.
+The offline recovery probe checks both legacy and minimal response shapes
+with `make test-gateway-recovery`. The pool load harness requires a private
+`ARCH_A_ADMIN_SESSION` and a separately authorized test target. Its unit
+tests use a mock transport and never generate gateway traffic.
+
 ## Layout
 - `tests/unit/`: 378 test files (2026-11-18). Hermetic: no outbound connections, asserted in CI.
   Run: `make test` (`pytest tests/unit -v`).

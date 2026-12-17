@@ -322,7 +322,7 @@ async def refresh_access_token(refresh_token: str) -> ExchangeResult:
 # refresh_token it gave the winner). The cluster-fallback path then
 # pulled stale tokens from peers (who lost the same race), surfacing
 # as steady 401 storms on keepalive probes. The 2026-06-20 incident
-# (1369+1363 errors in 24h on Devin-Anthropic-Max-{Gmail,VG}) was
+# (1369+1363 errors in 24h on Example-Chat-{A,B}) was
 # this. Lock is process-local; cluster-level races between nodes
 # still use the v3.0.18 peer-pull path.
 _refresh_locks: dict[str, asyncio.Lock] = {}

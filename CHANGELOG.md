@@ -9,11 +9,18 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 - Optional admission checks distinguish caller limits (429) from insufficient host capacity (503). Residency hints, dwell time and affinity protect active models.
 
+### v5.22.74 (unreleased)
+
+- Limit public `GET /health` to status, version and provider counts, including for signed-in callers.
+- Move breaker, worker, node, database, peer and OAuth diagnostics to `GET /cluster/health`. This requires a current dashboard administrator session. Update monitors before upgrading if they consume these fields.
+- Stop the pool test before generating load when authorization or measurement fails.
+
 ### v5.22.73 (unreleased)
 
 Combines the 5.22.72 gateway fixes with the disabled local model preset from
 5.22.71. No local provider is created or enabled on upgrade.
 
+- Use fictional account and application labels in dashboard help, bundled protocol examples and gateway prompts.
 - Dashboard account edits are sent to peers immediately. Admin responses report pending peers when delivery fails.
 - Partial sync and elevated rejection rates produce activity warnings when logging is enabled.
 - Health reads no longer start probes or count half-open providers as healthy. Browser probes allow 120 seconds and overlapping checks on the same process share a guard.

@@ -85,7 +85,7 @@ class Provider(Base):
     # all peers have replicated the tombstone.
     deleted_at = Column(DateTime, nullable=True)
     # v3.0.45: provider ownership scoping (root-cause fix for the
-    # 2026-05-02 paperless-ai-analyzer burn — paperless ran 17,000
+    # 2026-05-02 document-client burn — the client ran 17,000
     # gpt-4o calls in 48h on the operator's personal ChatGPT account
     # because there was no tenant boundary on which keys could route to
     # which providers). When ``owned_by_key_id`` is non-null, only that

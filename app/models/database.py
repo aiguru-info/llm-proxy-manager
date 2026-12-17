@@ -359,7 +359,7 @@ async def init_db():
             "ALTER TABLE lmrh_proposals ADD COLUMN deleted_at REAL",
             # v3.0.45 — provider ownership scoping. owned_by_key_id is FK
             # to api_keys.id; when set, only that key can route to this
-            # provider. Closes the 2026-05-02 paperless-ai-analyzer burn
+            # provider. Closes the 2026-05-02 document-client burn
             # (17k gpt-4o calls in 48h on the operator's personal ChatGPT
             # account because there was no tenant boundary on providers).
             "ALTER TABLE providers ADD COLUMN owned_by_key_id TEXT",
@@ -607,7 +607,7 @@ async def init_db():
             "activity_log(created_at DESC)",
             "CREATE INDEX IF NOT EXISTS ix_activity_log_provider_id ON activity_log(provider_id)",
             "CREATE INDEX IF NOT EXISTS ix_activity_log_severity ON activity_log(severity)",
-            # v3.0.35: per-key filter on /api/monitoring/activity (DevinGPT
+            # v3.0.35: per-key filter on /api/monitoring/activity (ChatClient
             # + operator ask 2026-05-01). Composite (api_key_id, created_at)
             # covers the common "events for this key in last 1h" query.
             "CREATE INDEX IF NOT EXISTS ix_activity_log_api_key_created ON "

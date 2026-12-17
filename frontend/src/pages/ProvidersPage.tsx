@@ -1,8 +1,9 @@
+import { useGatewayHealth } from '@/api/useGatewayHealth'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { Plus, RefreshCw, Search, ChevronDown, ChevronUp, Trash2, Edit2, Copy, ToggleLeft, ToggleRight, Play, FileText } from 'lucide-react'
-import { providersApi, clusterApi, monitoringApi } from '@/api'
+import { providersApi, monitoringApi } from '@/api'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
@@ -37,7 +38,7 @@ export function ProvidersPage() {
   const [testingId, setTestingId] = useState<string | null>(null)
 
   const { data: providers, isLoading } = useQuery({ queryKey: ['providers'], queryFn: providersApi.list, refetchInterval: 30_000 })
-  const { data: health } = useQuery({ queryKey: ['health'], queryFn: clusterApi.health, refetchInterval: 15_000 })
+  const { data: health } = useGatewayHealth()
   // v3.0.6: per-provider metrics (24h window) shown inline on each card.
   // Lookup by provider_id; fall back to zeros when no data yet.
   const { data: metrics } = useQuery({

@@ -626,6 +626,7 @@ export interface ClusterPeerRow {
 
 export const clusterApi = {
   status:  ()                              => api.get<ClusterStatus>('/cluster/status'),
+  diagnostics: () => api.get<HealthStatus>('/cluster/health'),
   health:  ()                              => api.get<HealthStatus>('/health'),
   sync:    ()                              => api.post<void>('/cluster/sync'),
   cbReset: (providerId: string)            => api.post<void>(`/cluster/circuit-breaker/${providerId}/reset`),

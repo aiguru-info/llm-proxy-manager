@@ -81,7 +81,7 @@ async def activity_log(
 
     if api_key_id:
         # v3.0.35: per-key filter — column already exists, just expose it.
-        # Operator + DevinGPT both asked for this on 2026-05-01.
+        # Operator + ChatClient both asked for this on 2026-05-01.
         query = query.where(ActivityLog.api_key_id == api_key_id)
 
     if event_type:
@@ -870,7 +870,7 @@ async def conversation_id_stats(_: AdminUser = Depends(require_admin)):
     This reads the ``llm_proxy_conversation_id_requests_total`` counter
     so the operator can see — without grepping /metrics — whether any
     request has arrived WITH the header. The moment ``with_header`` goes
-    non-zero, a consumer (e.g. DevinGPT) has started sending it and
+    non-zero, a consumer (e.g. ChatClient) has started sending it and
     caller-memory write-back is live.
 
     Response shape::

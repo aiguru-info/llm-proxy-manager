@@ -6,7 +6,7 @@ song," the model says "I can't write that particular song, but here's
 something similar" and produces adjacent lyrics. The response is
 syntactically valid, structurally normal, and cost-billable. The
 caller can't tell from headers or status codes that the model substituted
-the task. Operator's 2026-07-05 report on DevinGPT was the trigger.
+the task. Operator's 2026-07-05 report on ChatClient was the trigger.
 
 **Design constraints.**
 

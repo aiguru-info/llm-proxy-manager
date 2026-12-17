@@ -156,7 +156,7 @@ async def dispatch_claude_oauth_chain(
     with the OAuth header bundle.
 
     v2.8.6: when claude-oauth fails over, the next-priority provider may
-    ALSO be claude-oauth (e.g. Devin-VG → Devin-Gmail). We walk down the
+    ALSO be claude-oauth (e.g. Example-A → Example-B). We walk down the
     OAuth chain first; only after all OAuth options are exhausted does the
     request fall into the regular litellm path.
     """

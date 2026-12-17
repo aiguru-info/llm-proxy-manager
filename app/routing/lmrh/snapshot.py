@@ -150,7 +150,7 @@ class LmrhSnapshot:
         leak via the standard ``/lmrh/providers`` endpoint:
 
         - Provider operator-internal names + ids (e.g.
-          "Devin-Anthropic-Max-Gmail") — hidden
+          "Example-Chat-B") — hidden
         - Per-provider counts ("we have 3 anthropic accounts") — hidden
         - Subscription-quota numbers (account-specific) — hidden
         - Detailed cost figures (operational/financial sensitivity) — hidden

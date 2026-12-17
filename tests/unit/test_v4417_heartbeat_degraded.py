@@ -83,12 +83,14 @@ async def test_200_valid_json_marks_healthy():
     from app.cluster import manager
 
     peer = _make_peer(status="unreachable")
-    resp = _Resp(200, {"status": "healthy", "healthyProviders": 10, "totalProviders": 10})
+    heartbeat = {"status": "healthy", "healthyProviders": 10, "totalProviders": 10}
+    resp = _Resp(200, {**heartbeat, "version": "5.22.74"})
     notify = AsyncMock()
     with patch.object(manager.httpx, "AsyncClient", _patched_client(resp)):
         await manager._ping_peer(peer, notify_fn=notify)
     assert peer.status == "healthy"
     assert peer.healthy_providers == 10
+    assert peer.total_providers == 10 and peer.version == "5.22.74"
     notify.assert_not_called()
 
 
