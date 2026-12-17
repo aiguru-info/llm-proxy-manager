@@ -102,3 +102,110 @@ async def test_terminal_condition(frames, status):
     events = [decode(e) async for e in translate_stream(upstream(frames), "fixture")]
     assert events[-1]["type"] == "response." + status
     assert events[-1]["response"]["status"] == status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [True, False])
+async def test_delegated_stream_accounting_runs_after_done(bad):
+    from openai.types.responses import ResponseStreamEvent
+    from pydantic import TypeAdapter
+
+    recorded = []
+
+    async def chat():
+        frames = (
+            [{"error": "dummy"}]
+            if bad
+            else [
+                choice({"content": "ok"}, "stop"),
+                {
+                    "choices": [],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4},
+                },
+            ]
+        )
+        async for chunk in upstream([*frames, "[DONE]"]):
+            yield chunk
+        recorded.append(True)
+
+    events = [decode(frame) async for frame in translate_stream(chat(), "fixture")]
+    assert recorded == [True]
+    assert events[-1]["type"] == ("response.failed" if bad else "response.completed")
+    adapter = TypeAdapter(ResponseStreamEvent)
+    for event in events:
+        adapter.validate_python(event)
+
+
+@pytest.mark.asyncio
+async def test_json_chat_results_respect_stream_and_queued_status(monkeypatch):
+    from fastapi.responses import JSONResponse
+    from starlette.background import BackgroundTask
+
+    background = []
+    replies = [
+        JSONResponse(
+            {"status": "queued"},
+            status_code=202,
+            background=BackgroundTask(background.append, "queued"),
+        ),
+        JSONResponse(
+            {"choices": [{"message": {"content": "cached"}, "finish_reason": "stop"}]},
+            headers={"x-test": "cache"},
+        ),
+    ]
+
+    async def chat(**kwargs):
+        return replies.pop(0)
+
+    app = FastAPI()
+    app.include_router(responses.router)
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(completions, "chat_completions", chat)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://fixture"
+    ) as client:
+        body = {"model": "fixture", "stream": True, "input": "hello"}
+        ack = await client.post("/v1/responses", json=body)
+        assert (ack.status_code, ack.json(), background) == (202, {"status": "queued"}, ["queued"])
+        result = await client.post("/v1/responses", json=body)
+    assert result.headers["content-type"].startswith("text/event-stream")
+    assert result.headers["x-test"] == "cache"
+    final = decode(result.text.strip().split("\n\n")[-1].encode())
+    assert final["response"]["output"][0]["content"][0]["text"] == "cached"
+
+
+@pytest.mark.asyncio
+async def test_opt_in_first_frame_preserves_substitution_notice():
+    notice = {"requested_model": "fixture", "served_model": "alternate"}
+    frame = {**choice({"content": "ok"}, "stop"), "compliance_substitution": notice}
+    events = [
+        decode(e)
+        async for e in translate_stream(upstream([frame, "[DONE]"]), "fixture", disclose=True)
+    ]
+    assert events[0]["type"] == "response.created"
+    assert events[0]["compliance_substitution"] == notice
+
+
+@pytest.mark.asyncio
+async def test_disconnect_while_sending_closes_delegated_stream():
+    from app.api._responses_stream import responses_stream
+
+    closed = []
+
+    async def source():
+        try:
+            async for payload in upstream(
+                [choice({"content": "first"}), choice({"content": "last"}, "stop")]
+            ):
+                yield payload
+        finally:
+            closed.append(True)
+
+    async def send(message):
+        if b"response.output_text.delta" in message.get("body", b""):
+            raise OSError("fixture disconnect")
+
+    response = responses_stream(StreamingResponse(source()), {"model": "fixture"}, False)
+    with pytest.raises(OSError, match="fixture disconnect"):
+        await response.stream_response(send)
+    assert closed == [True]
