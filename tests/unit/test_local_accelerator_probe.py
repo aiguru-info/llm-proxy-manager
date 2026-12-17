@@ -187,3 +187,41 @@ class TestApiShape:
         from app.observability.prometheus import observe_local_accelerator
 
         observe_local_accelerator(HostSnapshot(enabled=False, ts=1.0))
+
+
+def test_windows_ram_fallback_never_reads_proc(monkeypatch):
+    from app.resources import probe
+
+    monkeypatch.setattr(probe.sys, "platform", "win32")
+    monkeypatch.setattr(probe, "_ram_via_psutil", lambda: None)
+    monkeypatch.setattr(probe, "_ram_via_windows", lambda: None)
+    monkeypatch.setattr(probe, "_ram_via_proc_meminfo", lambda: pytest.fail("proc on Windows"))
+    assert probe._probe_ram() == (None, None, None, None, ["ram_unavailable"])
+
+
+@pytest.mark.asyncio
+async def test_native_database_url_round_trip(tmp_path, monkeypatch):
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.config import Settings
+
+    database = tmp_path / "local-accelerator.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{database.as_posix()}")
+    engine = create_async_engine(Settings().database_url)
+    try:
+        async with engine.begin() as conn:
+            assert await conn.scalar(text("SELECT 1")) == 1
+    finally:
+        await engine.dispose()
+    assert database.is_file()
+
+
+def test_native_windows_database_default_is_under_home(tmp_path, monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config.sys, "platform", "win32")
+    monkeypatch.setattr(config.Path, "home", lambda: tmp_path)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    url = config.Settings(_env_file=None).database_url
+    assert url == f"sqlite+aiosqlite:///{tmp_path.as_posix()}/.llm-proxy/llmproxy.db"
