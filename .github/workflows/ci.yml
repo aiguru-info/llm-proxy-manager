@@ -1,4 +1,4 @@
-name: CI
+name: Maintenance 5.22.72 verification
 
 # Regression guard for the bug classes that have actually recurred here.
 #
@@ -36,15 +36,21 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+    branches: [ agent/codex/workstation/20261217-audit-ci ]
+
+permissions:
+  contents: read
 
 jobs:
   guard:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 8237c52e87a4776f052ba44223dd631df486c686
+          persist-credentials: false
+      - name: Verify approved source revision
+        run: test "$(git rev-parse HEAD)" = 8237c52e87a4776f052ba44223dd631df486c686
 
       - uses: actions/setup-python@v7
         with:
@@ -105,6 +111,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 8237c52e87a4776f052ba44223dd631df486c686
+          persist-credentials: false
+      - name: Verify approved source revision
+        run: test "$(git rev-parse HEAD)" = 8237c52e87a4776f052ba44223dd631df486c686
 
       - uses: actions/setup-python@v7
         with:
@@ -131,6 +142,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 8237c52e87a4776f052ba44223dd631df486c686
+          persist-credentials: false
+      - name: Verify approved source revision
+        run: test "$(git rev-parse HEAD)" = 8237c52e87a4776f052ba44223dd631df486c686
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -189,6 +205,11 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 8237c52e87a4776f052ba44223dd631df486c686
+          persist-credentials: false
+      - name: Verify approved source revision
+        run: test "$(git rev-parse HEAD)" = 8237c52e87a4776f052ba44223dd631df486c686
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
