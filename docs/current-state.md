@@ -1,3 +1,7 @@
+# Local accelerator development
+
+Version 5.23.0 integrates the accelerator work with the unreleased gateway fixes. The separate 5.22.72 audit candidate starts at deployed version 5.22.70 and contains only the access, Responses and peer changes. Accelerator controls are opt-in. See the [local accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md) for exclusive residency, admission, polling and fallback behavior.
+
 # Gateway reliability candidate
 
 The gateway release in service is 5.22.70. The 5.22.72 candidate adds streamed Responses, session and key policy fixes, explicit first-install admin provisioning, and per-peer transport settings. Newly installed instances use `python -m app.auth.bootstrap` inside the container after the schema is initialized. Existing users keep their accounts. A stored change to an account, including its email, invalidates earlier sessions.
