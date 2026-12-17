@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections import Counter
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -88,6 +89,21 @@ def local_requests_in_flight() -> int:
     return _in_flight.total()
 
 
+@contextmanager
+def request_slot(conversation: bytes | None = None):
+    slot = RequestSlot(conversation=hashlib.sha256(conversation).digest() if conversation else None)
+    token = _slot.set(slot)
+    try:
+        yield
+    finally:
+        slot.active = False
+        if slot.key_id is not None:
+            _in_flight[slot.key_id] -= 1
+            if not _in_flight[slot.key_id]:
+                del _in_flight[slot.key_id]
+        _slot.reset(token)
+
+
 class AcceleratorRequestScope:
     """Keep a selected local request's slot through the last streamed response byte."""
 
@@ -102,19 +118,8 @@ class AcceleratorRequestScope:
         if get_route_path(scope) not in {"/v1/messages", "/v1/chat/completions", "/v1/responses"}:
             return await self.app(scope, receive, send)
         conversation = dict(scope.get("headers", ())).get(b"x-conversation-id")
-        slot = RequestSlot(
-            conversation=hashlib.sha256(conversation).digest() if conversation else None
-        )
-        token = _slot.set(slot)
-        try:
+        with request_slot(conversation):
             return await self.app(scope, receive, send)
-        finally:
-            slot.active = False
-            if slot.key_id is not None:
-                _in_flight[slot.key_id] -= 1
-                if not _in_flight[slot.key_id]:
-                    del _in_flight[slot.key_id]
-            _slot.reset(token)
 
 
 async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None) -> None:
