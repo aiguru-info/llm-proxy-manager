@@ -1,6 +1,7 @@
 """Attach the configured host's observed residency to LMRH candidates."""
 
 from app.config import settings
+from app.providers.ollama_endpoint import ollama_endpoint
 from app.resources.probe import collect_snapshot
 from app.resources.residency import model_tag, residency
 
@@ -13,8 +14,8 @@ async def describe_accelerators(profiles, providers, requested_model, *, quote, 
     snapshot = None
     for profile in profiles:
         provider = providers[profile.provider_id]
-        if provider.provider_type != "ollama" or (provider.base_url or "").rstrip(
-            "/"
+        if provider.provider_type != "ollama" or ollama_endpoint(
+            provider
         ) != settings.local_accel_ollama_url.rstrip("/"):
             profile.accelerator = "remote"
             continue
