@@ -730,6 +730,11 @@ class Settings(BaseSettings):
     local_accel_model_memory: dict[str, AcceleratorModelMemory] = Field(
         default_factory=dict, alias="LOCAL_ACCEL_MODEL_MEMORY"
     )
+    local_accel_hysteresis_enabled: bool = Field(False, alias="LOCAL_ACCEL_HYSTERESIS_ENABLED")
+    local_accel_dwell_sec: int = Field(90, ge=0, alias="LOCAL_ACCEL_DWELL_SEC")
+    local_accel_cooldown_sec: int = Field(30, ge=0, alias="LOCAL_ACCEL_COOLDOWN_SEC")
+    local_accel_sticky_ttl_sec: int = Field(600, ge=0, alias="LOCAL_ACCEL_STICKY_TTL_SEC")
+    local_accel_max_swaps_per_hour: int = Field(6, ge=1, alias="LOCAL_ACCEL_MAX_SWAPS_PER_HOUR")
     local_accel_backend: str = Field("ollama", alias="LOCAL_ACCEL_BACKEND")
     local_accel_ollama_url: str = Field("http://127.0.0.1:11434", alias="LOCAL_ACCEL_OLLAMA_URL")
     local_accel_vram_total_mb: int = Field(0, alias="LOCAL_ACCEL_VRAM_TOTAL_MB")

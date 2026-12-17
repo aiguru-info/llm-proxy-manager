@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import time
 from collections import Counter
 from contextvars import ContextVar
 from dataclasses import dataclass
 
 from app.config import settings
 from app.resources.errors import ResourceUnavailable, resource_unavailable
+from app.resources.hysteresis import swap_policy
 from app.resources.probe import HostSnapshot, collect_snapshot
 from app.resources.residency import model_tag, residency
 
@@ -74,6 +77,7 @@ def evaluate(req: AdmissionRequest, snap: HostSnapshot | None = None) -> Decisio
 class RequestSlot:
     key_id: str | None = None
     active: bool = True
+    conversation: bytes | None = None
 
 
 _slot: ContextVar[RequestSlot | None] = ContextVar("accelerator_request_slot", default=None)
@@ -97,7 +101,10 @@ class AcceleratorRequestScope:
 
         if get_route_path(scope) not in {"/v1/messages", "/v1/chat/completions", "/v1/responses"}:
             return await self.app(scope, receive, send)
-        slot = RequestSlot()
+        conversation = dict(scope.get("headers", ())).get(b"x-conversation-id")
+        slot = RequestSlot(
+            conversation=hashlib.sha256(conversation).digest() if conversation else None
+        )
         token = _slot.set(slot)
         try:
             return await self.app(scope, receive, send)
@@ -127,7 +134,8 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
         estimated_ram_mb=sizes.ram_mb if sizes else None,
         estimated_vram_mb=sizes.vram_mb if sizes else None,
     )
-    decision = evaluate(req, await collect_snapshot())
+    snap = await collect_snapshot()
+    decision = evaluate(req, snap)
     if isinstance(decision, ResourceUnavailable):
         raise decision
     if slot.key_id is not None or not slot.active:
@@ -137,5 +145,20 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
         if _in_flight[key_id]:
             raise resource_unavailable("queue_full", "Caller already occupies local capacity.")
         raise resource_unavailable("accelerator_busy", "Local accelerator is at capacity.")
+    if settings.local_accel_hysteresis_enabled:
+        now = time.monotonic()
+        key = (key_id, slot.conversation) if slot.conversation and api_key_id else None
+        resident = snap.ollama_models[0].name if snap.ollama_models else None
+        swap_policy.observe(resident, now)
+        effort = hint.get("effort") if hint else None
+        allow_cold = bool(
+            dim and dim.value == "cold-ok" and effort and effort.required and effort.value == "high"
+        )
+        delay = swap_policy.delay(model, key, now, allow_cold=allow_cold)
+        if delay:
+            raise resource_unavailable(
+                "thrash_guard", "Local model switch deferred.", retry_after_sec=delay
+            )
+        swap_policy.remember(model, key, now)
     slot.key_id = key_id
     _in_flight[key_id] += 1
