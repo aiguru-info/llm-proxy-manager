@@ -99,7 +99,7 @@ class KeyUpdate(BaseModel):
     metered_allowed: bool | None = None
     # v5.20.7 — refusal detection + cascade toggles surfaced on the
     # PATCH surface. These are NOT compliance-policy fields (no reason
-    # required); they're per-key debug/behavior flags that DevinGPT
+    # required); they're per-key debug/behavior flags that ChatClient
     # and others toggle at will. Values are pass-through: True/False
     # sets the flag; None means "don't touch."
     refusal_detection_enabled: bool | None = None

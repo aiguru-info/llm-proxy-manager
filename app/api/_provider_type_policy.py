@@ -12,10 +12,6 @@ their users", and that developers "may not collect, store, or intermediate
 Claude.ai credentials or session tokens". Reporting indicates enforcement at
 the API layer began in January 2026.
 
-Our own telemetry agreed before the review did: `Devin-Codex-Gmail` returned
-1 success in 4,457 requests over 24 days, and `Grok-Web-Devin` was 0/27 in a
-12-hour window.
-
 This module is a **gate, not a demolition**. Retiring a provider type is
 staged deliberately:
 
@@ -26,12 +22,8 @@ staged deliberately:
               Creating a new one is refused; the existing row keeps working
               until a sanctioned replacement is verified.
 
-`claude-oauth` is DEPRECATED rather than RETIRED on purpose: at the time of
-writing, `Devin-Anthropic-Max-VG` was the healthiest provider in the fleet
-(16 successes, 0 failures over 12h) while two of the three metered-key
-providers were unverified. Pulling it before a metered replacement is proven
-would trade a compliance risk for an outage. See the Phase 2 gate in
-`docs/market-review.md`.
+Keep existing `claude-oauth` routes available until a metered replacement
+is verified. See the Phase 2 gate in `docs/market-review.md`.
 """
 
 from pydantic import field_validator
@@ -86,7 +78,7 @@ def validate_provider_type_change(old: str | None, new: str | None) -> None:
     existing row *keeps working* — which must include operator edits and
     OAuth re-auth via ``PUT /api/providers/{id}``. Applying the create-time
     gate on every update broke exactly that: re-authing the live
-    ``Devin-Anthropic-Max-VG`` (``claude-oauth``) returned 422 because the
+    ``Example-Chat-A`` (``claude-oauth``) returned 422 because the
     row's own, unchanged type is deprecated. That is the regression this
     guards (v5.22.44).
 

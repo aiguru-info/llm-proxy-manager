@@ -7,9 +7,6 @@ OpenAI shape:
 
 No local-CPU fallback for diffusion models — image-gen is upstream-only.
 Subscription-OAuth providers are excluded (no image-gen surface).
-
-DevinGPT memo 2026-06-21 — flips ``services/image_gen.py`` to a single
-proxy client, deletes the direct OPENAI_IMG_KEY path.
 """
 
 from __future__ import annotations

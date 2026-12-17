@@ -1,7 +1,7 @@
 """OpenAI Chat Completions ↔ Anthropic Messages format translation (v3.0.38).
 
 Lets ``/v1/chat/completions`` callers reach claude-oauth providers without
-client-side rewrites. DevinGPT 2026-05-01 ask: their entire stack speaks
+client-side rewrites. ChatClient 2026-05-01 ask: their entire stack speaks
 OpenAI ChatCompletion, but the proxy's claude-oauth dispatch only supports
 Anthropic Messages. v2.8.11 used to filter claude-oauth out of /v1/chat/completions
 entirely; v3.0.38 routes through this translator instead.

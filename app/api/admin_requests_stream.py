@@ -14,7 +14,7 @@ Implementation here:
   same v5.7.17 contract that covers /v1/messages).
 - Admin auth via ``require_admin``.
 - Optional ``?event_type=`` query filter (substring match) for tailing
-  one slice (e.g. only ``proxy_tool.dedupe_skip`` to satisfy DevinGPT's
+  one slice (e.g. only ``proxy_tool.dedupe_skip`` to satisfy ChatClient's
   2026-06-25 monitoring-tab ask).
 
 Why polling instead of pub/sub: SQLite + multi-process (uvicorn worker

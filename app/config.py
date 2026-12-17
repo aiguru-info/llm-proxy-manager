@@ -285,7 +285,7 @@ class Settings(BaseSettings):
     # v5.17.1 — chronic-CB keepalive gate. Providers whose CB has
     # re-opened >=threshold times consecutively (default 5) get a
     # 6h backoff on keepalive probes so we stop writing an activity_log
-    # warning per sweep for known-broken upstreams. Grok-Web-Devin post-#513
+    # warning per sweep for known-broken upstreams. Browser-Example post-#513
     # was the trigger — bridge timeouts on /api/chat had generated 19+
     # keepalive_probe events in 24h with zero diagnostic value.
     keepalive_chronic_cb_open_threshold: int = Field(5, alias="KEEPALIVE_CHRONIC_CB_OPEN_THRESHOLD")
@@ -514,7 +514,7 @@ class Settings(BaseSettings):
     smtp_port: int = Field(587, alias="SMTP_PORT")
     smtp_user: str | None = Field(None, alias="SMTP_USER")
     smtp_pass: str | None = Field(None, alias="SMTP_PASS")
-    # v5.22.7 — some relays (earthlink) require an explicit HELO/EHLO name
+    # v5.22.7 — some relays require an explicit HELO/EHLO name
     smtp_helo: str | None = Field(None, alias="SMTP_HELO")
 
     # v5.22.9 — OIDC single sign-on (Google by default). Disabled unless

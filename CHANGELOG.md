@@ -7,6 +7,7 @@ All notable changes since v2.7.6. Older history available in `git log`.
 Combines the 5.22.72 gateway fixes with the disabled local model preset from
 5.22.71. No local provider is created or enabled on upgrade.
 
+- Use fictional account and application labels in dashboard help, bundled protocol examples and gateway prompts.
 - Dashboard account edits are sent to peers immediately. Admin responses report pending peers when delivery fails.
 - Partial sync and elevated rejection rates produce activity warnings when logging is enabled.
 - Health reads no longer start probes or count half-open providers as healthy. Browser probes allow 120 seconds and overlapping checks on the same process share a guard.

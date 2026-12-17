@@ -20,8 +20,8 @@ breaker re-opens for another 24 hours.
         -> staler token -> hold-down lifts -> 401 -> breaker open 24h -> ...
 
 A provider cannot escape that loop no matter how valid its refresh token is.
-Observed 2026-09-10: ``Devin-Anthropic-Max-VG`` and
-``Devin-Anthropic-Max-Gmail`` both sat in 24h hold-down with perfectly good
+Observed 2026-09-10: ``Example-Chat-A`` and
+``Example-Chat-B`` both sat in 24h hold-down with perfectly good
 108-character refresh tokens in the DB. VG had not refreshed since 2026-09-08
 18:05 — two full cycles — and the cluster showed 5/7 and 4/7 providers.
 
