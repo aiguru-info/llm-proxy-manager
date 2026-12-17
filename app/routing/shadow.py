@@ -20,6 +20,8 @@ import random
 
 from sqlalchemy.ext.asyncio import AsyncSession as AsyncSession
 
+from app.providers.local_batch import is_local_batch
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,7 +63,7 @@ async def run_shadow_compare(
                 await db.execute(select(Provider).where(Provider.id == candidate_provider_id))
             ).scalar_one_or_none()
 
-        if not p or not p.enabled:
+        if not p or not p.enabled or is_local_batch(p):
             return
 
         cand_model = build_litellm_model(p)

@@ -1,0 +1,14 @@
+{
+  "name": "Local Qwen3 Coder",
+  "provider_type": "compatible",
+  "default_model": "qwen3-coder-30b-a3b",
+  "enabled": false,
+  "priority": 1000,
+  "timeout_sec": 900,
+  "memory_disabled": true,
+  "extra_config": {
+    "self_hosted": true,
+    "local_batch": true,
+    "context_length": 32768
+  }
+}

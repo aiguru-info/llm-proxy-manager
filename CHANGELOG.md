@@ -2,6 +2,13 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.22.71 (unreleased)
+
+Added a disabled [local Qwen3 Coder preset](docs/examples/local-qwen.json) for
+OpenAI-compatible LAN servers. The caller must request `qwen3-coder-30b-a3b`
+explicitly. The preset allows 900 seconds per upstream request and keeps
+the server out of automatic selection, failover and synthetic probes.
+
 ### v5.22.70 (unreleased)
 
 Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for session checks and sign-in requests. The sign-in form includes a keyboard-accessible show/hide password button.

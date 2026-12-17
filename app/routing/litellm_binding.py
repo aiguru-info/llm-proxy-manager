@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.db import Provider
+from app.providers.local_batch import is_local_batch, validate_local_batch
 
 logger = logging.getLogger(__name__)
 
@@ -341,6 +342,11 @@ def build_litellm_kwargs(provider: Provider) -> dict:
     from app.routing.aliases import effective_timeout_sec
 
     kwargs["timeout"] = effective_timeout_sec(provider)
+    if is_local_batch(provider):
+        validate_local_batch(provider)
+        # The OpenAI client requires a nonempty token. Prevent it from
+        # inheriting a real hosted-provider credential from the environment.
+        kwargs.update(api_key="unused", max_retries=0, num_retries=0)
     return kwargs
 
 

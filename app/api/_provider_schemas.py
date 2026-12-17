@@ -1,8 +1,11 @@
 """Provider create/update request schemas (split out of providers.py, v5.22.63)."""
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from app.api._provider_type_policy import ProviderFieldGuards
+from app.providers.local_batch import is_local_batch, validate_local_batch
+from app.routing.aliases import is_logical_alias
+from app.routing.model_slug import is_auto_model
 
 
 class ProviderCreate(ProviderFieldGuards, BaseModel):
@@ -41,6 +44,16 @@ class ProviderCreate(ProviderFieldGuards, BaseModel):
     usage_session_limit_tokens: int | None = None
     usage_weekly_limit_tokens: int | None = None
     usage_rotation_threshold_pct: int | None = None
+
+    @model_validator(mode="after")
+    def _check_local_batch(self):
+        if not isinstance(self.extra_config.get("local_batch", False), bool):
+            raise ValueError("local_batch must be a boolean")
+        if is_local_batch(self):
+            validate_local_batch(self)
+            if is_auto_model(self.default_model) or is_logical_alias(self.default_model):
+                raise ValueError("Local batch needs a concrete model name")
+        return self
 
 
 class ProviderUpdate(ProviderCreate):

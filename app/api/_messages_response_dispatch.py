@@ -47,6 +47,7 @@ from app.observability.prometheus import (
     observe_hedge_bucket_reject,
     observe_hedge_win,
 )
+from app.providers.local_batch import is_local_batch
 from app.routing.hedging import (
     race_streams,
     should_hedge_header,
@@ -133,7 +134,11 @@ async def dispatch_streaming(ctx: MessagesDispatchCtx):
 
     lmrh_hedge = hint.get("hedge").value if (hint and hint.get("hedge")) else None
     wants_hedge = settings.hedge_enabled and should_hedge_header(x_hedge, lmrh_hedge)
-    wait_ms = wait_budget_ms(route.provider.id) if wants_hedge else None
+    wait_ms = (
+        wait_budget_ms(route.provider.id)
+        if wants_hedge and not is_local_batch(route.provider)
+        else None
+    )
 
     if wait_ms is not None and await try_acquire_hedge():
         # Pick a backup provider (different from primary)

@@ -1,5 +1,7 @@
 """Completion response dispatch; dependencies remain patchable at the endpoint."""
 
+from app.providers.local_batch import is_local_batch
+
 
 async def dispatch_stream(
     *,
@@ -47,7 +49,11 @@ async def dispatch_stream(
 
     lmrh_hedge = hint.get("hedge").value if (hint and hint.get("hedge")) else None
     wants_hedge = _cfg_settings.hedge_enabled and should_hedge_header(x_hedge, lmrh_hedge)
-    wait_ms = wait_budget_ms(route.provider.id) if wants_hedge else None
+    wait_ms = (
+        wait_budget_ms(route.provider.id)
+        if wants_hedge and not is_local_batch(route.provider)
+        else None
+    )
 
     if wait_ms is not None and await try_acquire_hedge():
         try:

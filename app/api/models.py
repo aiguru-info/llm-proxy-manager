@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.keys import resolve_api_key_dep
 from app.models.database import get_db
 from app.models.db import ModelCapability, Provider
+from app.providers.local_batch import is_local_batch
 
 router = APIRouter(tags=["models"])
 
@@ -90,7 +91,12 @@ async def list_models(
         .where(Provider.deleted_at.is_(None))
         .order_by(Provider.priority)
     )
-    providers = result.scalars().all()
+    # A private batch row should be discoverable only by its intended caller.
+    providers = [
+        p
+        for p in result.scalars().all()
+        if not is_local_batch(p) or not p.owned_by_key_id or p.owned_by_key_id == _key.id
+    ]
     provider_by_id = {p.id: p for p in providers}
     enabled_provider_ids = set(provider_by_id.keys())
     now = int(time.time())

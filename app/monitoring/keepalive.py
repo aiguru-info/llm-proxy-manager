@@ -42,6 +42,7 @@ from app.config import settings
 from app.models.database import AsyncSessionLocal
 from app.models.db import Provider, ProviderMetric
 from app.monitoring.helpers import record_outcome
+from app.providers.local_batch import is_local_batch
 
 logger = logging.getLogger(__name__)
 
@@ -246,6 +247,9 @@ async def _probe_one(provider: Provider) -> None:
     kept slipping through and re-cycling Grok every ~65 min. Fix: gate
     at the choke point instead of the caller.
     """
+    # Half-open circuit breakers can call this directly, outside the sweep.
+    if is_local_batch(provider):
+        return
     # v5.19.1 — chronic-CB gate. Same logic as v5.17.1 sweep gate but
     # applied here so ALL callers benefit. When consecutive_opens >= N
     # (default 5) AND the backoff window is still active, drop this
@@ -653,6 +657,8 @@ async def _probe_all_once() -> int:
     # exercising the full pipeline including Cloudflare cookie freshness.
     SUBSCRIPTION_TYPES = {"claude-oauth", "ChatGPT-oauth-plan", "anthropic-oauth", "grok-web"}
     for p in providers:
+        if is_local_batch(p):
+            continue
         if not probe_per_call and p.provider_type not in SUBSCRIPTION_TYPES:
             logger.debug(
                 "keepalive.skipped_per_call provider=%s type=%s",
