@@ -615,6 +615,7 @@ export const integrationApi = {
 // v5.0.18 — UI-configurable peer list. listPeers / addPeer / removePeer
 // drive the new Settings → Cluster Peers panel.
 export interface ClusterPeerRow {
+  allow_legacy_transport: boolean
   id: string
   url: string
   name: string | null
@@ -639,7 +640,9 @@ export const clusterApi = {
   // matching every other cluster method above). UI panel was DOA
   // before this fix. Caught by QA sweep 2026-06-05.
   listPeers:   ()                                => api.get<ClusterPeerRow[]>('/cluster/peers'),
-  addPeer:     (body: {id: string; url: string; name?: string}) =>
+  setPeerTransport: (id: string, url: string, allow_legacy_transport: boolean) =>
+    api.put(`/cluster/peers/${encodeURIComponent(id)}/transport`, {url, allow_legacy_transport}),
+  addPeer:     (body: {id: string; url: string; name?: string; allow_legacy_transport?: boolean}) =>
                                                     api.post<{ok: boolean; id: string; url: string}>('/cluster/peers', body),
   removePeer:  (peerId: string)                  => api.delete<{ok: boolean; id: string; removed_at: string}>(`/cluster/peers/${peerId}`),
 }

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import config_runtime
 from app.auth.admin import AdminUser, require_admin
+from app.cluster.transport import peer_http_options
 from app.config import settings
 from app.models.database import get_db
 
@@ -205,7 +206,7 @@ async def cluster_diff(_user: AdminUser = Depends(require_admin)):
             )
             continue
         try:
-            async with httpx.AsyncClient(timeout=8, verify=False) as client:
+            async with httpx.AsyncClient(timeout=8, **peer_http_options(peer)) as client:
                 resp = await client.get(f"{peer.url.rstrip('/')}/cluster/settings", headers=headers)
             if resp.status_code != 200:
                 peers_result.append(
