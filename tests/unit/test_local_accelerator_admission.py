@@ -83,3 +83,49 @@ async def test_stream_slot_scoped_to_request_and_caller(monkeypatch, snap):
             assert (await first).status_code == 200
         assert (await post("key2")).content == b"done"
     assert admission.local_requests_in_flight() == 0
+
+
+def test_swap_policy_observes_dwell_conversation_cooldown_and_budget(monkeypatch):
+    from app.resources.hysteresis import SwapPolicy
+
+    policy = SwapPolicy()
+    monkeypatch.setattr(settings, "local_accel_max_swaps_per_hour", 1)
+    policy.observe("small", 10)
+    assert policy.delay("large", None, 20) == 80
+    policy.remember("small", ("one", b"conv"), 20)
+    assert policy.delay("large", ("one", b"conv"), 110) == 510
+    assert policy.delay("large", ("two", b"conv"), 110) == 0
+    policy.observe(None, 112)
+    assert policy.delay("large", None, 120) == 22
+    policy.observe("large", 150)
+    assert policy.delay("small", None, 152, allow_cold=True) == 3598
+    assert policy.delay("large", None, 152) == 0
+    assert policy.delay("small", None, 3751) == 0
+
+
+@pytest.mark.asyncio
+async def test_cancelled_request_releases_capacity(snap, monkeypatch):
+    snap.ollama_models = [OllamaResident("coder")]
+
+    async def snapshot():
+        return snap
+
+    monkeypatch.setattr(admission, "collect_snapshot", snapshot)
+    started = asyncio.Event()
+    provider = SimpleNamespace(provider_type="ollama", base_url=settings.local_accel_ollama_url)
+
+    async def inner(scope, receive, send):
+        await admission.admit_route(provider, "ollama/coder", None, "test")
+        started.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(
+        admission.AcceleratorRequestScope(inner)(
+            {"type": "http", "path": "/v1/messages"}, None, None
+        )
+    )
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert admission.local_requests_in_flight() == 0
