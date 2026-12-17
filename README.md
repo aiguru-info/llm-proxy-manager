@@ -33,7 +33,7 @@ Current version: **v5.22.70** (see [CHANGELOG.md](CHANGELOG.md))
 | Primary | https://www.voipguru.org/llm-proxy/ |
 | Backup | https://www2.voipguru.org/llm-proxy/ |
 
-**Default login on first boot**: `admin` / `admin` — change immediately after first login via the Users page.
+**First sign-in.** After the gateway is ready, run `docker compose exec llm-proxy2 python -m app.auth.bootstrap`, enter a password of 12 to 72 UTF-8 bytes at the hidden prompt, and sign in as `admin`. Bootstrap requires a completely empty user table. Existing and soft-deleted accounts are preserved.
 
 Set `COMPLIANCE_DISCLAIMER_URL` to the published disclaimer for your deployment to show its link on the compliance page.
 

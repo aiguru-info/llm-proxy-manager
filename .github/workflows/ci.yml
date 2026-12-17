@@ -126,7 +126,7 @@ jobs:
   integration-ephemeral:
     # v5.22.38 — the integration suite has never run in CI. It required a live
     # deployment, so on a clean runner it could only fail. It now boots its own
-    # private instance (sqlite in a tempdir, no network, admin/admin, deleted at
+    # private instance (sqlite in a tempdir, no network, disposable login, deleted at
     # exit), so it runs anywhere.
     runs-on: ubuntu-24.04
     steps:

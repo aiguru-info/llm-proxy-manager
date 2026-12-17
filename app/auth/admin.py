@@ -12,7 +12,6 @@ from dataclasses import dataclass
 import bcrypt as _bcrypt_lib
 from fastapi import HTTPException, Request
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import AsyncSessionLocal
 from app.models.db import Session, User
@@ -98,9 +97,13 @@ async def destroy_session(token: str):
 async def _get_session(token: str) -> dict | None:
     now = time.time()
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Session).where(Session.token == token))
-        s = result.scalar_one_or_none()
-        if not s:
+        result = await db.execute(
+            select(Session, User)
+            .join(User, User.id == Session.user_id)
+            .where(Session.token == token, User.deleted_at.is_(None))
+        )
+        row = result.one_or_none()
+        if row is None:
             # v4.4.16: downgraded WARNING→DEBUG. A token that isn't in the
             # sessions table is an EXPECTED condition — a browser tab with a
             # stale cookie (after a container restart wipes in-flight sessions,
@@ -109,7 +112,14 @@ async def _get_session(token: str) -> dict | None:
             # identical lines in 12h from one dead cookie, burying real
             # warnings. The 401 response is the actual signal; the log line
             # is just noise. DEBUG keeps it available for auth debugging.
-            logger.debug("session_not_found token_prefix=%s", token[:8])
+            logger.debug("session_not_found")
+            return None
+        s, user = row
+        # An account edit can arrive from another peer while this token is idle.
+        # In particular, restoring a deleted username retains the original user ID.
+        if user.last_user_edit_at and s.created_at < user.last_user_edit_at:
+            await db.delete(s)
+            await db.commit()
             return None
         # Expire sessions idle > SESSION_TTL_SEC since last seen
         if now - s.last_seen_at > SESSION_TTL_SEC:
@@ -121,7 +131,7 @@ async def _get_session(token: str) -> dict | None:
             await db.delete(s)
             await db.commit()
             return None
-        return {"user_id": s.user_id, "username": s.username, "role": s.role}
+        return {"user_id": user.id, "username": user.username, "role": user.role}
 
 
 async def touch_session(token: str):
@@ -181,23 +191,3 @@ async def require_any_user(request: Request) -> AdminUser:
     if not s:
         raise HTTPException(401, "Session expired or invalid")
     return AdminUser(user_id=s["user_id"], username=s["username"], role=s["role"])
-
-
-async def ensure_default_admin(db: AsyncSession):
-    """Create default admin/admin on first boot if no users exist.
-
-    v5.0.22 — filter out tombstoned users (BUG-070). If the entire
-    user table has been soft-deleted, the operator should still be
-    able to log in via the regenerated default admin.
-    """
-    result = await db.execute(select(User).where(User.deleted_at.is_(None)))
-    if result.first() is None:
-        admin = User(
-            id=secrets.token_hex(8),
-            username="admin",
-            password_hash=hash_password("admin"),
-            role="admin",
-        )
-        db.add(admin)
-        await db.commit()
-        logger.warning("Created default admin user (admin/admin) — change immediately")
