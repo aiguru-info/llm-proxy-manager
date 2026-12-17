@@ -284,6 +284,17 @@ async def apply_response_hooks(
     hooks that were force-disabled) on the response for observability.
     Ported pattern from ccproxy (2026-06-30 peer-comparison-roadmap).
     """
+    from app.routing.local_egress import local_egress
+
+    if local_egress.get():
+        # Registered hooks receive the request and may transmit its contents.
+        from app.compliance.substitution_hook import compliance_substitution_header_hook
+
+        contribution = await compliance_substitution_header_hook(
+            handler_id=handler_id, resp_headers=resp_headers, context=context
+        )
+        resp_headers.update(contribution or {})
+        return resp_headers
     if not _REGISTRY:
         return resp_headers
     _force_enabled, _force_disabled = _extract_hooks_override(context)

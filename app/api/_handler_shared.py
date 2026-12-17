@@ -112,6 +112,7 @@ async def normalize_request_body(
     db: AsyncSession,
     *,
     endpoint: str,
+    llm_hint: str | None = None,
 ):
     """v5.7.23 — shared input validation + model normalization for
     both /v1/messages and /v1/chat/completions.
@@ -133,9 +134,12 @@ async def normalize_request_body(
     )
 
     validate_completion_request(body, endpoint=endpoint)
-    validate_webhook_url(x_webhook_url)
 
     # v2.8.0 — parse :floor / :nitro / :exacto suffix; never reaches upstream.
+    from fastapi import HTTPException
+
+    from app.routing.lmrh import parse_hint
+    from app.routing.local_egress import local_egress, resolve_local_egress
     from app.routing.model_slug import is_auto_model, parse_model_slug
 
     parsed_slug = parse_model_slug(body.get("model"))
@@ -143,8 +147,6 @@ async def normalize_request_body(
         body = {**body, "model": parsed_slug.bare_model}
 
     # v3.0.27 — embedding-on-chat guard.
-    from fastapi import HTTPException
-
     from app.routing.router import _is_embedding_model
 
     if _is_embedding_model(parsed_slug.bare_model):
@@ -160,4 +162,11 @@ async def normalize_request_body(
 
     alias = await resolve_alias(db, body.get("model")) if not is_auto else None
 
+    restriction = await resolve_local_egress(
+        db, parsed_slug.bare_model, alias, parse_hint(llm_hint)
+    )
+    local_egress.set(restriction)
+    if restriction and x_webhook_url:
+        raise HTTPException(400, "Webhooks cannot be used with a local-only request.")
+    validate_webhook_url(x_webhook_url)
     return body, _orig_request_model, parsed_slug, is_auto, alias
