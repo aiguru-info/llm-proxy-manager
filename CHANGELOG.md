@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.22.72 (unreleased)
+
+- The Responses endpoint translates streamed Chat Completions into Responses events for text, refusals and function calls, with explicit completion and failure states.
+- Dashboard sessions recheck the current user. A changed account invalidates earlier sessions. Concurrent local admin changes preserve the last active administrator. New installations explicitly provision their first administrator from inside the container.
+- Restricted API requests fail closed if the key policy store is unavailable. Conflicting API key headers return HTTP 400.
+- Peer connections verify HTTPS certificates by default. Administrators can allow legacy transport for one outgoing peer URL. Partial replication commits return a retryable failure.
+- Local accelerator controls and Windows path handling are covered by isolated tests. See the accelerator documentation for opt-in settings.
+
 ### v5.22.71 (unreleased)
 
 Added a disabled [local Qwen3 Coder preset](docs/examples/local-qwen.json) for
