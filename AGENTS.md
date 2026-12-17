@@ -10,8 +10,7 @@ A self-hosted FastAPI (Python 3.13) multi-provider LLM routing gateway. Accepts 
 (`/v1/messages`), OpenAI (`/v1/chat/completions`), and OpenAI Responses (`/v1/responses`)
 shapes, routes to the best available upstream via litellm + the LMRH protocol, and returns
 the caller's expected wire format. Ships a per-key + system-wide compliance enforcement layer.
-Served at sub-path `/llm-proxy2/` on tmrwww01 + tmrwww02; distributed as Docker Hub image
-`dblagbro/llm-proxy-manager`. **Design north star: an operator can read it end-to-end in an
+The dashboard and API share the public mount `/llm-proxy/`. **Design north star: an operator can read it end-to-end in an
 afternoon — optimize for legibility, not cleverness.**
 
 ## Repository layout & ownership
@@ -23,8 +22,8 @@ afternoon — optimize for legibility, not cleverness.**
   - `cluster/` — peer sync (HMAC + LWW). `monitoring/` — metrics, activity log, keepalive, workers.
   - `models/` — SQLAlchemy ORM + DB session (`models/database.py`). `config/` — Pydantic settings.
   - others: `auth/ budget/ cache/ capability_scout/ mcp_server/ memory/ middleware/ observability/ privacy/ proxy_tools/ runs/ airi/ integration/ utils/`.
-- `frontend/` — React/Vite dashboard (built into the image, served under `/llm-proxy2/`).
-- `tests/` — `tests/unit/` (~329 files) + `tests/integration/` (~15, incl. Playwright).
+- `frontend/` — React/Vite dashboard (built into the image, served under `/llm-proxy/`).
+- `tests/` — `tests/unit/` (378 test files as of 2026-11-18) + `tests/integration/` (14, incl. Playwright).
 - `docs/` — durable memory (see "Documentation map"). Root `architecture.md` + `design.md` are canonical.
 
 ## Approved commands (use the Makefile — do not invent commands)
@@ -36,7 +35,7 @@ afternoon — optimize for legibility, not cleverness.**
 | Full suite | `make test-all` (`pytest tests/ -v`) |
 | Lint | `make lint` (`ruff check` + `ruff format --check`) |
 | Format | `make format` (`ruff format`) |
-| DB migrate / new revision | **none — alembic has no revisions.** Schema comes from `create_all` + in-place `ALTER TABLE` in `init_db()`. `make migrate` refuses and explains. |
+| DB migrate / new revision | `make migrate` / `make migrate-new` **refuse (no alembic revisions; schema via `init_db()`)**. Schema comes from `create_all` + in-place `ALTER TABLE` there. |
 | Build image (local) | `make build` |
 | Import smoke | `python -c "import app.main"` |
 
@@ -53,7 +52,7 @@ Full contract: `design.md`. Current state of the code: `architecture.md`.
 ## Coding & security constraints
 - Python 3.13: **do not use `passlib`** (crashes) — use `bcrypt` directly. No `await` inside generator expressions.
 - Secrets: never hardcode, log, or commit credentials/tokens. Use env/Pydantic settings. Do not print OAuth tokens or cluster HMAC keys.
-- Sub-path deploy invariants (breaking any sends API calls to the wrong nginx location): `frontend/vite.config.ts` `base:'/llm-proxy2/'`; `frontend/src/App.tsx` `<BrowserRouter basename="/llm-proxy2">`; `frontend/src/api/client.ts` `BASE = import.meta.env.BASE_URL.replace(/\/$/,'')`.
+- The public dashboard uses `/llm-proxy/`. Keep the Vite base relative and use `getBasePath()` for the router basename and API client so deep links use the same mount as the dashboard.
 - Match surrounding style; keep changes bounded and reviewable. `api/` stays thin.
 
 ## Definition of done
@@ -95,6 +94,7 @@ for the evidence and operational prerequisites. All other release controls remai
 - Market/viability: `docs/market-review.md` (reviewed 2026-09-26; next 2027-01-15)
 - Ops/recovery: `docs/backup-plan.md`, `docs/remediation-plan.md`, `docs/recovery/`, runbooks in `docs/*runbook*.md`
 - Agent system + model routing: `docs/agent-system.md` · ADR/RFC: `docs/rfc/`
+- Site-wide (outside the repo): `/mnt/s/code/.site-policy.md` for deployment and network-exposure decisions; `/mnt/s/code/.workbench-standing-rules.md` for the owner's standing work rules.
 
 ## Agent skills & specialized agents
 On-demand skills in `.agents/skills/` (mirrored to `.claude/skills/`): `session-start`, `work-item`,

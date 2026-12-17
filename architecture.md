@@ -20,7 +20,33 @@ that can block configured companies (10 built-in + operator-defined customs) at 
 provider-routing, model-family, and client-product layers — with audit-grade event
 logging, daily integrity hash chain, and cluster-quorum policy push.
 
-**Current version: 5.22.43 (2026-10-11) — not yet deployed; live nodes trail (see `docs/current-state.md`)**
+The live version and the next release candidate are recorded in
+[the deployment status](docs/current-state.md).
+
+### Local batch routing
+
+An administrator can mark a keyless, self-hosted `compatible` provider with
+`extra_config.local_batch`. Its base URL must use a private IPv4 address.
+The router separates these providers before capacity checks, ranking and
+fallback. An exact request for a configured batch model can use only its
+matching providers, subject to the usual key, policy and breaker checks.
+Disabling the row keeps the name reserved. Aliases cannot redirect it.
+
+The [Qwen3 Coder preset](docs/examples/local-qwen.json) supplies the context
+limit and timeout. The OpenAI adapter uses an inert placeholder to avoid
+inheriting a hosted API key. Both the gateway and client retry budgets are
+zero. Streaming and ordinary requests stay on the selected provider.
+These requests bypass the semantic cache to keep prompts out of external
+embedding calls. Background run summaries and cache embeddings also skip
+batch providers.
+
+### Gateway runtime identity
+
+In the 5.22.69 candidate the gateway image defines its own runtime identity
+(UID/GID 640:640). Docker-managed volumes hold the gateway data and logs across
+container replacement. A fresh installation requires no host service account or
+SSH endpoint. See [the storage migration guide](docs/service-uid-migration.md)
+for existing volumes.
 
 ### Ship history since v5.0.7 (arc-end summary, doc-drift refresh)
 
@@ -180,6 +206,10 @@ app/
 │   ├── providers.py             Core provider CRUD (list/get/create/update/delete + usage)
 │   ├── provider_lifecycle.py    Lifecycle ops (v3.9.8): clear-auth-failure, toggle,
 │   │                              release-manual-overrides, test, scan-models
+│   ├── provider_attention.py    Admin "needs attention" panel: GET /api/provider-attention
+│   │                              (classified breaker holds, per node) + POST
+│   │                              /api/provider-attention/{id}/retest (Test; resets this
+│   │                              node's breaker only on success). Logic: routing/attention.py
 │   ├── provider_capabilities.py Capability admin (v3.9.8): list/upsert/infer + _serialize_cap
 │   │                              (v3.1.0: was 1136 lines; OAuth flow endpoints
 │   │                              moved to providers_oauth.py — now 875 lines)
@@ -293,6 +323,12 @@ app/
 │   │                          detects provider transitions, emits best-effort cleanup
 │   └── recover.py           Phase 7 — registry-based back-pressure recovery;
 │                              reconstructs missing content from upstream when marker survives
+│
+├── resources/               v5.23 — local accelerator telemetry (read-only).
+│   │                          Resource admission, not MCP capability back-pressure.
+│   │                          LOCAL_ACCEL_ENABLED=false is a complete no-op.
+│   ├── probe.py             NVML / nvidia-smi / RAM / Ollama GET /api/ps snapshot
+│   └── (later)              residency, admission, queue, lifecycle
 │
 ├── monitoring/
 │   ├── helpers.py                  record_outcome() — shared success/failure metrics recorder
@@ -702,7 +738,7 @@ before they expire.
                                          /api/auth/me — operator's
                                          llmproxy_session cookie required)
 /grok-bridge-auth-check → llm-proxy2:3000/api/auth/me  (internal; subrequest)
-@bridge_unauthorized    → 302 /llm-proxy2/?bridge_login_required=1
+@bridge_unauthorized    → 302 /llm-proxy/?bridge_login_required=1
 ```
 
 **Sidecar topology — there is exactly ONE grok-bridge in the fleet.**
@@ -803,7 +839,7 @@ app/api/lmrh_v2.py              5 endpoints + per-key sliding-window rate
                                   (default False — endpoints return 404
                                   when off).
 
-  Endpoints (all under /llm-proxy2/):
+  Endpoints (all under /llm-proxy/):
     GET /.well-known/lmrh-config    public; protocol metadata + endpoint
                                       discovery (RFC 8615)
     GET /lmrh/providers             auth; live snapshot, key-scoped,

@@ -121,7 +121,7 @@ async def login(
 
     token = await create_session(user.id, user.username, user.role)
     # v2.6.1 bugfix: scoped path + unique name — otherwise other apps on
-    # voipguru.org that set a cookie named `session` at path=/ overwrite
+    # example.invalid that set a cookie named `session` at path=/ overwrite
     # ours, which was the "logged out every minute" bug.
     response.set_cookie(
         SESSION_COOKIE_NAME,
@@ -343,7 +343,7 @@ async def password_reset_request(
 
     # Build the link against the public base path (sub-path deploy aware).
     base = str(request.base_url).rstrip("/")
-    root = request.headers.get("x-forwarded-prefix") or "/llm-proxy2"
+    root = (request.headers.get("x-forwarded-prefix") or "/llm-proxy").rstrip("/")
     reset_url = f"{base}{root}/reset-password?token={raw_token}"
 
     from app.utils.mailer import render_password_reset_email, send_email_async

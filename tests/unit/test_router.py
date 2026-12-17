@@ -1,7 +1,7 @@
 """Unit tests for router pure helpers (build_litellm_model, kwargs, native-thinking)."""
+
 import sys
 import types
-import pytest
 
 # Stub heavy deps before app imports
 _stub = types.ModuleType("litellm")
@@ -10,17 +10,18 @@ sys.modules.setdefault("litellm", _stub)
 if not hasattr(sys.modules["litellm"], "RateLimitError"):
     sys.modules["litellm"].RateLimitError = type("RateLimitError", (Exception,), {})
 
-from app.routing.router import (
-    build_litellm_model,
-    build_litellm_kwargs,
-    _native_thinking_params,
-    PROVIDER_TYPE_TO_LITELLM,
+from app.routing.router import (  # noqa: E402
     PROVIDER_DEFAULT_MODELS,
+    PROVIDER_TYPE_TO_LITELLM,
+    _native_thinking_params,
+    build_litellm_kwargs,
+    build_litellm_model,
 )
 
 
 class _FakeProvider:
     """Minimal Provider stand-in — just the fields router helpers touch."""
+
     def __init__(
         self,
         provider_type="openai",
@@ -88,6 +89,11 @@ class TestProviderMaps:
         for provider_type in PROVIDER_TYPE_TO_LITELLM:
             assert provider_type in PROVIDER_DEFAULT_MODELS, f"{provider_type} missing default"
 
+    def test_ollama_default_is_not_llama3(self):
+        """v5.23.0 — llama3 is no longer an honest Ollama catalog default."""
+        assert PROVIDER_DEFAULT_MODELS["ollama"] == "qwen2.5-coder:7b"
+        assert PROVIDER_DEFAULT_MODELS["ollama"] != "llama3"
+
     def test_compatible_points_at_openai(self):
         assert PROVIDER_TYPE_TO_LITELLM["compatible"] == "openai"
 
@@ -118,6 +124,25 @@ class TestBuildLitellmKwargs:
         p = _FakeProvider(timeout_sec=45)
         k = build_litellm_kwargs(p)
         assert k["timeout"] == 45
+
+    def test_ollama_legacy_timeout_is_lifted_to_240(self):
+        """v5.23.0 — a 30s (column default) or 60s (form default) Ollama
+        row must not be handed to litellm as-is; a 30–90s GGUF cold load
+        would open the circuit breaker."""
+        for legacy in (30, 60, None):
+            p = _FakeProvider(provider_type="ollama", timeout_sec=legacy)
+            k = build_litellm_kwargs(p)
+            assert k["timeout"] == 240, f"legacy timeout {legacy!r} should lift to 240"
+
+    def test_ollama_explicit_timeout_is_kept(self):
+        p = _FakeProvider(provider_type="ollama", timeout_sec=300)
+        k = build_litellm_kwargs(p)
+        assert k["timeout"] == 300
+
+    def test_hosted_timeout_is_not_lifted(self):
+        p = _FakeProvider(provider_type="openai", timeout_sec=30)
+        k = build_litellm_kwargs(p)
+        assert k["timeout"] == 30
 
     def test_base_url_included_for_ollama(self):
         p = _FakeProvider(provider_type="ollama", base_url="http://localhost:11434")
@@ -217,6 +242,7 @@ class TestBuildLitellmKwargs:
         was charging per token (which it isn't — the operator's Cursor Pro
         subscription is flat-rate)."""
         from app.monitoring.helpers import SUBSCRIPTION_TIER_PROVIDER_TYPES
+
         assert "cursor-oauth" in SUBSCRIPTION_TIER_PROVIDER_TYPES
 
 

@@ -15,6 +15,143 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.22.71 (unreleased)
+
+Added a disabled [local Qwen3 Coder preset](docs/examples/local-qwen.json) for
+OpenAI-compatible LAN servers. The caller must request `qwen3-coder-30b-a3b`
+explicitly. The preset allows 900 seconds per upstream request and keeps
+the server out of automatic selection, failover and synthetic probes.
+
+### v5.22.70 (unreleased)
+
+Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for session checks and sign-in requests. The sign-in form includes a keyboard-accessible show/hide password button.
+
+Older dashboard clients posting to `/admin/api/auth/login` receive a same-origin HTTP 307 to the canonical login endpoint, preserving the POST body and deployment prefix.
+
+Password-reset emails and SSO redirects now default to `/llm-proxy/`. The dashboard uses its active mount for the SSO link and the displayed MCP endpoint.
+
+Non-streaming `/v1/responses` replies now report the byte length of the translated response so HTTP clients can read the complete JSON body.
+
+### v5.22.69 (unreleased)
+
+**Gateway runtime identity:** the image uses UID/GID 640:640 for `appuser`
+and `appgroup`, keeping the service outside the engineer UID range. Existing
+mounted data and log volumes retain their previous owners and require a
+separately verified per-node migration and rollback before deployment.
+The image includes only the two public LMRH specifications and the documented
+cleanup utility. Host migration tools use a private configuration and are not
+shipped inside the gateway image. The release script builds from a committed
+tree, verifies the tested image, and leaves image promotion to a later step.
+
+The gateway CI job now runs the repository's lint and format checks with Ruff
+0.17.6. The provider priority, tool emulation and streaming dispatch helpers
+live alongside their HTTP handlers. The new `make test-gateway-container`
+target checks the image's default identity and persistence across replacement.
+
+### v5.22.68 (2026-11-18)
+
+**Fix: grok-web comes back as soon as the bridge is signed in again.**
+
+- New `POST /api/provider-attention/grok-bridge-signed-in`: verifies against each
+  grok-web bridge (`GET /api/status`, on demand only) and, for those logged in, calls
+  `reset_everywhere()` and clears the keepalive chronic-CB gate (6 h backoff) via the new
+  `keepalive.clear_chronic_gate()`. The Grok provider form calls it when the bridge status
+  flips signed-out -> signed-in. `reset_local()` (every node) now clears the gate too.
+- Needs-attention rows for signed-out grok-web carry `message`: "Grok bridge not signed in
+  to grok.com: click Connect Grok" (shown by AttentionPanel).
+
+### v5.22.67 (2026-11-18)
+
+**Fix: breaker resets now reach every node.**
+
+- Breaker state is in-memory per node, so a passing Test (card button or the
+  Needs-attention "re-test now") and the admin breaker reset cleared only the node
+  that served the click; the other node kept the provider out of rotation until its
+  own hold-down expired (up to 6 h for a billing hold).
+- New `app/cluster/breaker_reset.py`: `reset_everywhere()` clears this node, then
+  pushes an HMAC-signed reset to every reachable peer's new
+  `POST /cluster/circuit-breaker-reset` (verifies the signature, resets locally, never
+  re-fans-out). Best-effort with a 3 s timeout; tombstoned/unreachable peers are skipped.
+  Responses carry per-peer outcomes (`breaker_reset_peers` / `peers`).
+
+### v5.22.66 (2026-11-18)
+
+**Feature: Duplicate action on provider cards.**
+
+- New "Duplicate" button opens the Add Provider form pre-filled from the source
+  provider (type, base URL, default model, priority, timeouts, thresholds, usage
+  settings, non-secret extra_config). Name becomes "<name> (copy)"; the API key and any
+  credential/session-style extra_config keys (token, cookie, secret, password,
+  session, statsig, userid, conversation) are NOT copied. Nothing is saved until
+  Create. OAuth/session types show a note that the copy needs its own sign-in.
+- Frontend only; no new endpoint. Manual model rows and aliases are not copied.
+
+### v5.22.65 (2026-11-18)
+
+**Fix: a passing provider Test now clears the breaker.**
+
+- The provider card's Test button reported "Test OK" but left the circuit breaker
+  open, so a provider kept a 6 h billing hold (or auth hold) after the operator had
+  fixed it. Only the Needs-attention "re-test now" button reset it.
+  `POST /api/providers/{id}/test` now clears this node's breaker and auth-failure
+  mark when the test passes (`breaker_reset: true` in the response). Per-node: the
+  peer re-probes on its own.
+- Test: `tests/unit/test_v52265_test_resets_breaker.py`.
+
+### v5.22.64 (2026-11-18)
+
+**Fix: Grok "Create new" gives a sign-in hint instead of blaming the bridge.**
+
+- Signed out of grok.com, Create new hung until nginx returned 504, and the UI told the
+  operator to restart the bridge. `GrokWebProviderFields.tsx` now checks the bridge's
+  `logged_in` status first and maps a 504 to "not signed in: click Connect Grok".
+- Test: `tests/unit/test_v52264_grok_create_new_needs_login.py`.
+
+### v5.22.63 (2026-11-18)
+
+Lands the three August local-provider PRs (#2, #3, #4), rebased onto current main.
+None of them changes behaviour for the providers configured today (no Ollama rows;
+the accelerator features are off by default).
+
+**Fix: Ollama/self-hosted defaults that survive a cold load (PR #2).**
+- `timeout_sec` default for self-hosted/Ollama raised to 240 s at create/update and at
+  litellm bind (explicit values are kept), so a 30-90 s GGUF cold load no longer opens
+  the breaker. Ollama no longer forces `native_tools=False`; default model
+  `qwen2.5-coder:7b`. Test: `tests/unit/test_local_provider_defaults.py`.
+
+**Feature: read-only local accelerator telemetry (PR #3).**
+- `app/resources/probe.py` (NVML, nvidia-smi fallback, RAM via psutil//proc/meminfo,
+  Ollama residency), `GET /api/local/accelerators` (admin), Prometheus
+  `llmp_local_vram_used_bytes` / `llmp_local_ram_available_bytes`.
+  `LOCAL_ACCEL_ENABLED=false` (default) is a complete no-op. New dependency: psutil.
+
+**Skeleton: accelerator admission 429/503 contract (PR #4).**
+- `app/resources/admission.py` / `errors.py`: `Admit` vs `ResourceUnavailable`, 429 vs
+  503 + Retry-After mapping. Not wired into routing; with the flag off `evaluate()`
+  always admits.
+
+### v5.22.62 (2026-11-17)
+
+**Feature: "Needs attention" panel for stuck providers (PR #23).**
+
+- Providers page now lists providers whose breaker is open/half-open, classified as
+  billing/spend cap, invalid key, logged out (grok-web), rate-limited or unreachable.
+- Invalid key: paste a replacement, which saves, runs the provider Test and resets the
+  breaker. Spend cap: vendor billing link (OpenAI, OpenRouter, Anthropic) plus a
+  "re-test now" button that resets the breaker only after a passing Test.
+- New admin-only endpoints `GET /api/provider-attention` and
+  `POST /api/provider-attention/{id}/retest` (per-node; the peer re-probes on its own).
+  The circuit breaker now remembers that an open was billing-class
+  (`get_billing_failure()`).
+- Test: `tests/unit/test_provider_attention.py`.
+
+**Grok release tooling: non-blocking snapshot storage warning (PR #22).**
+
+- `grok_bridge/deployment/release.py` and `rehearse_release.py` warn when release
+  snapshots (which can hold the bridge token and grok.com cookies) sit on NFS/CIFS,
+  under /tmp, or in a group/world-readable directory. Advisory only; exit codes
+  are unchanged. Runbook updated.
+
 ### v5.22.61 (2026-11-13)
 
 **Fix: billing failures absorbed by a successful fallback now open the breaker.**

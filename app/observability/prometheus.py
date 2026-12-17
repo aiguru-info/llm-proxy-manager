@@ -7,6 +7,7 @@ status (success/failure), direction (input/output).
 `/metrics` endpoint is unauthenticated — standard Prometheus convention;
 protect at the nginx layer if the proxy is on a public network.
 """
+
 from fastapi.responses import Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -195,6 +196,18 @@ OPENAI_RETRIES_TOTAL = Counter(
     ["endpoint"],  # /chat/completions | /messages | other
 )
 
+# v5.23 — local accelerator telemetry (read-only). Resource gauges, not
+# MCP capability-signalling back-pressure.
+LOCAL_VRAM_USED_BYTES = Gauge(
+    "llmp_local_vram_used_bytes",
+    "Observed VRAM used bytes per local accelerator (0 when unknown).",
+    ["accelerator"],
+)
+LOCAL_RAM_AVAILABLE_BYTES = Gauge(
+    "llmp_local_ram_available_bytes",
+    "Host RAM available bytes from the local accelerator probe.",
+)
+
 SERVICE_INFO = Info("llm_proxy_service", "Service metadata.")
 
 _CB_STATE_MAP = {"closed": 0, "half-open": 1, "open": 2}
@@ -238,7 +251,9 @@ def observe_request(
     status = "success" if success else "failure"
     REQUESTS_TOTAL.labels(provider=provider, model=model, endpoint=endpoint, status=status).inc()
     if duration_sec > 0:
-        REQUEST_DURATION.labels(provider=provider, model=model, endpoint=endpoint).observe(duration_sec)
+        REQUEST_DURATION.labels(provider=provider, model=model, endpoint=endpoint).observe(
+            duration_sec
+        )
     if in_tokens > 0:
         TOKENS_TOTAL.labels(provider=provider, model=model, direction="input").inc(in_tokens)
     if out_tokens > 0:
@@ -290,7 +305,9 @@ def observe_verify_execution(status: str) -> None:
 
 
 def observe_shadow_similarity(primary_model: str, shadow_model: str, similarity: float) -> None:
-    SHADOW_SIMILARITY.labels(primary_model=primary_model, shadow_model=shadow_model).observe(similarity)
+    SHADOW_SIMILARITY.labels(primary_model=primary_model, shadow_model=shadow_model).observe(
+        similarity
+    )
 
 
 def observe_memory_operation(operation: str, outcome: str) -> None:
@@ -310,7 +327,28 @@ def observe_db_pool_snapshot(size: int, checked_out: int, overflow: int) -> None
     DB_POOL_OVERFLOW.set(overflow)
 
 
-def observe_scrape_freshness(provider_id: str, provider_name: str, source: str, age_sec: float) -> None:
+def observe_local_accelerator(snap) -> None:
+    """Publish VRAM/RAM gauges from a HostSnapshot. Never raises."""
+    try:
+        if not getattr(snap, "enabled", False):
+            return
+        for gpu in getattr(snap, "gpus", []) or []:
+            used_mb = getattr(gpu, "vram_used_mb", None)
+            if used_mb is None:
+                continue
+            LOCAL_VRAM_USED_BYTES.labels(
+                accelerator=getattr(gpu, "accelerator_id", "local-gpu-0"),
+            ).set(int(used_mb) * 1024 * 1024)
+        avail = getattr(snap, "ram_available_mb", None)
+        if avail is not None:
+            LOCAL_RAM_AVAILABLE_BYTES.set(int(avail) * 1024 * 1024)
+    except Exception:
+        pass
+
+
+def observe_scrape_freshness(
+    provider_id: str, provider_name: str, source: str, age_sec: float
+) -> None:
     """v3.9.10 — emit one gauge sample per provider per scrape pass."""
     SCRAPE_FRESHNESS_SECONDS.labels(
         provider_id=provider_id,

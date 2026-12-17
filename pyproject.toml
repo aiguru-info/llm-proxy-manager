@@ -36,6 +36,7 @@ dependencies = [
     "anyio>=4.4.0",
     # Runtime security floors; keep requirements.txt aligned.
     "urllib3>=2.8.0,<3",
+    "psutil>=5.9.0",
 ]
 
 [project.optional-dependencies]
@@ -44,7 +45,7 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "pytest-httpx>=0.30.0",
     "httpx>=0.27.0",
-    "ruff>=0.4.0",
+    "ruff==0.17.6",
     "mypy>=1.10.0",
 ]
 

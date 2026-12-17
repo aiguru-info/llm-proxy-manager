@@ -13,6 +13,7 @@ complexity.
 Re-exported from ``app.providers.grok_web`` for back-compat — existing
 test imports (``from app.providers.grok_web import _bridge_chat``) keep
 working unchanged."""
+
 from __future__ import annotations
 
 import httpx
@@ -39,9 +40,12 @@ async def _bridge_chat(
     # import system handles fine when the inner import happens at call
     # time rather than module-eval time.
     from app.providers.grok_web import (
-        GrokWebError, GrokWebAuthError,
-        _map_upstream_status, _pick_conversation_id,
+        GrokWebAuthError,
+        GrokWebError,
+        _map_upstream_status,
+        _pick_conversation_id,
     )
+
     bridge_url = provider_extra_config["bridge_url"].rstrip("/")
     conv_id = _pick_conversation_id(provider_extra_config)
     statsig_id = provider_extra_config.get("x_statsig_id") or None
@@ -93,3 +97,33 @@ async def _bridge_chat(
             status_code=_map_upstream_status(r.status_code),
         )
     return r.json()
+
+
+async def bridge_logged_in(
+    extra_config: dict, cookie: str = "", timeout: float = 5.0
+) -> bool | None:
+    """v5.22.68 -- ask the bridge whether its grok.com session is signed in.
+
+    One on-demand GET /api/status (never called per card render). The bridge
+    honours the machine token only on inference paths; /api/status requires an
+    llm-proxy2 admin session, so the calling admin's own Cookie is forwarded
+    (the bridge verifies it against /api/auth/me). Returns None when the bridge
+    is unreachable, refuses, or answers something unparseable.
+    """
+    base = (extra_config or {}).get("bridge_url")
+    if not isinstance(base, str) or not base.startswith(("http://", "https://")):
+        return None
+    headers = {}
+    token = (extra_config or {}).get("bridge_token") or ""
+    if token:
+        headers["x-bridge-token"] = token
+    if cookie:
+        headers["cookie"] = cookie
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.get(f"{base.rstrip('/')}/api/status", headers=headers)
+        if r.status_code != 200:
+            return None
+        return bool(r.json().get("logged_in"))
+    except Exception:
+        return None

@@ -13,17 +13,18 @@ Emits ``context_compacted`` event with ``model_used``, ``tokens_in``,
 ``tokens_out`` so the hub's task_events.payload mirror gets the cost
 attribution per-run (per their week-1 ack).
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import time
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import ModelCapability, Provider, RunMessage
+from app.providers.local_batch import is_local_batch
 from app.routing.retry import acompletion_with_retry
 from app.runs.tokens import (
     compaction_target,
@@ -52,8 +53,8 @@ _SUMMARY_SYSTEM_PROMPT = (
 
 
 async def _pick_compaction_model(
-    db: AsyncSession, override: Optional[str] = None
-) -> tuple[str, Optional[Provider]]:
+    db: AsyncSession, override: str | None = None
+) -> tuple[str, Provider | None]:
     """Return ``(model_id, provider_row)``. If override is set, search for a
     provider that has it; else pick the cheapest claude-haiku-* available.
 
@@ -62,7 +63,14 @@ async def _pick_compaction_model(
     one when found because cost attribution + circuit-breaker integration
     require a provider id.
     """
+    # This background picker bypasses the request router, including its key
+    # scope and retry limits. Exclude batch rows before applying LIMIT.
+    batch = Provider.extra_config["local_batch"].as_boolean()
     if override:
+        if await db.scalar(
+            select(Provider.id).where(Provider.default_model == override, batch.is_(True)).limit(1)
+        ):
+            raise ValueError("Local batch models cannot be used for run compaction")
         # Find first provider with this model in its capabilities
         res = await db.execute(
             select(ModelCapability, Provider)
@@ -76,6 +84,8 @@ async def _pick_compaction_model(
         )
         row = res.first()
         if row is not None:
+            if is_local_batch(row[1]):
+                raise ValueError("Local batch models cannot be used for run compaction")
             return override, row[1]
         return override, None
 
@@ -85,6 +95,7 @@ async def _pick_compaction_model(
         .join(Provider, Provider.id == ModelCapability.provider_id)
         .where(
             ModelCapability.model_id.like("%haiku%"),
+            batch.is_not(True),
             Provider.enabled == True,  # noqa: E712
             Provider.deleted_at.is_(None),
         )
@@ -97,6 +108,7 @@ async def _pick_compaction_model(
             .join(Provider, Provider.id == ModelCapability.provider_id)
             .where(
                 ModelCapability.cost_tier == "economy",
+                batch.is_not(True),
                 Provider.enabled == True,  # noqa: E712
                 Provider.deleted_at.is_(None),
             )
@@ -137,7 +149,7 @@ def _split_for_compaction(
 
 
 async def _call_summary_model(
-    model: str, provider: Optional[Provider], body_messages: list[dict]
+    model: str, provider: Provider | None, body_messages: list[dict]
 ) -> tuple[str, int, int]:
     """One-shot LLM call to generate the summary. Returns
     ``(summary_text, in_tokens, out_tokens)``."""
@@ -155,7 +167,10 @@ async def _call_summary_model(
                 if t == "text":
                     parts.append(blk.get("text", ""))
                 elif t == "tool_use":
-                    parts.append(f"[tool_use {blk.get('name','')} input={json.dumps(blk.get('input',{}))[:300]}]")
+                    parts.append(
+                        f"[tool_use {blk.get('name', '')} "
+                        f"input={json.dumps(blk.get('input', {}))[:300]}]"
+                    )
                 elif t == "tool_result":
                     inner = blk.get("content", "")
                     inner_s = inner if isinstance(inner, str) else json.dumps(inner)[:500]
@@ -200,10 +215,10 @@ async def maybe_compact(
     db: AsyncSession,
     *,
     run_id: str,
-    run_compaction_model: Optional[str],
+    run_compaction_model: str | None,
     next_call_model: str,
     messages: list[dict],
-) -> Optional[dict]:
+) -> dict | None:
     """Run the compaction step if the conversation has crossed the 80%
     threshold for ``next_call_model``'s context window.
 
@@ -220,14 +235,17 @@ async def maybe_compact(
     if not body:
         # Nothing to summarise even though we're over threshold — surface
         # the context_exhausted error path instead. Caller decides.
-        logger.info("runs.compaction.nothing_to_summarize run=%s used=%d max=%d",
-                    run_id, used, max_ctx)
+        logger.info(
+            "runs.compaction.nothing_to_summarize run=%s used=%d max=%d", run_id, used, max_ctx
+        )
         return None
 
     target = compaction_target(max_ctx)
     summary_model, provider = await _pick_compaction_model(db, run_compaction_model)
     summary_text, in_tok, out_tok = await _call_summary_model(
-        summary_model, provider, body,
+        summary_model,
+        provider,
+        body,
     )
 
     # Iteratively shrink the tail-anchor if a single summary still leaves us
@@ -272,16 +290,20 @@ async def apply_compaction_to_db(
     were folded.
     """
     from sqlalchemy import delete
+
     # Wipe + re-insert is acceptable here because the conversation is the
     # authoritative source-of-truth (no FKs reference run_messages.seq).
     await db.execute(delete(RunMessage).where(RunMessage.run_id == run_id))
     now = time.time()
     for i, m in enumerate(new_messages, start=1):
-        db.add(RunMessage(
-            run_id=run_id, seq=i,
-            role=m.get("role", "user"),
-            content=m.get("content", ""),
-            tokens=0,
-            created_at=now,
-        ))
+        db.add(
+            RunMessage(
+                run_id=run_id,
+                seq=i,
+                role=m.get("role", "user"),
+                content=m.get("content", ""),
+                tokens=0,
+                created_at=now,
+            )
+        )
     await db.flush()

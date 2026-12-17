@@ -4,7 +4,7 @@ Self-hosted LLM routing gateway — Python/FastAPI rewrite of llm-proxy v1.
 
 **LMRH semantic routing · circuit breaker failover · CoT-E augmentation · cluster sync · Run runtime · per-provider keep-alive probes · proxy-side caller memory (#267) · AIRI conversational config (v4.0+) · voice IO (v4.2+v4.3) · React dashboard**
 
-Current version: **v5.22.13** (see [CHANGELOG.md](CHANGELOG.md))
+Current version: **v5.22.70** (see [CHANGELOG.md](CHANGELOG.md))
 
 ## v4 highlights
 
@@ -30,23 +30,52 @@ Current version: **v5.22.13** (see [CHANGELOG.md](CHANGELOG.md))
 
 | Node | URL |
 |------|-----|
-| tmrwww01 | https://www.voipguru.org/llm-proxy2/ |
-| tmrwww02 | https://www2.voipguru.org/llm-proxy2/ |
-| c1conversations-avaya-01-s23 | https://c1conversations-avaya-01.avaya.c1cx.com/llm-proxy2/ |
-| Joint-smoke target | https://www.voipguru.org/llm-proxy2-smoke/ (pinned version, hub-team test target) |
+| Primary | https://www.voipguru.org/llm-proxy/ |
+| Backup | https://www2.voipguru.org/llm-proxy/ |
 
 **Default login on first boot**: `admin` / `admin` — change immediately after first login via the Users page.
+
+Set `COMPLIANCE_DISCLAIMER_URL` to the published disclaimer for your deployment to show its link on the compliance page.
 
 ## Stack
 
 - **Backend**: Python 3.13, FastAPI, SQLite (aiosqlite, WAL mode), uvicorn
 - **Frontend**: React 19, TypeScript, Vite, TailwindCSS v4, TanStack Query v5
 - **Auth**: bcrypt passwords, HTTP-only session cookies, API key auth (`x-api-key` or `Authorization: Bearer`)
-- **Deployment**: Docker, served at `/llm-proxy2/` via nginx reverse proxy
+- **Deployment**: Docker, served at `/llm-proxy/` via nginx reverse proxy
 
-## Quick Start (Docker)
+## Deploying the gateway container
 
-The service is in the main `docker-compose.yml` on all 3 nodes:
+Add the gateway to the Compose project that runs your reverse proxy. Select a reviewed
+image tag or digest and supply a stable private secret. On the project's Docker network
+nginx can route to `llm-proxy2:3000`. Configure the first admin login before exposing the
+dashboard, then configure the model providers you intend to use.
+
+```yaml
+services:
+  llm-proxy2:
+    image: ${LLM_PROXY_IMAGE:?Set a gateway image tag or digest}
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: ${LLM_PROXY_SECRET_KEY:?Set a stable private secret}
+    volumes:
+      - gateway-data:/app/data
+      - gateway-logs:/app/logs
+
+volumes:
+  gateway-data:
+  gateway-logs:
+```
+
+The image provides its own non-root runtime account. Docker initializes fresh named
+volumes from the image directories. Restored volumes must be writable by the image's
+numeric UID/GID. The default data store is SQLite on the data volume. Standard proxy
+traffic uses the operator's configured upstream endpoints and requires no host login,
+host SSH keys, tunnel service or vendor CLI.
+
+## TMR deployment
+
+The service is in the main `docker-compose.yml` on both nodes (tmrwww01, tmrwww02):
 
 ```bash
 sudo docker compose build llm-proxy2
@@ -235,10 +264,10 @@ Add a grok.com web subscription (Lite / Premium) as a provider without an xAI AP
 
 ## Cluster mode
 
-All 3 nodes sync users + API keys + providers + system settings + run state via HMAC-authenticated `/cluster/sync` POST calls. SQLite uses **WAL mode** (v3.0.3) so concurrent writers don't lock the DB. Each node maintains independent provider configurations; spending caps are enforced cluster-wide via per-peer cost tracking.
+Both nodes sync users + API keys + providers + system settings + run state via HMAC-authenticated `/cluster/sync` POST calls. SQLite uses **WAL mode** (v3.0.3) so concurrent writers don't lock the DB. Each node maintains independent provider configurations; spending caps are enforced cluster-wide via per-peer cost tracking.
 
 ```bash
-curl -b cookies.txt https://www.voipguru.org/llm-proxy2/cluster/status
+curl -b cookies.txt https://www.voipguru.org/llm-proxy/cluster/status
 ```
 
 ## Development
@@ -268,7 +297,7 @@ Per the project's docker rules — single container, never `down`:
 cd /home/dblagbro/docker
 sudo docker compose build llm-proxy2
 sudo docker compose up -d --force-recreate --no-deps llm-proxy2
-curl -s https://www.voipguru.org/llm-proxy2/health | jq
+curl -s https://www.voipguru.org/llm-proxy/health | jq
 ```
 
 ### Rolling-deploy caveat (v3.0.11+)
@@ -283,7 +312,7 @@ Provider rows now carry a `last_user_edit_at` timestamp set only by admin-facing
 | DB | JSON files | SQLite (async, WAL) |
 | Frontend | Server-rendered EJS | React 19 SPA |
 | Auth | express-session | HTTP-only cookies + bcrypt |
-| URL path | `/llmProxy/` | `/llm-proxy2/` |
+| URL path | `/llmProxy/` | `/llm-proxy/` |
 | Port (internal) | 3000 | 3000 |
 | Routing | priority + retry | LMRH semantic + circuit breaker + hedging + Run runtime |
 

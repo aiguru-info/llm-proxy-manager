@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { providersApi } from '@/api'
 import { Input } from '@/components/ui/Input'
 import { Button } from '@/components/ui/Button'
 import type { ProviderFormState } from './ProviderForm'
@@ -68,6 +69,18 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
     if (changed) set({ extra_config: next })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])
+
+  // v5.22.68 — on a signed-out -> signed-in transition, tell the backend to
+  // reset the breaker on every node and clear the keepalive gate.
+  const wasSignedOut = useRef(false)
+  useEffect(() => {
+    if (!status) return
+    if (!status.logged_in) { wasSignedOut.current = true; return }
+    if (wasSignedOut.current) {
+      wasSignedOut.current = false
+      providersApi.grokBridgeSignedIn().catch(() => undefined)
+    }
+  }, [status?.logged_in]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live-poll bridge status when in bridge mode so operator sees login
   // state update immediately after they sign in.
@@ -198,6 +211,17 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
               onClick={async () => {
                 setCreatingConv(true)
                 setCreateConvErr(null)
+                // v5.22.64 — creating a conversation drives grok.com in the
+                // bridge's browser; signed out, it hangs until nginx 504s and
+                // the old message wrongly blamed a dead browser.
+                if (status && !status.logged_in) {
+                  setCreateConvErr(
+                    'The bridge is not signed in to grok.com yet. Click "Connect Grok" ' +
+                    'below and sign in, then try Create new again.',
+                  )
+                  setCreatingConv(false)
+                  return
+                }
                 try {
                   const r = await fetch(`${DEFAULT_BRIDGE_PUBLIC}/api/conversation/new`, {
                     method: 'POST',
@@ -212,6 +236,12 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
                   try {
                     j = raw ? JSON.parse(raw) : {}
                   } catch {
+                    if (r.status === 504) {
+                      throw new Error(
+                        'The bridge timed out driving grok.com. This usually means it is not ' +
+                        'signed in: click "Connect Grok" and sign in, then retry.',
+                      )
+                    }
                     throw new Error(
                       `Bridge returned HTTP ${r.status}: ${raw.slice(0, 120) || 'empty response'}. ` +
                       `Check the grok-bridge sidecar (its browser may have died — ` +
