@@ -272,3 +272,12 @@ implemented (`redeem_fable_reset()` raises; the endpoint must be captured from a
 live `/usage` response exposes no "resets available" count, so that input is always None.
 The existing 4-hourly scraper writes `external_usage_snapshot` and IS running (fresh rows);
 the stale 2026-05-06 table is `provider_usage_windows`, a different (proxy-internal) table.
+
+## Grok bridge 1.3.0 candidate
+
+The separate bridge candidate retires both shared-browser diagnostics. Remove
+dependencies on capture and input probes before rollout. Use synthetic browser
+fixtures for troubleshooting. The bridge reports reply appearance, the start
+of the stable interval and total wait in milliseconds. A timeout identifies
+the phase without exposing chat text. Validate a private rehearsal and retained
+rollback image before changing any running bridge. The gateway version is unchanged.

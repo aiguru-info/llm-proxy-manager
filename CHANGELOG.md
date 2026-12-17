@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### Grok bridge 1.3.0 (unreleased)
+
+- Retire shared browser capture and input diagnostics. Authorized requests return 410.
+- Remove an unused preflight wait. Require a new, stable assistant reply before reporting completion. A timeout returns an upstream error without partial text.
+
 ### v5.22.74 (unreleased)
 
 - Limit public `GET /health` to status, version and provider counts, including for signed-in callers.
