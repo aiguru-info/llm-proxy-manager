@@ -98,8 +98,12 @@ def score_candidate(profile: CapabilityProfile, hint: LMRHHint) -> tuple[float, 
     for dim in hint.dimensions:
         match dim.key:
             case "accelerator" | "residency":
-                # Unannotated profiles retain legacy behavior with telemetry disabled.
                 if profile.accelerator is None:
+                    if dim.key == "residency" and dim.value in {"any", "cold-ok"}:
+                        continue
+                    if dim.required:
+                        return float("-inf"), [dim.key]
+                    unmet.append(dim.key)
                     continue
                 if dim.key == "accelerator":
                     match_local = dim.value == "local" and profile.accelerator != "remote"

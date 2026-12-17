@@ -3,11 +3,15 @@ on:
   pull_request:
     paths:
       - 'app/resources/**'
+      - 'app/models/database.py'
+      - 'app/api/local_accelerators.py'
+      - 'app/routing/lmrh/**'
       - 'app/config.py'
       - 'app/routing/litellm_binding.py'
       - 'app/routing/aliases.py'
-      - 'tests/unit/test_local_accelerator_probe.py'
+      - 'tests/unit/test_local_accel*.py'
       - 'tests/unit/test_local_provider_defaults.py'
+      - 'tests/unit/test_accelerator_admission_contract.py'
       - '.github/workflows/windows-accelerator.yml'
       - 'requirements*.txt'
 
@@ -27,4 +31,7 @@ jobs:
           python-version: '3.13'
           cache: pip
       - run: python -m pip install -r requirements-dev.txt
-      - run: python -m pytest -q tests/unit/test_local_accelerator_probe.py tests/unit/test_local_provider_defaults.py
+      - shell: pwsh
+        run: |
+          $tests = (Get-ChildItem tests/unit/test_local_accel*.py).FullName
+          python -m pytest -q @tests tests/unit/test_local_provider_defaults.py tests/unit/test_accelerator_admission_contract.py

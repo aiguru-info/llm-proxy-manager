@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 # Snapshot cache. Tests reset via ``reset_probe_cache()``.
 _CACHE: tuple[float, HostSnapshot] | None = None
+_cache_generation = 0
 _LOGGED_MISSING: set[str] = set()
 
 
@@ -71,8 +72,9 @@ class HostSnapshot:
 
 
 def reset_probe_cache() -> None:
-    """Test helper — drop the in-process snapshot cache."""
-    global _CACHE
+    """Discard cached and outstanding observations across a residency change."""
+    global _CACHE, _cache_generation
+    _cache_generation += 1
     _CACHE = None
 
 
@@ -391,6 +393,7 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
     if not bool(getattr(settings, "local_accel_enabled", False)):
         return _disabled_snapshot()
 
+    generation = _cache_generation
     now = time.time()
     if not force and _CACHE is not None:
         cached_at, snap = _CACHE
@@ -414,6 +417,12 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
         ollama_models=models,
         degraded=gpu_deg + ram_deg + ollama_deg,
     )
+    if generation != _cache_generation:
+        # A residency transition overlapped this probe. Its model list is obsolete.
+        snap.ollama_models = []
+        snap.ollama_ok = False
+        snap.degraded.append("residency_changed")
+        return snap
     _CACHE = (now, snap)
     _publish_metrics(snap)
     return snap

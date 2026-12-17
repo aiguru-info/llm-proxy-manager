@@ -12,7 +12,7 @@ class SwapPolicy:
     def __init__(self):
         self.resident: str | None = None
         self.last_loaded: str | None = None
-        self.loaded_at: float | None = None
+        self.dwell_from: float | None = None
         self.unloaded_at: float | None = None
         self.swaps: deque[float] = deque()
         self.affinities: OrderedDict[tuple[str, bytes], tuple[str, float]] = OrderedDict()
@@ -26,7 +26,7 @@ class SwapPolicy:
         if self.resident is not None:
             self.unloaded_at = now
         if model is not None:
-            self.loaded_at = now
+            self.dwell_from = now
             if self.last_loaded is not None and self.last_loaded != model:
                 from app.observability.prometheus import LOCAL_MODEL_SWAPS_TOTAL
 
@@ -48,14 +48,18 @@ class SwapPolicy:
         waits = [0.0]
         if len(self.swaps) >= settings.local_accel_max_swaps_per_hour:
             waits.append(self.swaps[0] + 3600 - now)
-        if not allow_cold and self.resident and self.loaded_at is not None:
-            waits.append(self.loaded_at + settings.local_accel_dwell_sec - now)
+        if not allow_cold and self.resident and self.dwell_from is not None:
+            waits.append(self.dwell_from + settings.local_accel_dwell_sec - now)
         if self.unloaded_at is not None:
             waits.append(self.unloaded_at + settings.local_accel_cooldown_sec - now)
         affinity = self.affinities.get(key) if key else None
         if affinity and affinity[0] == self.resident:
             waits.append(affinity[1] - now)
         return ceil(max(waits))
+
+    def completed(self, model: str, now: float) -> None:
+        if self.resident == model_tag(model):
+            self.dwell_from = now
 
     def remember(self, model: str, key: tuple[str, bytes] | None, now: float) -> None:
         if key is None or self.resident != model_tag(model):
