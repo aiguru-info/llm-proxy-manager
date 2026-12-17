@@ -8,6 +8,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.admin import AdminUser, require_admin
+from app.cluster.transport import peer_http_options
 from app.models.database import get_db
 from app.models.db import ActivityLog
 from app.monitoring.activity import get_recent, subscribe, unsubscribe
@@ -319,7 +320,7 @@ async def metrics_summary_by_node(
     import httpx
 
     from app.cluster.auth import sign_payload
-    from app.cluster.manager import _parse_peers
+    from app.cluster.manager import configured_peer_nodes as _parse_peers
 
     peers = _parse_peers()
     if not peers:
@@ -346,38 +347,39 @@ async def metrics_summary_by_node(
     }
     # Skip our own URL if it happens to be listed (defensive).
     own_id = _settings.cluster_node_id or ""
-    async with httpx.AsyncClient(timeout=8.0, verify=False) as client:
-        for peer in peers:
-            if peer.id == own_id:
-                continue
-            url = f"{peer.url.rstrip('/')}/cluster/local-metrics"
-            try:
+    for peer in peers:
+        if peer.id == own_id:
+            continue
+        url = f"{peer.url.rstrip('/')}/cluster/local-metrics"
+        try:
+            async with httpx.AsyncClient(timeout=8.0, **peer_http_options(peer)) as client:
                 r = await client.get(url, headers=headers, params={"hours": hours})
-                if r.status_code != 200:
-                    nodes.append(
-                        {
-                            "node_id": peer.id,
-                            "ok": False,
-                            "error": f"HTTP {r.status_code}",
-                        }
-                    )
-                    continue
-                data = r.json()
-                nodes.append(
-                    {
-                        "node_id": data.get("node_id") or peer.id,
-                        "ok": True,
-                        "providers": data.get("providers", []),
-                    }
-                )
-            except Exception as e:
+            if r.status_code != 200:
                 nodes.append(
                     {
                         "node_id": peer.id,
                         "ok": False,
-                        "error": f"{type(e).__name__}: {e}"[:120],
+                        "error": f"HTTP {r.status_code}",
                     }
                 )
+                continue
+            data = r.json()
+            nodes.append(
+                {
+                    "node_id": data.get("node_id") or peer.id,
+                    "ok": True,
+                    "providers": data.get("providers", []),
+                }
+            )
+        except Exception as e:
+            nodes.append(
+                {
+                    "node_id": peer.id,
+                    "ok": False,
+                    "error": f"{type(e).__name__}: {e}"[:120],
+                }
+            )
+
     return {"hours": hours, "nodes": nodes}
 
 

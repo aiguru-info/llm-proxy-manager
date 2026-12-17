@@ -60,6 +60,8 @@ class ClusterPeer(Base):
     id = Column(String(64), primary_key=True)
     url = Column(String(512), nullable=False)
     name = Column(String(128), nullable=True)
+    # Local opt-in, bound to one peer URL and never replicated.
+    legacy_transport_url = Column(String(512), nullable=True)
     added_at = Column(DateTime, nullable=True)
     removed_at = Column(DateTime, nullable=True)
     last_user_edit_at = Column(Float, nullable=True)
