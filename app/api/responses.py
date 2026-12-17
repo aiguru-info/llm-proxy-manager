@@ -17,14 +17,6 @@ Strategy: don't duplicate the 800-LOC chat_completions handler. Instead:
 
 Limitations (intentional, documented):
 
-- **Streaming** is NOT translated — Responses SSE has a different event
-  schema (`response.created`, `response.output_text.delta`, etc.) than
-  ChatCompletions. If a Responses caller sets ``stream=true`` we return
-  HTTP 501 with a clear ``X-Compliance-Note`` pointing them to
-  ``/v1/chat/completions`` for streaming until v5.1+ implements the
-  full SSE translation. The Hub team's migration plan retires
-  ``/v1/responses`` entirely when bots flip to OpenCode, so this is
-  unlikely to bite.
 - ``previous_response_id`` / ``store`` / ``metadata`` / ``include`` —
   these are stateful Responses features (server-side state machine).
   We don't store responses; these fields are silently dropped and the
@@ -54,10 +46,11 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request as StarletteRequest
 
+from app.api._responses_stream import responses_stream
 from app.models.database import get_db
 from app.utils.disconnect_watchdog import watch_for_disconnect
 
@@ -173,6 +166,19 @@ def _translate_request(body: dict[str, Any]) -> dict[str, Any]:
     ]:
         if src in body and body[src] is not None:
             out[dst] = body[src]
+
+    if out.get("stream") is True:
+        out["stream_options"] = {"include_usage": True}
+    if isinstance(out.get("tools"), list):
+        out["tools"] = [
+            {"type": "function", "function": {k: v for k, v in tool.items() if k != "type"}}
+            if isinstance(tool, dict) and tool.get("type") == "function" and "name" in tool
+            else tool
+            for tool in out["tools"]
+        ]
+    choice = out.get("tool_choice")
+    if isinstance(choice, dict) and choice.get("type") == "function" and "name" in choice:
+        out["tool_choice"] = {"type": "function", "function": {"name": choice["name"]}}
 
     # reasoning.effort → reasoning_effort
     reasoning = body.get("reasoning")
@@ -305,7 +311,7 @@ async def responses(
     """Translate OpenAI Responses-shape → ChatCompletions, dispatch through
     the existing handler, translate back.
 
-    Streaming intentionally not supported in v5.0.x (see module docstring).
+    Streamed results use the Responses SSE event vocabulary.
     """
     try:
         raw_body = await request.json()
@@ -313,23 +319,6 @@ async def responses(
         raise HTTPException(400, "Invalid JSON body")
     if not isinstance(raw_body, dict):
         raise HTTPException(400, "Responses body must be a JSON object")
-
-    if raw_body.get("stream"):
-        raise HTTPException(
-            status_code=501,
-            detail={
-                "error": {
-                    "type": "not_implemented",
-                    "message": (
-                        "/v1/responses streaming is not yet supported by this proxy. "
-                        "Use /v1/chat/completions with stream=true, or call /v1/responses "
-                        "with stream=false. Streaming Responses SSE translation is on the "
-                        "v5.1 roadmap."
-                    ),
-                }
-            },
-            headers={"X-Compliance-Note": "responses-streaming-not-implemented"},
-        )
 
     cc_body = _translate_request(raw_body)
     proxied_request = _BodyOverrideRequest(request, cc_body)
@@ -357,6 +346,11 @@ async def responses(
         x_conversation_id=x_conversation_id,
         x_memory_tag=x_memory_tag,
     )
+
+    if isinstance(cc_response, StreamingResponse) and cc_response.status_code == 200:
+        return responses_stream(cc_response, cc_body.get("model", ""))
+    if isinstance(cc_response, JSONResponse) and cc_response.status_code >= 400:
+        return cc_response
 
     # Preserve compliance + budget headers from the chat_completions response
     if isinstance(cc_response, JSONResponse):
