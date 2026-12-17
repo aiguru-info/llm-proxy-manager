@@ -78,6 +78,7 @@ def evaluate(req: AdmissionRequest, snap: HostSnapshot | None = None) -> Decisio
 class RequestSlot:
     key_id: str | None = None
     active: bool = True
+    prefers_async: bool = False
     conversation: bytes | None = None
 
 
@@ -90,8 +91,11 @@ def local_requests_in_flight() -> int:
 
 
 @contextmanager
-def request_slot(conversation: bytes | None = None):
-    slot = RequestSlot(conversation=hashlib.sha256(conversation).digest() if conversation else None)
+def request_slot(conversation: bytes | None = None, *, prefers_async: bool = False):
+    slot = RequestSlot(
+        prefers_async=prefers_async,
+        conversation=hashlib.sha256(conversation).digest() if conversation else None,
+    )
     token = _slot.set(slot)
     try:
         yield
@@ -118,7 +122,8 @@ class AcceleratorRequestScope:
         if get_route_path(scope) not in {"/v1/messages", "/v1/chat/completions", "/v1/responses"}:
             return await self.app(scope, receive, send)
         conversation = dict(scope.get("headers", ())).get(b"x-conversation-id")
-        with request_slot(conversation):
+        prefers_async = dict(scope.get("headers", ())).get(b"x-llmp-async") == b"allow"
+        with request_slot(conversation, prefers_async=prefers_async):
             return await self.app(scope, receive, send)
 
 
@@ -141,15 +146,42 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
     )
     snap = await collect_snapshot()
     decision = evaluate(req, snap)
-    if isinstance(decision, ResourceUnavailable):
-        raise decision
     if slot.key_id is not None or not slot.active:
+        if isinstance(decision, ResourceUnavailable):
+            raise decision
         return
     key_id = api_key_id or "anonymous"
-    if _in_flight.total() >= settings.local_accel_max_in_flight:
-        if _in_flight[key_id]:
-            raise resource_unavailable("queue_full", "Caller already occupies local capacity.")
-        raise resource_unavailable("accelerator_busy", "Local accelerator is at capacity.")
+    if (
+        not isinstance(decision, ResourceUnavailable)
+        and _in_flight.total() >= settings.local_accel_max_in_flight
+    ):
+        decision = (
+            resource_unavailable("queue_full", "Caller already occupies local capacity.")
+            if _in_flight[key_id]
+            else resource_unavailable("accelerator_busy", "Local accelerator is at capacity.")
+        )
+    if slot.prefers_async and settings.local_accel_async_enabled and not req.requires_warm:
+        eta_ms = sizes.cold_load_ms if sizes else None
+        cold = all(model_tag(row.name) != model_tag(model) for row in snap.ollama_models)
+        long_load = (
+            cold and eta_ms is not None and eta_ms > settings.local_accel_sync_wait_max_sec * 1000
+        )
+        if long_load and not isinstance(decision, ResourceUnavailable):
+            decision = resource_unavailable(
+                "model_loading",
+                "Requested model requires a cold load.",
+                retry_after_sec=(eta_ms + 999) // 1000,
+            )
+        if isinstance(decision, ResourceUnavailable) and decision.code in {
+            "model_loading",
+            "accelerator_busy",
+            "queue_full",
+        }:
+            decision.provider_id = provider.id
+            decision.requested_model = model
+            decision.endpoint = provider.base_url.rstrip("/")
+    if isinstance(decision, ResourceUnavailable):
+        raise decision
     if settings.local_accel_hysteresis_enabled:
         now = time.monotonic()
         key = (key_id, slot.conversation) if slot.conversation and api_key_id else None

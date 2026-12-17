@@ -98,7 +98,9 @@ async def replicate(run: Run, *, terminal: bool = False) -> None:
     transitions, fires immediately with a 2s peer-ack window. Background
     retry on failure (kept minimal — 3 attempts at 5/15/45s).
     """
-    if not settings.cluster_enabled:
+    from app.runs.local_accelerator import is_local_run
+
+    if not settings.cluster_enabled or is_local_run(run):
         return
     snapshot = _serialise_run(run)
 

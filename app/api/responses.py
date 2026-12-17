@@ -360,6 +360,8 @@ async def responses(
 
     # Preserve compliance + budget headers from the chat_completions response
     if isinstance(cc_response, JSONResponse):
+        if cc_response.status_code == 202:
+            return cc_response
         cc_json = _json.loads(cc_response.body)
         translated = _translate_response(cc_json)
         out_headers = dict(cc_response.headers)

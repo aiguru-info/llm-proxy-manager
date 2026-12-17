@@ -405,6 +405,10 @@ async def cancel_run(
     if transition.status is RunStatus.CANCELLED and not was_already_cancelled:
         await _emit_event(db, run.id, "cancelled", {})
     await db.commit()
+    from app.runs.local_accelerator import cancel, is_local_run
+
+    if is_local_run(run) and run.status == RunStatus.CANCELLED.value:
+        cancel(run.id)
     # R2: wake the worker so it sees the cancel and exits its idle wait.
     run_worker.wake(run.id)
     return JSONResponse(_serialize_run(run))
@@ -577,6 +581,9 @@ async def get_events(
         # broker loop.
         _run_id_captured = run.id
         _run_status_captured = run.status
+        from app.runs.local_accelerator import is_local_run
+
+        _local_loading = is_local_run(run)
 
         async def gen():
             """R4: SSE consumer goes through the in-memory broker.
@@ -622,12 +629,12 @@ async def get_events(
                 async for ev in event_bus.stream_events(
                     _run_id_captured,
                     last_event_id=last_seen,
-                    keepalive_sec=15.0,
+                    keepalive_sec=5.0 if _local_loading else 15.0,
                 ):
                     if await request.is_disconnected():
                         return
                     if ev.kind == "__keepalive__":
-                        yield b": keepalive\n\n"
+                        yield b": llmp-loading\n\n" if _local_loading else b": keepalive\n\n"
                         continue
                     yield (
                         f"event: {ev.kind}\n"
@@ -691,6 +698,10 @@ async def adopt_run(
     if run.api_key_id != key_record.id:
         raise HTTPException(403, "run is owned by a different api key")
 
+    from app.runs.local_accelerator import is_local_run
+
+    if is_local_run(run):
+        raise HTTPException(409, "local accelerator runs belong to their original node")
     self_id = settings.cluster_node_id or "local"
     if run.owner_node_id == self_id:
         # Already ours — return state, idempotent.

@@ -761,6 +761,10 @@ async def _drive(run_id: str) -> None:
                 _cleanup()
                 return
 
+            from app.runs.local_accelerator import is_local_run
+
+            if is_local_run(run):
+                return
             ctx = _ctx_from_row(run)
 
             # Deadline check at every iteration boundary
@@ -829,6 +833,9 @@ async def recover_orphans() -> int:
     timeline can render the boundary."""
     node_id = settings.cluster_node_id or "local"
     async with AsyncSessionLocal() as db:
+        from app.runs.local_accelerator import recover
+
+        await recover(db, node_id)
         res = await db.execute(
             select(Run).where(
                 Run.owner_node_id == node_id,
