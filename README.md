@@ -92,7 +92,8 @@ sudo docker compose up -d --force-recreate --no-deps llm-proxy2
 | POST   | `/v1/chat/completions`      | OpenAI-format completions (streaming + non-streaming) |
 | POST   | `/v1/embeddings`            | OpenAI-format embeddings (v3.0.23+) |
 | GET    | `/v1/models`                | OpenAI-shape model list (with `kind` tag — chat/embedding/image/audio, v3.0.23+) |
-| GET    | `/health`                   | Public health probe (no auth) |
+| GET    | `/health`                   | Public status, version and provider counts |
+| GET    | `/cluster/health`           | Live diagnostics with a dashboard administrator session |
 | GET    | `/metrics`                  | Prometheus metrics |
 | GET    | `/lmrh.md`                  | LMRH 1.1 spec (public, served from `docs/draft-blagbrough-lmrh-00.md`) |
 | GET    | `/lmrh/registry`            | Public list of built-in + runtime-registered LMRH dims (v3.0.25+) |
