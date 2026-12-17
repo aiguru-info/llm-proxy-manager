@@ -9,7 +9,7 @@ import pytest
 
 from app.api import _response_hook_runner as hooks
 from app.config import settings
-from app.models.db import Provider
+from app.models.db import ModelAlias, Provider
 from app.routing.lmrh import parse_hint
 from app.routing.local_egress import LocalEgress, local_egress, requested_local_egress
 from app.routing.router import select_provider
@@ -213,3 +213,20 @@ async def test_normal_request_still_uses_optional_services_after_private_refusal
     classifier.assert_awaited_once()
     external_hook.assert_awaited_once()
     dispatch.assert_awaited_once()
+
+
+async def test_database_alias_over_logical_name_reserves_batch_before_classification(
+    gateway, monkeypatch
+):
+    client, db, local = gateway
+    db.add(ModelAlias(alias="coordinator-code", model_id=MODEL, provider_id=local.id))
+    await db.commit()
+    monkeypatch.setattr(settings, "task_auto_detect_enabled", True)
+    classifier = AsyncMock(return_value=None)
+    monkeypatch.setattr("app.routing.classifier.classify", classifier)
+    response = await client.post(
+        "/v1/chat/completions",
+        json={"model": "coordinator-code", "messages": [{"role": "user", "content": "private"}]},
+    )
+    assert response.status_code == 503
+    classifier.assert_not_awaited()
