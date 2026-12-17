@@ -663,3 +663,84 @@ def test_linux_baseexception_releases_flock_and_retains_partial_staging(linux_fi
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     finally:
         os.close(descriptor)
+
+
+def test_seed_round_trip_does_not_change_auxiliary_history(linux_files):
+    from test_network_lab_seed_state import history as seed_history
+
+    f = linux_files
+    original = save(f)
+    opts = {"lab_binding": f.binding}
+    retained = None
+    for state in seed_history():
+        result = store.save_seed(f.ctx, state=state, expected=retained, **opts)
+        assert result["state"] == state
+        assert result["receipt"]["execution_admission"] is False
+        assert result["receipt"]["schema"] != original["receipt"]["schema"]
+        restored = store.load_seed(f.ctx, **opts)
+        assert restored["state"] == state
+        retained = restored["receipt"]
+    assert store.load(f.ctx, **opts)["state"] == original["state"]
+
+
+def test_seed_refuses_skip_stale_and_cross_schema_receipts(linux_files):
+    from test_network_lab_seed_state import history as seed_history
+
+    f = linux_files
+    opts = {"lab_binding": f.binding}
+    a, b, c = seed_history()[:3]
+    with pytest.raises(store.LabAuxiliaryStoreError):
+        store.save_seed(f.ctx, state=b, **opts)
+    first = store.save_seed(f.ctx, state=a, **opts)["receipt"]
+    for state, receipt in (
+        (c, first),
+        (a, first),
+        (b, {**first, "schema": store.RECEIPT_SCHEMA}),
+        (b, {**first, "execution_admission": True}),
+        (b, {**first, "context_sha256": "0" * 64}),
+    ):
+        with pytest.raises(store.LabAuxiliaryStoreError):
+            store.save_seed(f.ctx, state=state, expected=receipt, **opts)
+    store.save_seed(f.ctx, state=b, expected=first, **opts)
+    with pytest.raises(store.LabAuxiliaryStoreError):
+        store.save_seed(f.ctx, state=c, expected=first, **opts)
+    assert store.load_seed(f.ctx, **opts)["state"] == b
+
+
+def test_seed_shares_writer_lock_and_retains_interrupted_staging(linux_files, monkeypatch):
+    from test_network_lab_seed_state import initial as seed_initial
+
+    f = linux_files
+    ctx, binding = store._bind(f.ctx, f.binding)
+    with store._Scope(f.ctx, f.binding, ctx, binding):
+        with pytest.raises(store.LabAuxiliaryStoreError, match="busy"):
+            store.save_seed(f.ctx, lab_binding=f.binding, state=seed_initial())
+    monkeypatch.setattr(f.proxy, "write", lambda *_: 0)
+    with pytest.raises(store.LabAuxiliaryStoreError):
+        store.save_seed(f.ctx, lab_binding=f.binding, state=seed_initial())
+    pending = f.root / store.PENDING
+    assert pending.exists()
+    with pytest.raises(store.LabAuxiliaryStoreError):
+        save(f)
+    assert pending.exists()
+
+
+def test_seed_unacknowledged_publish_retains_file_without_retry(linux_files, monkeypatch):
+    from test_network_lab_seed_state import initial as seed_initial
+
+    f = linux_files
+    calls = []
+    rename = store._rename_noreplace
+
+    def ambiguous(directory, destination):
+        calls.append(destination)
+        rename(directory, destination)
+        raise OSError("simulated interruption")
+
+    monkeypatch.setattr(store, "_rename_noreplace", ambiguous)
+    with pytest.raises(store.LabAuxiliaryCommitUncertain):
+        store.save_seed(f.ctx, lab_binding=f.binding, state=seed_initial())
+    assert len(calls) == 1
+    readback = store.load_seed(f.ctx, lab_binding=f.binding)
+    assert readback["state"] == seed_initial()
+    assert readback["receipt"]["completed_steps"] == ["bounded_readback"]

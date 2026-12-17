@@ -1121,14 +1121,27 @@ exactly one appended event and preserves all earlier preparation and reports.
 Standalone validation checks a historical supplied record only; neither mode
 proves durable intent-before-effect ordering, live ownership or acceptance.
 
-The implementation accepts bounded, duplicate-rejecting JSON and returns detached
-results. Admission and compatibility remain false. Tests use synthetic in-memory
-histories only. No helper, named volume, retained journal or live observer is
-created or exercised. Durable storage for this schema, attributable resource
-creation, actual image/runtime inspection and continuous daemon/backing identity
-remain unfinished. The future exact lab-only retained-helper allowance needs a
-separate runtime integration; stopped status is not permission to exempt a
-consumer. Auxiliary v1/store and production exclusivity remain unchanged.
+The implementation accepts bounded, duplicate-rejecting JSON and returns
+detached results. Admission and compatibility remain false.
+
+### Retaining a seed history in the lab
+
+After validating the lab binding, use `save_seed` and `load_seed` in
+`network_lab_auxiliary_store`. These operations use a separate fixed seed
+file and receipt schema. They share the preprovisioned auxiliary lock and
+pending file. An interrupted write blocks both histories until reconciliation.
+Initial publication requires the empty plan and never replaces an existing
+file. Subsequent writes require a matching receipt and exactly one event
+appended to the actual stored predecessor. Keep both files on any ambiguous
+outcome. A successful cold read verifies contents only. It cannot confirm a
+prior write completed or authorize an external action.
+
+Tests use synthetic records in temporary directories with simulated mount
+and ownership information. They exercise the Linux filesystem calls without
+creating helpers, named volumes or live observers. Physical durability,
+resource attribution, image and runtime inspection, and daemon and backing
+directory continuity still require a separate rehearsal. The auxiliary v1
+schema and production exclusivity rules are unchanged.
 
 The complete lifecycle harness, disconnected VM/console and operator scope,
 physical/material/runtime admission, global release/lint, H7/W16, independent

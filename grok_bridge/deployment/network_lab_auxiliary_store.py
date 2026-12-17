@@ -22,9 +22,12 @@ import hashlib
 import os
 import stat
 import sys
+from collections.abc import Callable
+from typing import NamedTuple
 
 import network_lab_auxiliary_state as auxiliary
 import network_lab_capacity as capacity
+import network_lab_seed_state as seeds
 import network_lab_storage as storage
 
 JOURNAL = "auxiliary-state.lab.private.json"
@@ -40,6 +43,20 @@ _SAVE_STEPS = [
     "publication_directory_fsync",
     "final_readback",
 ]
+
+
+class _Journal(NamedTuple):
+    leaf: str
+    schema: str
+    validate: Callable
+
+
+# The two fixed histories share the existing private lock and pending slot.
+# Any interrupted staging blocks both histories until separately reconciled.
+_AUX = _Journal(JOURNAL, RECEIPT_SCHEMA, auxiliary.validate_state)
+_SEED = _Journal(
+    "seed-state.lab.private.json", "grok-network-lab-seed-file-receipt-v1", seeds.validate_state
+)
 
 
 class LabAuxiliaryStoreError(RuntimeError):
@@ -100,7 +117,7 @@ def _bind(context, binding):
     return ctx, detached
 
 
-def _expected(value, ctx, transaction):
+def _expected(value, ctx, transaction, journal):
     if value is None:
         return None
     receipt = auxiliary._snapshot(value)
@@ -124,7 +141,7 @@ def _expected(value, ctx, transaction):
     )
     operation = receipt["operation"]
     _require(
-        receipt["schema"] == RECEIPT_SCHEMA
+        receipt["schema"] == journal.schema
         and receipt["scope"] == "file_consistency_only"
         and receipt["context_sha256"] == ctx.digest()
         and receipt["transaction_id"] == transaction
@@ -270,11 +287,11 @@ class _Scope:
         self.close()
 
 
-def _receipt(ctx, state, data, info, operation):
+def _receipt(ctx, state, data, info, operation, journal=_AUX):
     return {
         "state": copy.deepcopy(state),
         "receipt": {
-            "schema": RECEIPT_SCHEMA,
+            "schema": journal.schema,
             "scope": "file_consistency_only",
             "context_sha256": ctx.digest(),
             "transaction_id": state["transaction_id"],
@@ -298,7 +315,7 @@ def _matches(receipt, state, data, info):
     )
 
 
-def _rename_noreplace(directory):
+def _rename_noreplace(directory, destination=JOURNAL):
     """Use the libc Linux interface; missing/unsupported support never falls back."""
     library = ctypes.CDLL(None, use_errno=True)
     function = library.renameat2
@@ -310,21 +327,30 @@ def _rename_noreplace(directory):
         ctypes.c_uint,
     ]
     function.restype = ctypes.c_int
-    result = function(directory, PENDING.encode("ascii"), directory, JOURNAL.encode("ascii"), 1)
+    result = function(directory, PENDING.encode("ascii"), directory, destination.encode("ascii"), 1)
     if result != 0:
         raise OSError(ctypes.get_errno(), "Auxiliary no-clobber publication failed")
 
 
 def load(context, *, lab_binding):
+    return _load(context, lab_binding, _AUX)
+
+
+def load_seed(context, *, lab_binding):
+    """Verify a retained seed history without granting execution authority."""
+    return _load(context, lab_binding, _SEED)
+
+
+def _load(context, lab_binding, journal):
     """Read historical consistency only; no previous fsync/continuity acknowledgment."""
     try:
         ctx, binding = _bind(context, lab_binding)
         with _Scope(context, lab_binding, ctx, binding) as scope:
-            data, info = scope.read(JOURNAL)
-            state = auxiliary.validate_state(ctx, lab_binding=binding, state=data)
+            data, info = scope.read(journal.leaf)
+            state = journal.validate(ctx, lab_binding=binding, state=data)
             scope.guard()
             scope.absent(PENDING)
-            return _receipt(ctx, state, data, info, "load")
+            return _receipt(ctx, state, data, info, "load", journal)
     except LabAuxiliaryStoreError:
         raise
     except Exception:  # noqa: BLE001 -- filesystem/record diagnostics may contain private values.
@@ -332,6 +358,15 @@ def load(context, *, lab_binding):
 
 
 def save(context, *, lab_binding, state, expected=None):
+    return _save(context, lab_binding, state, expected, _AUX)
+
+
+def save_seed(context, *, lab_binding, state, expected=None):
+    """Retain a planned seed record or a single verified successor."""
+    return _save(context, lab_binding, state, expected, _SEED)
+
+
+def _save(context, lab_binding, state, expected, journal):
     """Publish one planned initial state or one appended event; never mutate inputs.
 
     A supplied receipt is a consistency condition, not a capability. No advanced
@@ -341,8 +376,8 @@ def save(context, *, lab_binding, state, expected=None):
     publication_attempted = False
     try:
         ctx, binding = _bind(context, lab_binding)
-        desired = auxiliary.validate_state(ctx, lab_binding=binding, state=state)
-        prior = _expected(expected, ctx, desired["transaction_id"])
+        desired = journal.validate(ctx, lab_binding=binding, state=state)
+        prior = _expected(expected, ctx, desired["transaction_id"], journal)
         if prior is None:
             _require(
                 not desired["events"] and desired["predecessor_sha256"] is None,
@@ -354,7 +389,9 @@ def save(context, *, lab_binding, state, expected=None):
         def inputs_guard():
             _require(
                 capacity._exact(auxiliary._snapshot(state), desired)
-                and capacity._exact(_expected(expected, ctx, desired["transaction_id"]), prior),
+                and capacity._exact(
+                    _expected(expected, ctx, desired["transaction_id"], journal), prior
+                ),
                 "Auxiliary store caller inputs changed",
             )
 
@@ -362,12 +399,12 @@ def save(context, *, lab_binding, state, expected=None):
         with _Scope(context, lab_binding, ctx, binding) as scope:
             previous = previous_info = None
             if prior is None:
-                scope.absent(JOURNAL)
+                scope.absent(journal.leaf)
             else:
-                previous, previous_info = scope.read(JOURNAL)
-                old = auxiliary.validate_state(ctx, lab_binding=binding, state=previous)
+                previous, previous_info = scope.read(journal.leaf)
+                old = journal.validate(ctx, lab_binding=binding, state=previous)
                 _matches(prior, old, previous, previous_info)
-                auxiliary.validate_state(ctx, lab_binding=binding, state=desired, previous=old)
+                journal.validate(ctx, lab_binding=binding, state=desired, previous=old)
             inputs_guard()
             scope.guard()
             scope.absent(PENDING)
@@ -401,9 +438,9 @@ def save(context, *, lab_binding, state, expected=None):
             scope.guard()
             inputs_guard()
             if prior is None:
-                scope.absent(JOURNAL)
+                scope.absent(journal.leaf)
             else:
-                current, current_info = scope.read(JOURNAL)
+                current, current_info = scope.read(journal.leaf)
                 _require(
                     current == previous and _identity(current_info) == _identity(previous_info),
                     "Auxiliary current file changed before publication",
@@ -417,22 +454,27 @@ def save(context, *, lab_binding, state, expected=None):
             inputs_guard()
             publication_attempted = True
             if prior is None:
-                _rename_noreplace(scope.chain.fd)
+                if journal is _AUX:
+                    _rename_noreplace(scope.chain.fd)
+                else:
+                    _rename_noreplace(scope.chain.fd, journal.leaf)
             else:
-                os.replace(PENDING, JOURNAL, src_dir_fd=scope.chain.fd, dst_dir_fd=scope.chain.fd)
+                os.replace(
+                    PENDING, journal.leaf, src_dir_fd=scope.chain.fd, dst_dir_fd=scope.chain.fd
+                )
             os.fsync(scope.chain.fd)
-            final, final_info = scope.read(JOURNAL)
+            final, final_info = scope.read(journal.leaf)
             # Rename may change ctime. All other recorded identity/content fields
             # must still describe the exact staged inode; final receipts bind ctime.
             _require(
                 final == data and _identity(final_info)[:-1] == _identity(staged_info)[:-1],
                 "Auxiliary published file changed before acknowledgment",
             )
-            auxiliary.validate_state(ctx, lab_binding=binding, state=final)
+            journal.validate(ctx, lab_binding=binding, state=final)
             scope.guard()
             scope.absent(PENDING)
             inputs_guard()
-            return _receipt(ctx, desired, final, final_info, "save")
+            return _receipt(ctx, desired, final, final_info, "save", journal)
     except Exception as error:  # noqa: BLE001 -- callers must never receive raw OS/record errors.
         if publication_attempted:
             raise LabAuxiliaryCommitUncertain(
