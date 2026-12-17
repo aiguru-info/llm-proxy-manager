@@ -120,7 +120,7 @@ def test_required_peer_https_is_local_to_the_selected_peer(page):
                     r.request.method == "PUT" and r.url == f"{peer_api}/{peer_ids[0]}/transport"
                 )
             ) as saved:
-                selected.set_checked(required)
+                selected.click()
             assert saved.value.ok
             assert saved.value.json()["allow_legacy_transport"] is (not required)
             page.reload()
