@@ -70,8 +70,8 @@ all roots needed by other HTTPX clients in the same container. Check both
 persisted peers and environment seeds. A certificate mismatch makes the
 peer unavailable until the address and configured trust agree. Prefer a
 certificate-matching DNS name routed to the private interface. Settings →
-Cluster Peers provides an optional legacy transport checkbox for each
-outgoing connection. Enabling it skips HTTPS certificate verification or
+Cluster Peers provides a “Require verified HTTPS” checkbox for each
+outgoing connection. Clearing it skips HTTPS certificate verification or
 permits plaintext HTTP on that specific URL, exposing replicated credentials
 to interception. New, migrated, and replicated peers default to verified HTTPS.
 The exception stays local and clears when a peer URL changes or is removed.

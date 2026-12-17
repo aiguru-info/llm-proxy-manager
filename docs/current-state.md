@@ -2,7 +2,7 @@
 
 The gateway release in service is 5.22.70. The 5.22.72 candidate adds streamed Responses, session and key policy fixes, explicit first-install admin provisioning, and per-peer transport settings. Newly installed instances use `python -m app.auth.bootstrap` inside the container after the schema is initialized. Existing users keep their accounts. A stored change to an account, including its email, invalidates earlier sessions.
 
-In Cluster Peers, leave legacy transport off for connections with a trusted HTTPS certificate. Configure the certificate's DNS name as the peer URL. Private deployments can map that name to the private address in the gateway container. For older external software, allow legacy transport only on its own outgoing peer entry. An address change clears the exception. See [cluster tests and compatibility](testing.md).
+In Cluster Peers, leave “Require verified HTTPS” checked for connections with a trusted certificate. Configure the certificate's DNS name as the peer URL. Private deployments can map that name to the private address in the gateway container. For older external software, clear the checkbox only on its own outgoing peer entry. An address change clears the exception. See [cluster tests and compatibility](testing.md).
 
 # Local coding model (5.22.71 candidate, undeployed)
 
