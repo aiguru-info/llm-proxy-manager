@@ -325,7 +325,12 @@ def _ram_via_windows() -> tuple[int, int, int | None, int | None] | None:
 
 def _probe_ram() -> tuple[int | None, int | None, int | None, int | None, list[str]]:
     degraded: list[str] = []
-    for fn in (_ram_via_psutil, _ram_via_windows, _ram_via_proc_meminfo):
+    probes = [_ram_via_psutil]
+    if sys.platform == "win32":
+        probes.append(_ram_via_windows)
+    elif sys.platform.startswith("linux"):
+        probes.append(_ram_via_proc_meminfo)
+    for fn in probes:
         got = fn()
         if got:
             return (*got, degraded)

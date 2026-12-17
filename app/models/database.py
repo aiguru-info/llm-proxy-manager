@@ -1,11 +1,13 @@
 import logging
+import sys
 import time
 import traceback
+from pathlib import Path
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.config import settings
+from app.config import default_database_url, settings
 
 # v3.2.11: auto-bump Provider.last_user_edit_at on user-meaningful column
 # changes. Side-effect import — registers a SQLAlchemy event listener.
@@ -268,6 +270,9 @@ if settings.db_pool_trace:
 
 
 async def init_db():
+    if sys.platform == "win32" and settings.database_url == default_database_url():
+        Path(engine.url.database).parent.mkdir(exist_ok=True)
+
     # v5.20.4 — import the ModelPricingEntry ORM class so
     # Base.metadata.create_all sees the new table.
     #

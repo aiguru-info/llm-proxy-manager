@@ -1,0 +1,30 @@
+name: Windows local accelerator
+on:
+  pull_request:
+    paths:
+      - 'app/resources/**'
+      - 'app/config.py'
+      - 'app/routing/litellm_binding.py'
+      - 'app/routing/aliases.py'
+      - 'tests/unit/test_local_accelerator_probe.py'
+      - 'tests/unit/test_local_provider_defaults.py'
+      - '.github/workflows/windows-accelerator.yml'
+      - 'requirements*.txt'
+
+permissions:
+  contents: read
+
+jobs:
+  probe-and-binding:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pytest -q tests/unit/test_local_accelerator_probe.py tests/unit/test_local_provider_defaults.py

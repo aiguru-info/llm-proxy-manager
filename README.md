@@ -67,6 +67,14 @@ volumes:
   gateway-logs:
 ```
 
+Native Windows accelerator testing uses Python 3.13. From the repository
+directory, install `requirements-dev.txt` and run
+`python -m uvicorn app.main:app --host 127.0.0.1 --port 3000`.
+The default SQLite file is `%USERPROFILE%/.llm-proxy/llmproxy.db`.
+Set `DATABASE_URL` to use another existing directory. Set
+`LOCAL_ACCEL_ENABLED=true` to enable read-only telemetry for the configured
+Ollama backend.
+
 The image provides its own non-root runtime account. Docker initializes fresh named
 volumes from the image directories. Restored volumes must be writable by the image's
 numeric UID/GID. The default data store is SQLite on the data volume. Standard proxy

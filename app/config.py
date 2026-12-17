@@ -1,5 +1,15 @@
+import sys
+from pathlib import Path
+
 from pydantic import Field, HttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def default_database_url() -> str:
+    if sys.platform == "win32":
+        database = Path.home() / ".llm-proxy" / "llmproxy.db"
+        return f"sqlite+aiosqlite:///{database.as_posix()}"
+    return "sqlite+aiosqlite:////app/data/llmproxy.db"
 
 
 class Settings(BaseSettings):
@@ -11,7 +21,7 @@ class Settings(BaseSettings):
     secret_key: str = Field("change-me-in-production", alias="SECRET_KEY")
 
     # Database
-    database_url: str = Field("sqlite+aiosqlite:////app/data/llmproxy.db", alias="DATABASE_URL")
+    database_url: str = Field(default_factory=default_database_url, alias="DATABASE_URL")
 
     # v3.10.2 (ARCH-A) — DB connection-pool checkout tracer. When True,
     # every pool checkout records an acquisition stack; the trace is
