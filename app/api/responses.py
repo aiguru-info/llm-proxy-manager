@@ -50,7 +50,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request as StarletteRequest
 
-from app.api._responses_stream import responses_stream
+from app.api._responses_stream import response_tool_settings, response_usage, responses_stream
+from app.compliance import wants_sse_prelude
 from app.models.database import get_db
 from app.utils.disconnect_watchdog import watch_for_disconnect
 
@@ -188,7 +189,7 @@ def _translate_request(body: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _translate_response(cc_response: dict[str, Any]) -> dict[str, Any]:
+def _translate_response(cc_response: dict[str, Any], request: dict | None = None) -> dict[str, Any]:
     """ChatCompletions JSON response → Responses-shape JSON.
 
     See module docstring for the field-by-field mapping.
@@ -230,18 +231,6 @@ def _translate_response(cc_response: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    usage_cc = cc_response.get("usage") or {}
-    usage_r = {
-        "input_tokens": usage_cc.get("prompt_tokens", 0),
-        "output_tokens": usage_cc.get("completion_tokens", 0),
-        "total_tokens": usage_cc.get("total_tokens", 0),
-    }
-    # Carry reasoning-token detail if present (newer chat-completions)
-    if "completion_tokens_details" in usage_cc:
-        details = usage_cc["completion_tokens_details"] or {}
-        if "reasoning_tokens" in details:
-            usage_r["output_tokens_details"] = {"reasoning_tokens": details["reasoning_tokens"]}
-
     return {
         "id": f"resp_{uuid.uuid4().hex[:24]}",
         "object": "response",
@@ -249,7 +238,8 @@ def _translate_response(cc_response: dict[str, Any]) -> dict[str, Any]:
         "status": status,
         "model": cc_response.get("model") or "",
         "output": output_items,
-        "usage": usage_r,
+        "usage": response_usage(cc_response.get("usage") or {}),
+        **response_tool_settings(request or {}),
         "metadata": None,
     }
 
@@ -347,18 +337,23 @@ async def responses(
         x_memory_tag=x_memory_tag,
     )
 
-    if isinstance(cc_response, StreamingResponse) and cc_response.status_code == 200:
-        return responses_stream(cc_response, cc_body.get("model", ""))
-    if isinstance(cc_response, JSONResponse) and cc_response.status_code >= 400:
+    if (
+        isinstance(cc_response, (JSONResponse, StreamingResponse))
+        and cc_response.status_code != 200
+    ):
         return cc_response
-
-    # Preserve compliance + budget headers from the chat_completions response
-    if isinstance(cc_response, JSONResponse):
-        cc_json = _json.loads(cc_response.body)
-        translated = _translate_response(cc_json)
-        out_headers = dict(cc_response.headers)
-        # JSONResponse computes the wire length of the translated body.
-        out_headers.pop("content-length", None)
+    if isinstance(cc_response, dict):
+        cc_response = JSONResponse(content=cc_response)
+    if isinstance(cc_response, (JSONResponse, StreamingResponse)):
+        if isinstance(cc_response, StreamingResponse) or raw_body.get("stream") is True:
+            response = responses_stream(cc_response, raw_body, wants_sse_prelude(request.headers))
+        else:
+            translated = _translate_response(_json.loads(cc_response.body), raw_body)
+            headers = dict(cc_response.headers)
+            headers.pop("content-length", None)
+            response = JSONResponse(
+                content=translated, headers=headers, background=cc_response.background
+            )
         # v5.14.1 — also fire hooks under handler_id="responses". The
         # inner completions.py call already fired with id "completions";
         # rerunning here lets hub-side hooks that key on the caller-
@@ -370,7 +365,7 @@ async def responses(
 
             await apply_response_hooks(
                 handler_id="responses",
-                resp_headers=out_headers,
+                resp_headers=response.headers,
                 context=HookContext(
                     # The delegated handler authenticates the key.
                     api_key_id=None,
@@ -379,9 +374,7 @@ async def responses(
             )
         except Exception:
             pass
-        return JSONResponse(content=translated, headers=out_headers)
-    if isinstance(cc_response, dict):
-        return JSONResponse(content=_translate_response(cc_response))
+        return response
     # Defensive: if chat_completions returned something unexpected, surface
     # as-is rather than mangling.
     return cc_response

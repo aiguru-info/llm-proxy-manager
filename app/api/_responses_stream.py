@@ -5,7 +5,8 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 
-from fastapi.responses import StreamingResponse
+from anyio import CancelScope
+from fastapi.responses import JSONResponse, StreamingResponse
 from openai._streaming import SSEDecoder
 
 
@@ -13,8 +14,31 @@ def _id(prefix):
     return f"{prefix}_{uuid.uuid4().hex[:24]}"
 
 
+def response_usage(usage):
+    inputs = usage.get("prompt_tokens_details") or {}
+    outputs = usage.get("completion_tokens_details") or {}
+    return {
+        "input_tokens_details": {
+            "cached_tokens": inputs.get("cached_tokens") or 0,
+            "cache_write_tokens": inputs.get("cache_write_tokens") or 0,
+        },
+        "output_tokens_details": {"reasoning_tokens": outputs.get("reasoning_tokens") or 0},
+        "input_tokens": usage.get("prompt_tokens", 0),
+        "output_tokens": usage.get("completion_tokens", 0),
+        "total_tokens": usage.get("total_tokens", 0),
+    }
+
+
+def response_tool_settings(request):
+    return {
+        "tools": request.get("tools") or [],
+        "tool_choice": request.get("tool_choice") or "auto",
+        "parallel_tool_calls": request.get("parallel_tool_calls", True),
+    }
+
+
 class _ResponseEvents:
-    def __init__(self, model):
+    def __init__(self, model, request):
         self.response = {
             "id": _id("resp"),
             "object": "response",
@@ -23,6 +47,7 @@ class _ResponseEvents:
             "status": "in_progress",
             "output": [],
             "usage": None,
+            **response_tool_settings(request),
             "error": None,
             "incomplete_details": None,
         }
@@ -67,7 +92,12 @@ class _ResponseEvents:
             parts.append(part)
             yield self.event("response.content_part.added", **where, part=part)
         parts[part_index][field] += value
-        yield self.event(f"response.{kind}.delta", **where, delta=value)
+        yield self.event(
+            f"response.{kind}.delta",
+            **where,
+            delta=value,
+            **({"logprobs": []} if field == "text" else {}),
+        )
 
     def tool_delta(self, call):
         key = ("tool", call["index"])
@@ -106,11 +136,7 @@ class _ResponseEvents:
             self.response["model"] = data["model"]
         usage = data.get("usage")
         if usage:
-            self.response["usage"] = {
-                "input_tokens": usage.get("prompt_tokens", 0),
-                "output_tokens": usage.get("completion_tokens", 0),
-                "total_tokens": usage.get("total_tokens", 0),
-            }
+            self.response["usage"] = response_usage(usage)
         for choice in data.get("choices", []):
             if choice.get("index", 0) != 0:
                 continue
@@ -140,6 +166,7 @@ class _ResponseEvents:
                     **where,
                     content_index=i,
                     **{field: part[field]},
+                    **({"logprobs": []} if field == "text" else {}),
                 )
                 yield self.event("response.content_part.done", **where, content_index=i, part=part)
             if item["type"] == "function_call":
@@ -156,25 +183,50 @@ class _ResponseEvents:
         yield self.event(f"response.{status}", response=self.response)
 
 
-async def translate_stream(source, model) -> AsyncIterator[bytes]:
-    events = _ResponseEvents(model)
+async def translate_stream(source, model, request=None, disclose=False) -> AsyncIterator[bytes]:
+    events = _ResponseEvents(model, request or {})
+    started = False
+    ended = False
+    failed = False
+
+    def start(disclosure=None):
+        nonlocal started
+        started = True
+        extra = {"compliance_substitution": disclosure} if disclosure is not None else {}
+        yield events.event("response.created", response=events.response, **extra)
+        yield events.event("response.in_progress", response=events.response)
 
     async def chunks():
         async for chunk in source:
             yield chunk.encode() if isinstance(chunk, str) else bytes(chunk)
 
     try:
-        yield events.event("response.created", response=events.response)
-        yield events.event("response.in_progress", response=events.response)
+        if not disclose:
+            for event in start():
+                yield event
         async for sse in SSEDecoder().aiter_bytes(chunks()):
+            # The delegated iterator performs accounting and cleanup AFTER
+            # yielding its wire terminator. Consume the iterator to exhaustion.
             if sse.data == "[DONE]":
-                break
-            if sse.data:
-                for event in events.chunk(sse.json()):
-                    yield event
+                ended = True
+            elif sse.data and not ended and not failed:
+                try:
+                    data = sse.json()
+                    if not started:
+                        for event in start(data.get("compliance_substitution")):
+                            yield event
+                    for event in events.chunk(data):
+                        yield event
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    failed = True
+        if failed:
+            raise ValueError("invalid or failed upstream stream")
         for event in events.terminal():
             yield event
     except Exception:
+        if not started:
+            for event in start():
+                yield event
         events.response.update(
             status="failed",
             error={
@@ -186,15 +238,42 @@ async def translate_stream(source, model) -> AsyncIterator[bytes]:
     finally:
         close = getattr(source, "aclose", None)
         if close is not None:
-            await close()
+            with CancelScope(shield=True):
+                await close()
 
 
-def responses_stream(chat_response, model):
+async def _buffered_chat(chat):
+    # Some dispatchers return a complete Chat Completions object for a
+    # streaming request. Feed it through the same event lifecycle once.
+    choice = chat["choices"][0]
+    delta = dict(choice["message"])
+    if delta.get("tool_calls"):
+        delta["tool_calls"] = [dict(call, index=i) for i, call in enumerate(delta["tool_calls"])]
+    frame = {**chat, "choices": [{"delta": delta, "finish_reason": choice.get("finish_reason")}]}
+    yield "data: " + json.dumps(frame) + "\n\n"
+
+
+class _ClosingStreamingResponse(StreamingResponse):
+    async def stream_response(self, send):
+        try:
+            await super().stream_response(send)
+        finally:
+            # A disconnect can interrupt ASGI send while the iterator is
+            # paused at yield. Release the delegated stream in this task.
+            with CancelScope(shield=True):
+                await self.body_iterator.aclose()
+
+
+def responses_stream(chat_response, request, disclose):
     headers = dict(chat_response.headers)
     for name in ("content-length", "content-type"):
         headers.pop(name, None)
-    return StreamingResponse(
-        translate_stream(chat_response.body_iterator, model),
+    if isinstance(chat_response, JSONResponse):
+        source = _buffered_chat(json.loads(chat_response.body))
+    else:
+        source = chat_response.body_iterator
+    return _ClosingStreamingResponse(
+        translate_stream(source, request.get("model", ""), request, disclose),
         headers=headers,
         media_type="text/event-stream",
         background=chat_response.background,
