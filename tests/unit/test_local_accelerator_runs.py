@@ -22,6 +22,7 @@ from app.runs import local_accelerator as local
 @pytest.fixture
 async def client(monkeypatch):
     await init_db()
+    monkeypatch.delenv("OLLAMA_API_BASE", raising=False)
     token = "fixture-" + uuid.uuid4().hex
     kid = uuid.uuid4().hex
     async with AsyncSessionLocal() as db:
@@ -37,7 +38,7 @@ async def client(monkeypatch):
             name="fixture",
             provider_type="ollama",
             default_model="fixture",
-            base_url=settings.local_accel_ollama_url,
+            base_url=None,
             enabled=True,
             owned_by_key_id=kid,
         )
