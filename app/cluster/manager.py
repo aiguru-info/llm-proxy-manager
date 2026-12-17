@@ -34,6 +34,7 @@ from app.cluster.auth import (
 )
 from app.cluster.sync import apply_sync as apply_sync
 from app.cluster.sync import get_peer_total_cost as get_peer_total_cost
+from app.cluster.transport import peer_http_options
 from app.config import settings
 from app.models.db import ApiKey, Provider, SystemSetting, User
 
@@ -56,6 +57,7 @@ class PeerNode:
     # opportunistically by the heartbeat loop. Used by the Settings →
     # Cluster UI to surface version skew at a glance.
     version: str | None = None
+    legacy_transport_url: str | None = None
 
 
 peers: dict[str, PeerNode] = {}
@@ -69,6 +71,10 @@ _peers = peers
 def active_node_count() -> int:
     """Number of nodes currently reachable, including self."""
     return 1 + sum(1 for p in _peers.values() if p.status != "unreachable")
+
+
+def configured_peer_nodes() -> list[PeerNode]:
+    return list(_peers.values())
 
 
 def _parse_peers() -> list[PeerNode]:
@@ -140,6 +146,7 @@ async def _reload_peers_from_db(db_factory) -> int:
                 # clobbering status/latency tracking.
                 existing.url = r.url
                 existing.name = r.name or r.id
+            _peers[r.id].legacy_transport_url = r.legacy_transport_url
         return len(_peers)
 
 
@@ -260,7 +267,7 @@ async def _ping_peer(peer: PeerNode, notify_fn=None):
     url = f"{peer.url.rstrip('/')}/health"
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=10, verify=False) as client:
+        async with httpx.AsyncClient(timeout=10, **peer_http_options(peer)) as client:
             resp = await client.get(url, headers={"X-Cluster-Node": settings.cluster_node_id or ""})
         latency_ms = (time.monotonic() - start) * 1000
 
@@ -345,8 +352,10 @@ async def _sync_loop(db_factory):
         for peer in list(_peers.values()):
             if peer.status != "unreachable":
                 try:
-                    await push_sync(peer, db_factory)
-                    pushed += 1
+                    if await push_sync(peer, db_factory):
+                        pushed += 1
+                    else:
+                        failed += 1
                 except Exception:
                     failed += 1
         status = "ok" if failed == 0 else ("partial" if pushed else "error")
@@ -898,7 +907,7 @@ async def _build_sync_payload(db) -> dict:
     }
 
 
-async def push_sync(peer: PeerNode, db_factory):
+async def push_sync(peer: PeerNode, db_factory) -> bool:
     # v5.22.15 — bail before the payload build, not after. Signing raises
     # when CLUSTER_SYNC_SECRET is unset, and _build_sync_payload is a
     # multi-table read costing hundreds of ms; there is no point paying for
@@ -907,9 +916,9 @@ async def push_sync(peer: PeerNode, db_factory):
         logger.error(
             "cluster_sync.skipped peer=%s reason=no_secret — CLUSTER_SYNC_SECRET "
             "is unset; refusing to sync rather than sign with an empty key",
-            peer.node_id,
+            peer.id,
         )
-        return None
+        return False
     async with db_factory() as db:
         payload = await _build_sync_payload(db)
     body = json.dumps(payload, sort_keys=True).encode()
@@ -923,7 +932,7 @@ async def push_sync(peer: PeerNode, db_factory):
         # ai_review prune to bound the table, but the timeout bump is a
         # belt-and-braces hedge — a transiently slow peer shouldn't get
         # falsely logged as failed.
-        async with httpx.AsyncClient(timeout=45, verify=False) as client:
+        async with httpx.AsyncClient(timeout=45, **peer_http_options(peer)) as client:
             resp = await client.post(
                 f"{peer.url.rstrip('/')}/cluster/sync",
                 content=body,
@@ -950,13 +959,13 @@ async def push_sync(peer: PeerNode, db_factory):
         except Exception:
             pass
         if resp.status_code != 200:
-            body_preview = resp.text[:300] if resp.text else "(empty body)"
             logger.warning(
-                "Sync to %s REJECTED: HTTP %s — %s",
+                "Sync to %s REJECTED: HTTP %s",
                 peer.id,
                 resp.status_code,
-                body_preview,
             )
+            return False
+        return True
     except Exception as e:
         # v5.14.2: transport-level failures get status=0 so the 403-rate
         # stat isn't conflated with network outages. Same swallow policy.
@@ -977,6 +986,8 @@ async def push_sync(peer: PeerNode, db_factory):
         # activity-log search.
         msg = str(e) if str(e) else f"{type(e).__name__} (no message)"
         logger.warning("Sync to %s failed: %s: %s", peer.id, type(e).__name__, msg)
+
+        return False
 
 
 _push_sync = push_sync
@@ -1015,7 +1026,7 @@ async def _push_to_peer(peer: PeerNode, payload: dict, timeout_sec: float):
 
     body = json.dumps(payload, sort_keys=True).encode()
     sig = sign_payload(body)
-    async with httpx.AsyncClient(timeout=timeout_sec, verify=False) as client:
+    async with httpx.AsyncClient(timeout=timeout_sec, **peer_http_options(peer)) as client:
         resp = await client.post(
             f"{peer.url.rstrip('/')}/cluster/sync",
             content=body,
@@ -1026,7 +1037,7 @@ async def _push_to_peer(peer: PeerNode, payload: dict, timeout_sec: float):
             },
         )
     if resp.status_code != 200:
-        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+        raise RuntimeError(f"HTTP {resp.status_code}")
     return peer, _dt.now(UTC)
 
 

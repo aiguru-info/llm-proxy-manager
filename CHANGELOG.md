@@ -2,6 +2,13 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.22.72 (audit release candidate)
+
+- Peer connections verify HTTPS by default. Administrators can opt a single outgoing URL into unverified HTTPS or HTTP. Cluster request signing applies in both modes. A partially applied replication push returns a retryable failure.
+- Dashboard requests recheck the current user, existing sessions expire after an account edit, and concurrent edits preserve the last active administrator. Operators explicitly provision the initial administrator.
+- Restricted API requests fail closed if the key policy store is unavailable. Conflicting credentials return HTTP 400.
+- The Responses API streams text, refusals and function calls through the authenticated Chat Completions path.
+
 ### v5.22.70 (unreleased)
 
 Fixed AI Integration passphrase rotation and text contrast. Reloading a nested admin page now uses the correct deployment prefix for session checks and sign-in requests. The sign-in form includes a keyboard-accessible show/hide password button.

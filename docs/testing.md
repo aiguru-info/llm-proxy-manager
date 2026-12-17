@@ -59,3 +59,28 @@ import smoke ok · a test for new behavior · version bump for shippable changes
 - Streaming/DB change → pool + thread + `/health` behavior under load; **soak** (leaks manifest over
   time). See `architecture.md` "DB pool leak diagnostic path".
 - UI change → Playwright. Auth/compliance change → authz + audit + `security-reviewer`.
+
+### Peer replication transport and acknowledgment
+
+Use HTTPS peer URLs whose hostnames or IP addresses appear in the serving
+certificates' subject alternative names. Verify private DNS routing and the
+certificate chain from each container before rollout. For a private issuer,
+mount the public CA bundle read-only and configure `SSL_CERT_FILE` to include
+all roots needed by other HTTPX clients in the same container. Check both
+persisted peers and environment seeds. A certificate mismatch makes the
+peer unavailable until the address and configured trust agree. Prefer a
+certificate-matching DNS name routed to the private interface. Settings →
+Cluster Peers provides a “Require verified HTTPS” checkbox for each
+outgoing connection. Clearing it skips HTTPS certificate verification or
+permits plaintext HTTP on that specific URL, exposing replicated credentials
+to interception. New, migrated, and replicated peers default to verified HTTPS.
+The exception stays local and clears when a peer URL changes or is removed.
+In a two-node deployment each direction has its own setting. The caller checks
+the serving peer’s certificate. Signed cluster requests still require the
+cluster HMAC in either transport mode. Ordinary API clients keep their normal
+API-key or session authentication.
+
+An inbound sync that rolls back a section returns HTTP 503 with
+`detail.failed_sections`. Other committed sections remain durable. The next
+periodic full push retries reconciliation. A manual sync reports each peer's
+actual result; a non-200 push does not refresh its success timestamp.

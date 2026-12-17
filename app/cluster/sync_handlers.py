@@ -1122,6 +1122,7 @@ async def _apply_cluster_peers(db: AsyncSession, rows: list[dict]) -> None:
         # peer is active).
         if peer_removed and (existing.removed_at is None or peer_removed >= existing.removed_at):
             existing.removed_at = peer_removed
+            existing.legacy_transport_url = None
             continue
         # Local is tombstoned, peer says active → keep local tombstone.
         if existing.removed_at is not None and peer_removed is None:
@@ -1130,7 +1131,8 @@ async def _apply_cluster_peers(db: AsyncSession, rows: list[dict]) -> None:
         local_edit = existing.last_user_edit_at
         if peer_edit is not None and local_edit is not None and peer_edit <= local_edit:
             continue
-        if r.get("url"):
+        if r.get("url") and r["url"] != existing.url:
+            existing.legacy_transport_url = None
             existing.url = r["url"]
         if "name" in r:
             existing.name = r.get("name")

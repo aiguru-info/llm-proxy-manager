@@ -177,7 +177,12 @@ def test_translate_response_basic():
         "text": "Hello!",
         "annotations": [],
     }
-    assert r["usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+    from openai.types.responses import Response
+
+    parsed = Response.model_validate(r)
+    assert parsed.usage.input_tokens == 10
+    assert parsed.usage.output_tokens == 5
+    assert parsed.usage.total_tokens == 15
 
 
 def test_translate_response_length_finish_is_incomplete():

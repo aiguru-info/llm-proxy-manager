@@ -8,12 +8,17 @@
 
 # llm-proxy-v2 Architecture
 
+
+## Dashboard and API-key access
+
+A new database has no dashboard login until an operator runs the local bootstrap command described in the README. Each dashboard request resolves the session against its active user. A newer account edit invalidates the session, including edits received through replication. When an API-key route policy cannot be read, the gateway returns HTTP 503 before dispatch.
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
 and OpenAI Responses (`/v1/responses`) requests, routes them to the best available
 upstream provider via litellm, and returns responses in the caller's expected wire
-format. v5.0.0 (2026-06-04) added a per-key + system-wide compliance enforcement layer
+format. The Responses endpoint adapts the authenticated chat stream to typed SSE events. Outbound peer TLS policy belongs to the local peer entry and defaults to certificate verification. v5.0.0 (2026-06-04) added a per-key + system-wide compliance enforcement layer
 that can block configured companies (10 built-in + operator-defined customs) at the
 provider-routing, model-family, and client-product layers — with audit-grade event
 logging, daily integrity hash chain, and cluster-quorum policy push.

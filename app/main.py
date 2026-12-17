@@ -85,7 +85,6 @@ from app.api.runs import router as runs_router
 from app.api.settings_api import router as settings_router
 from app.api.tool_prober import router as tool_prober_router
 from app.api.users import router as users_router
-from app.auth.admin import ensure_default_admin
 from app.cluster.manager import get_cluster_status as get_cluster_status
 from app.cluster.manager import start_cluster
 from app.config import settings
@@ -211,7 +210,7 @@ async def lifespan(app: FastAPI):
     except Exception as _sk_exc:  # never block boot on the check
         logger.warning("config.secret_key audit failed: %r", _sk_exc)
 
-    # DB init + default admin + runtime settings
+    # DB init + runtime settings
     await init_db()
     # v5.21.6 — SIGUSR2 handler dumps the DB-pool trace to stdout logs.
     # Ships forensics access without needing admin login (which the
@@ -224,7 +223,6 @@ async def lifespan(app: FastAPI):
     except Exception as _sig_exc:
         logger.warning("pool_trace_signal install failed: %r", _sig_exc)
     async with AsyncSessionLocal() as db:
-        await ensure_default_admin(db)
         from app import config_runtime
 
         await config_runtime.load(db)
