@@ -33,6 +33,20 @@ def test_request_intent(model, header, expected):
     assert requested_local_egress(model, parse_hint(header)) is expected
 
 
+def test_required_accelerator_and_dispatch_agree_on_implicit_ollama_endpoint(monkeypatch):
+    from app.routing.litellm_binding import build_litellm_kwargs
+
+    configured = "http://127.0.0.1:11434"
+    provider = Provider(id="local", name="Local", provider_type="ollama")
+    monkeypatch.setattr(settings, "local_accel_enabled", True)
+    monkeypatch.setattr(settings, "local_accel_ollama_url", configured)
+    monkeypatch.setenv("OLLAMA_API_BASE", "http://localhost:11434")
+    assert LocalEgress.ACCELERATOR.permits(provider)
+    assert build_litellm_kwargs(provider)["api_base"] == configured
+    monkeypatch.setenv("OLLAMA_API_BASE", "http://elsewhere.invalid:11434")
+    assert not LocalEgress.ACCELERATOR.permits(provider)
+
+
 async def test_accelerator_secondary_requires_configured_endpoint(gateway, monkeypatch):
     _, db, _ = gateway
     monkeypatch.setattr(settings, "local_accel_ollama_url", "http://local.invalid:11434/")
