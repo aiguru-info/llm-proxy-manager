@@ -63,7 +63,7 @@ async def resolve_local_egress(db, model, alias, hint):
     """Resolve the caller's intent before classifiers, tools or other optional calls."""
     resolved = alias.model_id if alias else model
     restriction = requested_local_egress(model, hint) or requested_local_egress(resolved, hint)
-    if restriction or is_auto_model(model) or is_logical_alias(model):
+    if restriction or is_auto_model(model) or (is_logical_alias(model) and alias is None):
         return restriction
 
     # A disabled batch row still reserves its explicit model name. Both sides
