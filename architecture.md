@@ -10,7 +10,7 @@ After committing an account edit, the sender signs a message containing only the
 
 The public heartbeat at `/health` exposes four fields. They are `status`, `version`, `healthyProviders` and `totalProviders`. Cluster heartbeats use the same response. Administrators use `/cluster/health` for live diagnostics with private, no-store responses. The dashboard separates health queries by role and username and hides stale diagnostics when authorization fails.
 
-Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling.
+Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling. The Grok adapter identifies the bridge 1.2 missing-reply deadline so keepalive can record a transient failure even when the bridge omits the word “timeout”.
 
 ## Overview
 
