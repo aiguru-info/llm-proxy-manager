@@ -14,6 +14,8 @@ Health reads cache enabled provider IDs for three seconds. They sample breaker s
 
 For Grok providers with an open or recovering breaker, the administrator attention view can label a local timeout from the last 30 minutes. It reads the stored probe result without returning the error body. Browser controls use same-origin status checks only. A missing local control route says nothing about remote inference.
 
+The gateway marks only background Grok checks with `skip_if_busy`. An authenticated bridge may return 409 with the exact `bridge_busy` detail before submission. Only a marked check accepts that signal as neutral. The bridge still verifies the session and applies rate limits. Ordinary chats, explicit tests and other conflicts retain their normal handling.
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)

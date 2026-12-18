@@ -1,5 +1,7 @@
 # Gateway status (2026-12-18)
 
+The 5.22.77 gateway marks automatic Grok checks so bridge 1.3.1 can defer them while the browser is busy. Both upgrades are required for deferral. Earlier versions keep their previous behavior. A deferred check waits for the next scheduled sweep and leaves routing unchanged.
+
 The 5.22.77 candidate asks the Grok browser for a fresh short answer on each scheduled or manual check. A mismatched response leaves the provider unconfirmed. Extra prose or formatting can fail the check even when a model answered. No reply body is included in a mismatch error. A valid first trial after a prolonged pause allows the next ordinary check to confirm recovery. The gateway cannot repair a missing browser reply or establish why the browser returned unexpected text.
 
 Version 5.22.76 classifies the Grok bridge 1.2 missing-reply deadline as a timeout. A failed probe temporarily marks that bridge unavailable. The next successful probe clears the state. No timeout settings change.
@@ -285,3 +287,9 @@ fixtures for troubleshooting. The bridge reports reply appearance, the start
 of the stable interval and total wait in milliseconds. A timeout identifies
 the phase without exposing chat text. Validate a private rehearsal and retained
 rollback image before changing any running bridge. The gateway version is unchanged.
+
+### Grok browser 1.3.2 candidate
+
+The browser associates a reply with the submitted user message even when the page evicts previous messages. A missing pair, an ambiguous repeat, a busy response or an occupied composer fails closed. The browser does not retry an uncertain submit. A shared conversation may still carry earlier context. Use dedicated fictional test accounts and keep private workloads separate.
+
+Run `grok_bridge/testing/browser/reply_acceptance.py` through Python in the exact candidate image with an empty profile and networking disabled. The fixture intercepts navigation locally. Before rollout verify the actual browser layout and recovery process. Retain the previous image and profile for rollback.

@@ -2,10 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
-### v5.22.77 (unreleased)
+### v5.22.77 and Grok bridge 1.3.2 (unreleased)
 
 - Give the Grok browser re-test the same 120 second request timeout as the scheduled check. Both require the current check's ten-character answer before reporting success. Invalid replies cannot trigger a peer reset.
 - After the initial pause for repeated failures, allow the next scheduled browser check to confirm a successful recovery trial. Further failures restore the normal hold.
+- Defer an automatic Grok check when another request holds the shared browser. Preserve the previous result until a check runs. Regular chats retain their existing queue behavior.
+- Require a new user message followed by a stable reply in the browser. Avoid duplicate submissions.
 
 ### v5.22.76
 

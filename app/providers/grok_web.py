@@ -448,6 +448,8 @@ async def complete_grok_web(
     messages: list[dict],
     model: str,
     timeout: float = 60.0,
+    *,
+    probe: bool = False,
 ) -> dict:
     """Non-streaming completion. Returns OpenAI-shape response dict.
 
@@ -468,6 +470,7 @@ async def complete_grok_web(
             model,
             stream=False,
             timeout=timeout,
+            probe=probe,
         )
     prompt = _flatten_messages_to_prompt(messages)
     conv_id, mode_id, url, headers, body = _build_manual_request(

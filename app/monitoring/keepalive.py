@@ -425,6 +425,7 @@ async def _probe_one(provider: Provider) -> None:
             complete_grok_web,
             probe_reply,
         )
+        from app.providers.grok_web_bridge import BridgeProbeDeferred
 
         # Browser navigation, submission and reply settling share one deadline.
         # The direct HTTP provider has no browser setup or serialized UI lock.
@@ -442,6 +443,7 @@ async def _probe_one(provider: Provider) -> None:
                     messages=[{"role": "user", "content": prompt}],
                     model=model,
                     timeout=timeout,
+                    probe=True,
                 ),
                 timeout=timeout,
             )
@@ -450,6 +452,11 @@ async def _probe_one(provider: Provider) -> None:
             usage = resp.get("usage") or {}
             in_tok = int(usage.get("prompt_tokens") or 0)
             out_tok = int(usage.get("completion_tokens") or 0)
+        except BridgeProbeDeferred:
+            # No request was submitted. Preserve the last probe, breaker and
+            # backoff until the next ordinary sweep, with no immediate retry.
+            logger.info("keepalive.grok_bridge_busy")
+            return
         except (GrokWebAuthError, GrokWebError) as e:
             err_str = f"{type(e).__name__}: {str(e)[:200]}"
         except Exception as e:
