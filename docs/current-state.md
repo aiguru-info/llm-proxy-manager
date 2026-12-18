@@ -285,3 +285,9 @@ fixtures for troubleshooting. The bridge reports reply appearance, the start
 of the stable interval and total wait in milliseconds. A timeout identifies
 the phase without exposing chat text. Validate a private rehearsal and retained
 rollback image before changing any running bridge. The gateway version is unchanged.
+
+### Grok browser 1.3.2 candidate
+
+The browser associates a reply with the submitted user message even when the page evicts previous messages. A missing pair, an ambiguous repeat, a busy response or an occupied composer fails closed. The browser does not retry an uncertain submit. A shared conversation may still carry earlier context. Use dedicated fictional test accounts and keep private workloads separate.
+
+Run `grok_bridge/testing/browser/reply_acceptance.py` through Python in the exact candidate image with an empty profile and networking disabled. The fixture intercepts navigation locally. Before rollout verify the actual browser layout and recovery process. Retain the previous image and profile for rollback.
