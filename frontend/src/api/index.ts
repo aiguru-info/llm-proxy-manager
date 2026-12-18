@@ -41,6 +41,7 @@ export interface AttentionItem {
   provider_type: string
   reason: 'billing' | 'auth' | 'rate_limit' | 'logged_out' | 'unreachable'
   breaker_state: string
+  last_probe?: 'timeout'
   retry_in_sec: number | null
   billing_url: string | null
   bridge_login_url: string | null

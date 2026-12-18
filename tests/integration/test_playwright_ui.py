@@ -459,6 +459,26 @@ class TestLLMProxy2UI:
         expect(page.locator("h1")).to_contain_text("Providers")
         expect(page.locator("text=Add Provider")).to_be_visible()
 
+    def test_half_open_grok_shows_recovery(self, page: Page):
+        login(page)
+        item = {
+            "provider_id": "fixture",
+            "name": "Browser fixture",
+            "provider_type": "grok-web",
+            "reason": "unreachable",
+            "breaker_state": "half-open",
+            "retry_in_sec": None,
+        }
+        page.route(
+            "**/api/provider-attention",
+            lambda route: route.fulfill(json={"items": [item], "scope": "this-node"}),
+        )
+        page.goto(f"{BASE_URL}/providers")
+        expect(page.get_by_text("Checking recovery", exact=True)).to_be_visible()
+        expect(page.get_by_text("Unreachable", exact=True)).to_have_count(0)
+        expect(page.get_by_text("Upstream not responding", exact=False)).to_have_count(0)
+        expect(page.get_by_text("reachable peers", exact=False)).to_be_visible()
+
     def test_navigate_to_api_keys_page(self, page: Page):
         login(page)
         page.click("text=API Keys")

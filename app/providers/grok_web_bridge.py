@@ -91,6 +91,13 @@ async def _bridge_chat(
             "Playwright session may need re-login — open the bridge "
             "/login page in a browser and sign in to grok.com again."
         )
+    # Bridge 1.2 reports its reply appearance deadline without saying "timeout".
+    # Keep other 599 failures distinct, including missing browser controls.
+    if r.status_code == 599 and "SPA-UI: no reply rendered after submit" in r.text:
+        raise GrokWebError(
+            "grok-web bridge timed out waiting for a reply after submit",
+            status_code=_map_upstream_status(r.status_code),
+        )
     if r.status_code != 200:
         raise GrokWebError(
             f"grok-web bridge {r.status_code}: {r.text[:200]}",
