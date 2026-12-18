@@ -2,7 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
-### v5.22.76 (unreleased)
+### v5.23.0 (unreleased)
+
+- Operators can opt into exclusive Ollama residency management on a single-worker backend.
+- Native Windows installations use a user-local SQLite path by default. The focused Windows workflow checks accelerator telemetry and model binding.
+
+### v5.22.76
 
 - Show half-open providers as checking recovery and distinguish recent Grok probe timeouts from connection failures. The provider editor explains when this gateway has no local bridge controls.
 - Treat the Grok bridge 1.2 reply appearance deadline as a timeout. The probe reports a temporary bridge failure and the caller still receives HTTP 502.

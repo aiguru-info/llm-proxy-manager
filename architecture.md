@@ -14,6 +14,13 @@ Health reads cache enabled provider IDs for three seconds. They sample breaker s
 
 For Grok providers with an open or recovering breaker, the administrator attention view can label a local timeout from the last 30 minutes. It reads the stored probe result without returning the error body. Browser controls use same-origin status checks only. A missing local control route says nothing about remote inference.
 
+## Optional local accelerator
+
+An administrator can opt into model transitions on one dedicated Ollama backend.
+A process-local lock serializes transitions. The gateway checks the observed
+model list before declaring a transition complete. Use a single worker per
+managed backend. See the [design and limits](docs/5.23-local-accelerator-orchestration-backpressure-design.md).
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
