@@ -41,6 +41,7 @@ from app.cot.sse import (
 from app.monitoring.helpers import record_outcome
 from app.providers.local_batch import is_local_batch
 from app.routing.litellm_binding import clamp_thinking_budget
+from app.routing.local_egress import local_egress
 from app.routing.retry import acompletion_with_retry
 
 logger = logging.getLogger(__name__)
@@ -213,7 +214,8 @@ async def dispatch_non_streaming(ctx: MessagesDispatchCtx):
 
     # Wave 3 #16 — shadow traffic (sampled, fire-and-forget)
     if (
-        not is_local_batch(route.provider)
+        local_egress.get() is None
+        and not is_local_batch(route.provider)
         and settings.shadow_traffic_rate > 0
         and settings.shadow_candidate_provider_id
         and settings.shadow_candidate_provider_id != route.provider.id

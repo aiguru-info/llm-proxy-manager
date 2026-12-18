@@ -44,6 +44,8 @@ class ResourceUnavailable(Exception):
     requested_model: str | None = None
     queue_depth: int = 0
     remedy: str | None = None
+    provider_id: str | None = None  # Server-selected async pin, never serialized.
+    endpoint: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property

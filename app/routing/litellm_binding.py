@@ -37,6 +37,7 @@ from app.config import settings
 from app.models.db import Provider
 from app.providers.local_batch import is_local_batch, validate_local_batch
 from app.providers.ollama_endpoint import ollama_endpoint
+from app.routing.local_egress import local_egress
 
 logger = logging.getLogger(__name__)
 
@@ -340,8 +341,13 @@ def build_litellm_kwargs(provider: Provider) -> dict:
     # key provided" — the exact symptom that confused v4.4.31..v4.4.34.
     if provider.provider_type == "ollama" and settings.local_accel_enabled:
         kwargs["api_base"] = ollama_endpoint(provider)
-    elif provider.base_url and provider.provider_type in ("ollama", "compatible", "cursor-oauth"):
+    elif provider.base_url and (
+        local_egress.get() or provider.provider_type in ("ollama", "compatible", "cursor-oauth")
+    ):
         kwargs["api_base"] = provider.base_url
+        if local_egress.get() and not provider.api_key and provider.provider_type != "ollama":
+            # OpenAI-compatible adapters otherwise inherit a hosted account's key.
+            kwargs["api_key"] = "unused"
     from app.routing.aliases import effective_timeout_sec
 
     kwargs["timeout"] = effective_timeout_sec(provider)

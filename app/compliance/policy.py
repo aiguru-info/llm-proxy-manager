@@ -354,7 +354,7 @@ def _coerce_list(raw: Any) -> list[str]:
     return []
 
 
-async def get_effective_policy(db, api_key_id: str | None) -> Policy:
+async def get_effective_policy(db, api_key_id: str | None, *, strict: bool = False) -> Policy:
     """v5.2.0 — resolve the full effective policy for one (api_key, request)
     pair. Per-key fields union with the system-wide settings of the
     same name. Cache shares the 30s TTL of ``_BLOCKLIST_CACHE`` (a
@@ -388,7 +388,9 @@ async def get_effective_policy(db, api_key_id: str | None) -> Policy:
                 per_key_block_models = tuple(_coerce_list(row[2]))
                 per_key_allow_models = tuple(_coerce_list(row[3]))
         except Exception:
-            pass  # fail-open on DB error; the bare blocklist path still gates
+            if strict:
+                raise
+            # Legacy synchronous callers still apply the bare blocklist.
 
     return Policy(
         blocked_companies=per_key_block_companies | sys_block_companies,

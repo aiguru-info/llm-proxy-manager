@@ -6,16 +6,32 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
+
+from tests.unit.test_local_batch import gateway as gateway
 
 
-def test_streaming_gate_lifted_in_messages_handler():
-    """Static-grep contract: the v5.6.0 ``if not stream:`` gate around
-    proxy_tools injection MUST be lifted in v5.6.1 so streaming
-    requests also get tool injection."""
-    src = Path("app/api/messages.py").read_text()
-    # The marker comment is non-load-bearing but identifies the lifted gate.
-    assert "lifted in v5.6.1" in src
-    assert "if True:  # was: if not stream" in src
+@pytest.mark.parametrize("stream", [False, True])
+async def test_streaming_gate_lifted_in_messages_handler(gateway, monkeypatch, stream):
+    """Ordinary requests receive proxy tools in both wire modes."""
+    client, _, _ = gateway
+    inject = AsyncMock()
+    monkeypatch.setattr("app.proxy_tools.inject_anthropic_async", inject)
+    monkeypatch.setattr(
+        "app.api._request_pipeline.select_provider_with_503",
+        AsyncMock(side_effect=HTTPException(503, "fixture ends after preprocessing")),
+    )
+    response = await client.post(
+        "/v1/messages",
+        json={
+            "model": "auto",
+            "messages": [{"role": "user", "content": "test"}],
+            "max_tokens": 8,
+            "stream": stream,
+        },
+    )
+    assert response.status_code == 503
+    inject.assert_awaited_once()
 
 
 def test_patch_inbound_tool_results_hook_wired():

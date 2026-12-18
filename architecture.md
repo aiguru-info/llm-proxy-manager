@@ -21,6 +21,11 @@ A process-local lock serializes transitions. The gateway checks the observed
 model list before declaring a transition complete. Use a single worker per
 managed backend. See the [design and limits](docs/5.23-local-accelerator-orchestration-backpressure-design.md).
 
+Cold requests can opt into an asynchronous Run. The queue is local to
+the accepting node. Admission checks the effective inference endpoint
+again before dispatch. Local-only restrictions also apply to model
+aliases, optional inference and fallback paths.
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
