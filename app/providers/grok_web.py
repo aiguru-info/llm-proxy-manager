@@ -19,8 +19,8 @@ Reverse-engineered 2026-05-08 from a logged-in browser session:
   ``x-userid``) + headers (``user-agent``, ``x-statsig-id``,
   ``x-xai-request-id``, ``referer``, ``sec-ch-ua-*``, ``origin``).
 - Body: ``{message, parentResponseId, modeId, …feature_flags}``. We pass
-  ``parentResponseId: ""`` so each proxy call is a fresh thread inside the
-  operator's conversation (avoids context bleed between callers).
+  ``parentResponseId: ""`` in direct mode. The browser uses the website's
+  own conversation state. Neither mode guarantees context isolation.
 - Model selection: ``modeId: "fast"`` → grok-3, ``modeId: "expert"`` → grok-4.
 - Response: NDJSON stream — collect ``result.token`` where
   ``result.messageTag == "final"``; final boundary signaled by
@@ -31,8 +31,7 @@ Anti-bot constraints:
 - ``POST /conversations/new`` is rejected (HTTP 403) by Cloudflare's
   anti-bot rules from server IPs. So we cannot create fresh conversations
   programmatically — operator pastes ONE existing conversation_id and we
-  reuse it indefinitely. ``parentResponseId: ""`` keeps proxy turns
-  independent within that single conversation.
+  reuse it. Reserve shared conversations for a single trusted workload.
 - ``POST /conversations/{existing}/responses`` is allowed (Cloudflare
   tolerates IP changes for already-blessed conversations).
 - ``cf_clearance`` rotates every few hours; ``__cf_bm`` every 30 min;
