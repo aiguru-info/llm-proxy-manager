@@ -150,7 +150,7 @@ def _simulate(bridge, monkeypatch, observations, limit):
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(module, "asyncio", SimpleNamespace(sleep=sleep, wait_for=asyncio.wait_for))
     page.evaluate.side_effect = observations
-    result = asyncio.run(module._wait_for_reply(page, 1))
+    result = asyncio.run(module._wait_for_reply(page, object()))
     return result, clock[0]
 
 
@@ -158,15 +158,15 @@ def test_wait_restarts_after_busy_missing_and_changing_reads(bridge, monkeypatch
     import json
 
     caplog.set_level("INFO", logger="grok-bridge")
-    final = (2, "private complete", False)
+    final = (True, "private complete", False)
     observations = [
-        (1, "old", False),
-        (2, "partial", False),
-        (2, "partial", True),
+        (False, "old", False),
+        (True, "partial", False),
+        (True, "partial", True),
         final,
         RuntimeError("private browser error"),
         final,
-        (2, "", False),
+        (True, "", False),
         *([final] * 5),
     ]
     (status, body), seconds = _simulate(bridge, monkeypatch, observations, 10)
@@ -177,7 +177,9 @@ def test_wait_restarts_after_busy_missing_and_changing_reads(bridge, monkeypatch
     assert "private" not in caplog.text
 
 
-@pytest.mark.parametrize("sample", [(1, "old", False), (3, "other", False), (2, "", False)])
+@pytest.mark.parametrize(
+    "sample", [(False, "old", False), (False, "other", False), (True, "", False)]
+)
 def test_missing_or_ambiguous_reply_cannot_succeed(bridge, monkeypatch, sample):
     (status, body), seconds = _simulate(bridge, monkeypatch, [sample] * 6, 50)
     assert status == 599 and seconds == 3
@@ -185,7 +187,25 @@ def test_missing_or_ambiguous_reply_cannot_succeed(bridge, monkeypatch, sample):
 
 
 def test_settling_timeout_never_returns_partial_reply(bridge, monkeypatch, caplog):
-    samples = [(2, f"private {i}", False) for i in range(100)]
+    samples = [(True, f"private {i}", False) for i in range(100)]
     (status, body), seconds = _simulate(bridge, monkeypatch, samples, 50)
     assert status == 599 and seconds == 50
     assert "settling" in body and "private" not in body + caplog.text
+
+
+def test_uncertain_submit_is_not_repeated(bridge):
+    import asyncio
+    from unittest.mock import MagicMock
+
+    module, _, page = bridge
+    page.url = "https://fixture.invalid/c/example"
+    editor = AsyncMock()
+    editor.evaluate.return_value = False
+    submit = AsyncMock()
+    submit.click.side_effect = TimeoutError
+    page.locator = MagicMock(side_effect=[MagicMock(first=editor), MagicMock(first=submit)])
+    status, body = asyncio.run(module._send_via_spa_ui("example", "fixture"))
+    assert status == 599 and "submit" in body
+    submit.click.assert_awaited_once()
+    page.keyboard.press.assert_not_awaited()
+    page.evaluate_handle.return_value.dispose.assert_awaited_once()

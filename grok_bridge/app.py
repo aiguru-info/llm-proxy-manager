@@ -34,7 +34,7 @@ import logging
 import os
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 
@@ -43,6 +43,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from playwright.async_api import (
     BrowserContext,
+    JSHandle,
     Page,
     Playwright,
     TimeoutError as PlaywrightTimeout,
@@ -1401,51 +1402,20 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
         pass
     await asyncio.sleep(0.5)
 
-    # ── Step 3: type the message into the SPA's textarea ─────────
-    # Wait up to 15s for the textarea to appear. After a previous
-    # chat's response stream, the SPA hides the input until the
-    # assistant message lands, then re-renders it. 3s wasn't long
-    # enough on slower runs.
-    typed_ok = False
-    for sel in (
-        'div[contenteditable="true"]',
-        'textarea[placeholder*="What"]',
-        'textarea[placeholder*="Ask"]',
-        'textarea',
-    ):
-        try:
-            loc = _page.locator(sel).first
-            await loc.wait_for(state="visible", timeout=15_000)
-            await loc.click()
-            # v5.21.17 (2026-08-06) — type with REAL per-key events via
-            # press_sequentially (keydown/keypress/beforeinput/input),
-            # which grok's Lexical-style contenteditable editor requires
-            # to register content. The prior keyboard.insert_text (CDP
-            # Input.insertText) inserted text the editor's model never
-            # saw, so submit stayed a no-op and the /responses POST never
-            # fired (confirmed 2026-08-06 via capture diagnostic).
-            await loc.press_sequentially(message, delay=25)
-            typed_ok = True
-            break
-        except Exception:
-            continue
-    if not typed_ok:
-        return 599, "SPA-UI: no usable textarea found"
+    # Wait for any visible composer under one deadline. Never append a
+    # request to an existing draft or retry after a partial typing failure.
+    editor = _page.locator(
+        'div[contenteditable="true"]:visible, textarea:visible'
+    ).first
+    try:
+        await editor.wait_for(state="visible", timeout=15_000)
+        if await editor.evaluate("e => (e.value ?? e.innerText ?? '').trim() !== ''"):
+            return 599, "SPA-UI: composer already occupied"
+        await editor.click(timeout=5_000)
+        await editor.press_sequentially(message, delay=25)
+    except Exception:
+        return 599, "SPA-UI: no usable composer"
 
-    # ── Step 4: submit via TRUSTED events ────────────────────────
-    # v5.21.17 (2026-08-06) — grok's anti-bot IGNORES the synthetic
-    # React-fiber onClick used through v5.21.16 (spoofing isTrusted
-    # does NOT fire the real send). Diagnostic proof: on a send, the
-    # only POST grok fired was
-    # /app-chat/conversations/<id>/load-responses — the actual
-    # /responses send POST never fired, so every chat 599'd after the
-    # 45s wait. Chromium marks Playwright's OWN keyboard/mouse input
-    # isTrusted=true, so we now drive the submit with REAL events:
-    #   4a. keyboard Enter (grok's chat input sends on Enter)
-    #   4b. native locator.click() on the submit button (fallback,
-    #       covers contenteditable inputs where Enter inserts a
-    #       newline instead of submitting)
-    # The synthetic react-fiber path is retired.
     submit_sel = (
         'button[data-testid="chat-submit"]:not([disabled]), '
         'button[data-testid*="submit" i]:not([disabled]), '
@@ -1457,34 +1427,50 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
     )
 
     try:
-        previous_count = await _page.locator('[data-testid="assistant-message"]').count()
+        turn = await _page.evaluate_handle(_REPLY_TRACKER, message)
     except Exception:
         return 599, "SPA-UI: could not establish reply baseline"
-    # 4: native trusted click on the submit button. grok's send
-    # control is <button type="submit" data-testid="chat-submit"
-    # aria-label="Submit"> inside the composer <form>; enabled once
-    # the editor holds text. A native Playwright click issues a real
-    # Chromium MouseEvent (isTrusted=true) that grok honors — unlike
-    # the retired synthetic dispatch and unlike Enter (which inserts a
-    # newline in grok's contenteditable rather than submitting).
     try:
-        await _page.locator(submit_sel).first.click(timeout=5_000)
-        logger.info("SPA-UI: native click on submit (trusted)")
-    except Exception:
-        logger.warning("SPA-UI: native submit click failed")
         try:
-            await _page.keyboard.press("Control+Enter")
+            await _page.locator(submit_sel).first.click(timeout=5_000)
         except Exception:
-            try:
-                await _page.keyboard.press("Enter")
-            except Exception:
-                pass
+            # A click timeout is ambiguous. Retrying can send a second copy.
+            return 599, "SPA-UI: submit could not be confirmed"
+        return await _wait_for_reply(_page, turn)
+    finally:
+        with suppress(Exception):
+            await turn.dispose()
 
-    return await _wait_for_reply(_page, previous_count)
+
+# Keep the baseline and comparisons inside the page. A sliding message
+# window can evict an old pair as it renders a new one. Merely counting
+# assistant messages can also mistake a late answer for this request.
+_REPLY_TRACKER = """message => {
+    const selector = '[data-testid="user-message"], [data-testid="assistant-message"]';
+    const text = el => (el.innerText || '').trim().replaceAll('\\r\\n', '\\n');
+    const isUser = el => el.dataset.testid === 'user-message';
+    const expected = message.trim().replaceAll('\\r\\n', '\\n');
+    const old = [...document.querySelectorAll(selector)];
+    const baseline = new WeakSet(old);
+    const repeats = old.filter(el => isUser(el) && text(el) === expected);
+    return () => {
+        const nodes = [...document.querySelectorAll(selector)];
+        const reply = nodes.at(-1), user = nodes.at(-2);
+        if (!expected || !user || !isUser(user) || isUser(reply) ||
+            baseline.has(user) || baseline.has(reply) ||
+            !user.getClientRects().length || !reply.getClientRects().length ||
+            text(user) !== expected ||
+            repeats.some(el => !el.isConnected)) return [false, "", true];
+        const fresh = nodes.filter(el => !baseline.has(el));
+        if (fresh.filter(isUser).length !== 1) return [false, "", true];
+        return [true, (reply.innerText || '').trim(),
+                !!reply.closest('[aria-busy="true"]')];
+    };
+}"""
 
 
-async def _wait_for_reply(page: Page, previous_count: int) -> tuple[int, str]:
-    """Track the newest bubble without transferring the browser's chat history."""
+async def _wait_for_reply(page: Page, turn: JSHandle) -> tuple[int, str]:
+    """Return only a stable reply paired with the submitted user message."""
     start = time.monotonic()
     appear_limit = float(os.environ.get("BRIDGE_APPEAR_TIMEOUT_SEC", "45"))
     settle_limit = float(os.environ.get("BRIDGE_SETTLE_MAX_SEC", "50"))
@@ -1493,26 +1479,20 @@ async def _wait_for_reply(page: Page, previous_count: int) -> tuple[int, str]:
     last_text = ""
     while time.monotonic() < deadline:
         try:
-            count, text, busy = await asyncio.wait_for(
-                page.evaluate("""expected => {
-                    const replies = document.querySelectorAll('[data-testid="assistant-message"]');
-                    if (replies.length !== expected) return [replies.length, "", false];
-                    const last = replies[expected - 1];
-                    return [replies.length, (last?.innerText || '').trim(),
-                            !!last?.closest('[aria-busy="true"]')];
-                }""", previous_count + 1),
+            matched, text, busy = await asyncio.wait_for(
+                page.evaluate("read => read()", turn),
                 timeout=max(0, deadline - time.monotonic()),
             )
         except Exception:
             # A missing observation cannot count toward an uninterrupted stable interval.
-            count, text, busy = 0, "", True
+            matched, text, busy = False, "", True
         now = time.monotonic()
         if now >= deadline:
             break
-        if count == previous_count + 1 and text and first is None:
+        if matched and text and first is None:
             first = now
             deadline = now + settle_limit
-        if count != previous_count + 1 or not text or busy:
+        if not matched or not text or busy:
             stable_since = None
         elif text != last_text or stable_since is None:
             last_text = text
