@@ -10,4 +10,4 @@ Older releases hardcoded the version in 5 places in ``app/main.py`` plus
 ``app/api/cluster.py``; v2.7.6 consolidates here.
 """
 
-__version__ = "5.22.74"
+__version__ = "5.22.75"

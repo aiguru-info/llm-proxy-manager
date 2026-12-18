@@ -905,3 +905,7 @@ independent version exception on 2026-11-09 at 16:16:04 UTC. The 3,244
 inherited gateway lint findings remain explicit debt; all final-head CI and
 scoped checks must pass before release. Gateway 5.22.53 remains unchanged.
 See [candidate evidence, limits and recovery](docs/whisper-4.3.1-security.md).
+
+## Account change delivery
+
+The Users page checks the pending peer count on edit, reset, removal, bulk removal and account restoration. A warning describes the last unconfirmed write. Dismissal does not trigger delivery. A disconnected peer may still accept an old session until it receives a newer account record through signed replication.

@@ -1,16 +1,16 @@
 # Gateway status (2026-12-17)
 
-Both gateways run 5.22.72 from the maintenance branch. The merged 5.22.73
-source combines that release with the disabled local model preset. Deployment and enrollment of the local model remain on hold.
+The deployed gateway baseline is 5.22.74. The 5.22.75 dashboard candidate warns about unconfirmed account changes until dismissed or the Users page is closed. The merged 5.22.73
+source combines that release with the disabled local model preset. Local model enrollment and activation remain on hold.
 The separate 5.23 accelerator work is outside this candidate.
 
-The 5.22.74 review keeps public liveness and peer heartbeats on `/health`.
+Version 5.22.74 keeps public liveness and peer heartbeats on `/health`.
 Before a rollout, migrate diagnostic consumers to `/cluster/health` using a
 current administrator session. Recheck dashboard health polling, peer sends
 and recovery on each node. A successful public heartbeat alone cannot
 confirm synchronization. Keep metrics access controls under separate review.
 
-On the review branch, check the admin response for `pending_user_sync_peers`
+Check the admin response for `pending_user_sync_peers`
 after account changes. A nonzero count means the local change succeeded and
 another peer may still accept an old session. Verify sync and retry delivery
 through the cluster controls. A half-open breaker counts as recovering.
