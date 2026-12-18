@@ -128,6 +128,29 @@ def build_attention_list(providers: list) -> list[dict]:
     return out
 
 
+async def node_attention(db, providers: list) -> list[dict]:
+    """Add a bounded local probe hint without exposing the error or contacting the bridge."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.routing.circuit_breaker import classify_error
+    from app.routing.node_auth_state import read_state
+
+    rows = build_attention_list(providers)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    for row in rows:
+        if row["provider_type"] != "grok-web" or row["reason"] != REASON_UNREACHABLE:
+            continue
+        state = await read_state(db, row["provider_id"])
+        if not state or state.auth_state != "bridge_down" or not state.last_check_at:
+            continue
+        age = now - state.last_check_at
+        if not timedelta() <= age <= timedelta(minutes=30):
+            continue
+        if classify_error(state.last_error or "") == "timeout":
+            row["last_probe"] = "timeout"
+    return rows
+
+
 def _test_ok(result: dict) -> bool:
     for key in ("success", "ok"):
         if key in result:

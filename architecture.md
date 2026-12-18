@@ -12,6 +12,8 @@ The public heartbeat at `/health` exposes four fields. They are `status`, `versi
 
 Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling. The Grok adapter identifies the bridge 1.2 missing-reply deadline so keepalive can record a transient failure even when the bridge omits the word “timeout”.
 
+For Grok providers with an open or recovering breaker, the administrator attention view can label a local timeout from the last 30 minutes. It reads the stored probe result without returning the error body. Browser controls use same-origin status checks only. A missing local control route says nothing about remote inference.
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)

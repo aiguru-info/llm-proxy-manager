@@ -73,13 +73,14 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
   })
 
   const busy = retest.isPending || replaceKey.isPending
+  const timedOut = item.reason === 'unreachable' && item.last_probe === 'timeout'
 
   return (
     <div className="rounded-lg border border-amber-300 dark:border-amber-700 p-3 space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
         <span className="font-medium text-sm text-gray-900 dark:text-gray-100">{item.name}</span>
         <Badge variant="muted">{item.provider_type}</Badge>
-        <Badge variant={item.reason === 'rate_limit' ? 'warning' : 'danger'}>{REASON_LABEL[item.reason]}</Badge>
+        <Badge variant={item.reason === 'rate_limit' ? 'warning' : 'danger'}>{timedOut ? 'Probe timed out' : REASON_LABEL[item.reason]}</Badge>
         <span className="text-xs text-gray-500 dark:text-gray-400">breaker {item.breaker_state}</span>
       </div>
 
@@ -133,7 +134,9 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
       {item.reason === 'unreachable' && (
         <div className="flex items-center gap-2 flex-wrap text-sm">
           <span className="text-gray-600 dark:text-gray-300">
-            Upstream not responding. Next automatic retry {fmtRetry(item.retry_in_sec)}.
+            {timedOut
+              ? 'The latest check ran out of time. Wait for the next automatic check before trying again.'
+              : `Upstream not responding. Next automatic retry ${fmtRetry(item.retry_in_sec)}.`}
           </span>
           <Button size="sm" variant="outline" loading={busy} onClick={() => retest.mutate()}>Re-test now</Button>
         </div>
