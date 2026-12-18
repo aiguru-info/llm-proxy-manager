@@ -1609,6 +1609,14 @@ async def chat(req: Request, _: None = Depends(require_bridge_token)):
 
     # The browser handles its own request metadata. A preflight capture
     # would touch the shared page and wait up to eight seconds for unused data.
+    # A background check can wait for the next sweep. Queueing behind a
+    # long chat can outlive its caller and occupy the browser a second time.
+    if payload.get("skip_if_busy") is True and _lock.locked():
+        return JSONResponse(
+            status_code=409,
+            content={"detail": "bridge_busy"},
+            headers={"Cache-Control": "no-store"},
+        )
     async with _lock:
         # First attempt
         status, text = await _post_to_grok(conv_id, body, statsig_id)

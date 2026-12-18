@@ -2,6 +2,10 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.22.77 and Grok bridge 1.3.1 (unreleased)
+
+- Defer an automatic Grok check when another request holds the shared browser. Preserve the previous result until a check runs. Regular chats retain their existing queue behavior.
+
 ### v5.22.76 (unreleased)
 
 - Show recent Grok probe timeouts separately from connection failures. The provider editor explains when this gateway has no local bridge controls.
