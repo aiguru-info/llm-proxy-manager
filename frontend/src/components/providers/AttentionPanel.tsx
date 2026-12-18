@@ -73,6 +73,7 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
   })
 
   const busy = retest.isPending || replaceKey.isPending
+  const recovering = item.reason === 'unreachable' && item.breaker_state === 'half-open'
   const timedOut = item.reason === 'unreachable' && item.last_probe === 'timeout'
 
   return (
@@ -80,7 +81,9 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
       <div className="flex items-center gap-2 flex-wrap">
         <span className="font-medium text-sm text-gray-900 dark:text-gray-100">{item.name}</span>
         <Badge variant="muted">{item.provider_type}</Badge>
-        <Badge variant={item.reason === 'rate_limit' ? 'warning' : 'danger'}>{timedOut ? 'Probe timed out' : REASON_LABEL[item.reason]}</Badge>
+        <Badge variant={recovering || item.reason === 'rate_limit' ? 'warning' : 'danger'}>
+          {recovering ? 'Checking recovery' : timedOut ? 'Probe timed out' : REASON_LABEL[item.reason]}
+        </Badge>
         <span className="text-xs text-gray-500 dark:text-gray-400">breaker {item.breaker_state}</span>
       </div>
 
@@ -134,9 +137,11 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
       {item.reason === 'unreachable' && (
         <div className="flex items-center gap-2 flex-wrap text-sm">
           <span className="text-gray-600 dark:text-gray-300">
-            {timedOut
-              ? 'The latest check ran out of time. Wait for the next automatic check before trying again.'
-              : `Upstream not responding. Next automatic retry ${fmtRetry(item.retry_in_sec)}.`}
+            {recovering
+              ? 'This gateway is waiting for successful checks before resuming normal traffic.'
+              : timedOut
+                ? 'The latest check ran out of time. Wait for the next automatic check before trying again.'
+                : `Upstream not responding. Next automatic retry ${fmtRetry(item.retry_in_sec)}.`}
           </span>
           <Button size="sm" variant="outline" loading={busy} onClick={() => retest.mutate()}>Re-test now</Button>
         </div>
@@ -178,7 +183,7 @@ export function AttentionPanel({ providers }: { providers?: Provider[] }) {
             </h2>
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Breaker state is per node: a reset here applies to this node only; the peer re-probes on its own.
+            Each gateway tracks its own health checks. A successful manual re-test also requests a reset on reachable peers.
           </p>
           {items.map(it => (
             <Row key={it.provider_id} item={it} provider={providers?.find(p => p.id === it.provider_id)} />
