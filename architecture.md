@@ -411,6 +411,16 @@ counts often have a common cause that is itself cluster-synced):
 | `ApiKeyRecord` | `auth/keys.py` | Lightweight auth result passed through request lifecycle |
 | `PeerNode` | `cluster/manager.py` | Peer state: URL, status, latency, last heartbeat |
 
+## Shared browser diagnostics
+
+Bridge 1.3.0 keeps the existing authentication boundary on both retired
+diagnostic routes and returns 410 before using the shared browser. Chat
+remains serialized. The reply reader polls only the expected new bubble
+and requires two seconds of stable, nonempty text. A busy marker, missing
+bubble or failed read breaks that interval. Timeouts never promote a partial
+reply to a completed message. Text stability is a heuristic when the page
+supplies no explicit completion signal.
+
 ## Extension Points
 
 - **New provider type**: add row to DB, optionally add `infer_capability_profile()` case in `routing/capability_inference.py`
@@ -912,3 +922,7 @@ independent version exception on 2026-11-09 at 16:16:04 UTC. The 3,244
 inherited gateway lint findings remain explicit debt; all final-head CI and
 scoped checks must pass before release. Gateway 5.22.53 remains unchanged.
 See [candidate evidence, limits and recovery](docs/whisper-4.3.1-security.md).
+
+## Account change delivery
+
+The Users page checks the pending peer count on edit, reset, removal, bulk removal and account restoration. A warning describes the last unconfirmed write. Dismissal does not trigger delivery. A disconnected peer may still accept an old session until it receives a newer account record through signed replication.

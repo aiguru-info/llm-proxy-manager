@@ -695,6 +695,30 @@ class TestProviderActions:
 
 
 class TestUserManagement:
+    @pytest.mark.skipif(
+        os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="Synthetic peer outage only"
+    )
+    def test_pending_user_change_warning(self, page: Page):
+        login(page)
+        target = {"id": "fixture", "username": "test-peer", "role": "admin"}
+        page.route("**/api/users", lambda route: route.fulfill(json=[target]))
+        page.route(
+            "**/api/users/fixture",
+            lambda route: route.fulfill(
+                json={**target, "role": "user", "pending_user_sync_peers": 1}
+            ),
+        )
+        page.goto(f"{BASE_URL}/users")
+        page.get_by_role("button", name="Edit test-peer").click()
+        page.locator(".fixed.inset-0 select").select_option("user")
+        page.get_by_role("button", name="Save Changes").click()
+        alert = page.get_by_role("alert").filter(has_text="Account change saved locally")
+        expect(alert).to_contain_text("1 peer did not confirm")
+        expect(alert).to_contain_text("Old sessions may still work")
+        expect(page.get_by_text("User updated", exact=True)).to_have_count(0)
+        alert.get_by_role("button", name="Dismiss").click()
+        expect(alert).to_have_count(0)
+
     def test_create_and_delete_user(self, page: Page):
         """Create a new user then delete it."""
         import time as _time

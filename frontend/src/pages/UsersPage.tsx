@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2, Edit2 } from 'lucide-react'
-import { usersApi } from '@/api'
+import { usersApi, type UserSyncResult } from '@/api'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
@@ -34,13 +34,23 @@ export function UsersPage() {
 
   const { data: users, isLoading } = useQuery({ queryKey: ['users'], queryFn: usersApi.list })
 
+  const [pendingPeers, setPendingPeers] = useState(0)
+
+  function warnIfPending(result: UserSyncResult | undefined) {
+    const count = result?.pending_user_sync_peers ?? 0
+    if (count <= 0) return false
+    setPendingPeers(count)
+    toast.warning('Saved locally. Peer confirmation is pending.')
+    return true
+  }
+
   const saveMutation = useMutation({
     mutationFn: () => editing
       ? usersApi.update(editing.id, { password: form.password || undefined, role: form.role, email: form.email })
       : usersApi.create({ username: form.username, password: form.password, role: form.role, email: form.email || undefined }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['users'] })
-      toast.success(editing ? 'User updated' : 'User created')
+      if (!warnIfPending(result)) toast.success(editing ? 'User updated' : 'User created')
       closeModal()
     },
     onError: (e: Error) => toast.error(e.message),
@@ -48,7 +58,8 @@ export function UsersPage() {
 
   const resetMutation = useMutation({
     mutationFn: (id: string) => usersApi.resetPassword(id),
-    onSuccess: (res: { temporary_password?: string }) => {
+    onSuccess: (res) => {
+      warnIfPending(res)
       setTempPassword(res.temporary_password || null)
       qc.invalidateQueries({ queryKey: ['users'] })
     },
@@ -56,7 +67,10 @@ export function UsersPage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => usersApi.delete(id),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['users'] }); toast.success('User deleted') },
+    onSuccess: (result) => {
+      qc.invalidateQueries({ queryKey: ['users'] })
+      if (!warnIfPending(result)) toast.success('User deleted')
+    },
     onError: (e: Error) => toast.error(e.message),
   })
 
@@ -66,13 +80,14 @@ export function UsersPage() {
       qc.invalidateQueries({ queryKey: ['users'] })
       setSelected(new Set())
       setBulkConfirmOpen(false)
+      const pending = warnIfPending(r)
       if (r.errors?.length) {
         toast.error(
           `Deleted ${r.deleted.length}; ${r.errors.length} skipped (` +
           r.errors.slice(0, 3).map(e => e.reason).join(', ') +
           (r.errors.length > 3 ? ', …' : '') + ')'
         )
-      } else {
+      } else if (!pending) {
         toast.success(`Deleted ${r.deleted.length} user${r.deleted.length === 1 ? '' : 's'}`)
       }
     },
@@ -142,6 +157,14 @@ export function UsersPage() {
           <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4 mr-1.5" />Add User</Button>
         </div>
       </div>
+
+      {pendingPeers > 0 && (
+        <div role="alert" className="rounded-lg border border-amber-500 p-4 text-sm">
+          <strong>Account change saved locally.</strong> {pendingPeers} {pendingPeers === 1 ? 'peer did' : 'peers did'} not confirm the change.
+          {' '}Old sessions may still work there. Check Cluster Peers and verify synchronization before relying on the change.
+          <Button size="sm" variant="ghost" onClick={() => setPendingPeers(0)}>Dismiss</Button>
+        </div>
+      )}
 
       {isLoading ? (
         <div className="flex justify-center py-16"><Spinner /></div>
