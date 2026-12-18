@@ -1,7 +1,6 @@
 """v5.22.60: grok-web fallback skip, probe timeout, provider-test ok flag,
 bridge 401 "logged out" surfacing. No network, no browser."""
 
-import inspect
 import sys
 import types
 
@@ -95,11 +94,34 @@ def test_probe_timeout_per_type():
     assert keepalive._probe_timeout_sec("claude-oauth") == 15
 
 
-def test_grok_probe_branch_uses_override():
-    src = inspect.getsource(keepalive._probe_one)
-    grok = src.split('provider.provider_type == "grok-web"', 1)[1][:1800]
-    assert '_probe_timeout_sec("grok-web")' in grok
-    assert "_PROBE_TIMEOUT_SEC" not in grok
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("bridge", "timeout"), [(False, 60), (True, 120)])
+async def test_grok_probe_branch_uses_override(monkeypatch, bridge, timeout):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.providers import grok_web
+    from app.routing import node_auth_state, router
+
+    provider = _P("deadline", "grok-web")
+    provider.extra_config = {"bridge_url": "https://bridge.invalid"} if bridge else {}
+    monkeypatch.setattr(keepalive, "_probe_allowed", lambda p: True)
+    monkeypatch.setattr(keepalive, "AsyncSessionLocal", MagicMock())
+    monkeypatch.setattr(
+        router, "resolve_chat_model_for_provider", AsyncMock(return_value=("test", None))
+    )
+    monkeypatch.setattr(node_auth_state, "write_local_state", AsyncMock())
+    monkeypatch.setattr(keepalive, "record_outcome", AsyncMock())
+    reply = {"choices": [{"message": {"content": "old"}}]}
+    call = AsyncMock(return_value=reply)
+    monkeypatch.setattr(grok_web, "complete_grok_web", call)
+    await keepalive._probe_one(provider)
+    assert call.await_args.kwargs["timeout"] == timeout
+    outcome = keepalive.record_outcome.await_args.kwargs
+    assert outcome["success"] is (not bridge)
+    if bridge:
+        assert node_auth_state.write_local_state.await_args.args[2] == "bridge_down"
+        assert "old" not in outcome["error_str"]
+        assert "did not match" in outcome["error_str"]
 
 
 # ── D: provider_test ok flag ──────────────────────────────────────────────

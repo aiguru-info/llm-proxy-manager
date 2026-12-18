@@ -295,11 +295,19 @@ async def _probe_one(provider: Provider) -> None:
     # applied here so ALL callers benefit. When consecutive_opens >= N
     # (default 5) AND the backoff window is still active, drop this
     # probe. Backoff is per-provider, 6h by default.
-    from app.routing.circuit_breaker import get_consecutive_opens
+    from app.routing.circuit_breaker import get_consecutive_opens, recovery_in_progress
 
     _co = get_consecutive_opens(provider.id)
     _co_threshold = getattr(settings, "keepalive_chronic_cb_open_threshold", 5)
-    if _co >= _co_threshold:
+    # Let the next normal browser check confirm a successful trial after
+    # backoff. A failed trial reopens the breaker and restores the gate.
+    confirming = (
+        provider.provider_type == "grok-web"
+        and (provider.extra_config or {}).get("bridge_url")
+        and recovery_in_progress(provider.id)
+        and f"chronic_cb_{provider.id}" not in _chronic_backoff_until
+    )
+    if _co >= _co_threshold and not confirming:
         _co_backoff_sec = getattr(
             settings,
             "keepalive_chronic_cb_open_backoff_sec",
@@ -410,15 +418,23 @@ async def _probe_one(provider: Provider) -> None:
         # effect, so a probe failure here is the earliest signal that
         # the operator's session needs re-login.
         from app.providers.grok_web import (
+            BRIDGE_PROBE_TIMEOUT_SEC,
             GrokWebAuthError,
             GrokWebError,
+            bridge_challenge,
             complete_grok_web,
+            probe_reply,
         )
 
         # Browser navigation, submission and reply settling share one deadline.
         # The direct HTTP provider has no browser setup or serialized UI lock.
         extra = provider.extra_config or {}
-        timeout = 120.0 if extra.get("bridge_url") else float(_probe_timeout_sec("grok-web"))
+        marker = None
+        if extra.get("bridge_url"):
+            prompt, marker = bridge_challenge()
+            timeout = BRIDGE_PROBE_TIMEOUT_SEC
+        else:
+            timeout = float(_probe_timeout_sec("grok-web"))
         try:
             resp = await asyncio.wait_for(
                 complete_grok_web(
@@ -429,6 +445,7 @@ async def _probe_one(provider: Provider) -> None:
                 ),
                 timeout=timeout,
             )
+            probe_reply(resp, marker)
             success = True
             usage = resp.get("usage") or {}
             in_tok = int(usage.get("prompt_tokens") or 0)

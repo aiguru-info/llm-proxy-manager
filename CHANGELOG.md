@@ -2,7 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
-### v5.22.76 (unreleased)
+### v5.22.77 (unreleased)
+
+- Give the Grok browser re-test the same 120 second request timeout as the scheduled check. Both require the current check's ten-character answer before reporting success. Invalid replies cannot trigger a peer reset.
+- After the initial pause for repeated failures, allow the next scheduled browser check to confirm a successful recovery trial. Further failures restore the normal hold.
+
+### v5.22.76
 
 - Show half-open providers as checking recovery and distinguish recent Grok probe timeouts from connection failures. The provider editor explains when this gateway has no local bridge controls.
 - Treat the Grok bridge 1.2 reply appearance deadline as a timeout. The probe reports a temporary bridge failure and the caller still receives HTTP 502.

@@ -149,6 +149,28 @@ class GrokWebAuthError(GrokWebError):
         super().__init__(message, status_code=401)
 
 
+BRIDGE_PROBE_TIMEOUT_SEC = 120.0
+
+
+def bridge_challenge() -> tuple[str, str]:
+    """Use a fresh, non-secret marker so a previous reply cannot confirm recovery."""
+    marker = uuid.uuid4().hex[:10].upper()
+    return f"Reply with only these ten characters, without formatting: {marker}", marker
+
+
+def probe_reply(result: dict, marker: str | None) -> str:
+    """An HTTP success without a usable message cannot establish recovery."""
+    try:
+        text = result["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        text = None
+    if not isinstance(text, str) or not text.strip():
+        raise GrokWebError("grok-web 502: missing probe reply")
+    if marker is not None and text.strip() != marker:
+        raise GrokWebError("grok-web 502: probe reply did not match this check")
+    return text
+
+
 def _map_upstream_status(upstream_sc: int) -> int:
     """v3.7.26 (#259) — pick the HTTP status to return to the caller
     when the bridge or grok.com replies with a non-2xx.
