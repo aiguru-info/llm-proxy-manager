@@ -12,6 +12,11 @@ All notable changes since v2.7.6. Older history available in `git log`.
 - Move breaker, worker, node, database, peer and OAuth diagnostics to `GET /cluster/health`. This requires a current dashboard administrator session. Update monitors before upgrading if they consume these fields.
 - Stop the pool test before generating load when authorization or measurement fails.
 
+### Grok bridge 1.3.0 (unreleased)
+
+- Retire shared browser capture and input diagnostics. Authorized requests return 410.
+- Remove an unused preflight wait. Require a new, stable assistant reply before reporting completion. A timeout returns an upstream error without partial text.
+
 ### v5.22.73 (unreleased)
 
 Combines the 5.22.72 gateway fixes with the disabled local model preset from

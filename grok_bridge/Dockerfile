@@ -53,11 +53,15 @@ COPY requirements.txt requirements.lock /app/
 RUN pip install --no-cache-dir --upgrade pip==26.3 \
     && pip install --no-cache-dir -r /app/requirements.txt -c /app/requirements.lock \
     && pip check
-# The base's build-only virtualenv wheel bundle and global pip are unused by
-# both this isolated application environment and the distribution's VNC tools.
-RUN /usr/bin/python3 -m pip uninstall -y virtualenv python-discovery filelock pip \
+# The pinned browser image installs its build tools under /usr/local.
+# Leave Ubuntu's externally managed Python and its VNC dependencies alone.
+RUN cd /usr/local/lib/python3.12/dist-packages \
+    && rm -rf virtualenv virtualenv-*.dist-info python_discovery python_discovery-*.dist-info \
+        filelock filelock-*.dist-info pip pip-*.dist-info /root/.cache/virtualenv \
+    && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.12 /usr/local/bin/virtualenv \
     && /opt/grok-venv/bin/python -m pip uninstall -y pip \
-    && rm -rf /root/.cache/virtualenv
+    && /usr/bin/python3 -c "import websockify" \
+    && /opt/grok-venv/bin/python -c "import fastapi, playwright, uvicorn"
 
 COPY bridge_security.py /app/bridge_security.py
 COPY app.py /app/app.py

@@ -98,3 +98,94 @@ def test_login_html_preserves_subpath_and_hides_token(bridge, monkeypatch):
     assert "/grok-bridge/vnc/vnc.html" in response.text
     assert "grok-bridge/vnc/websockify" in response.text
     assert "/grok-bridge/api/login/start" in response.text
+
+
+@pytest.mark.parametrize("action", ["capture_next_send", "probe_input"])
+def test_retired_diagnostic_cannot_use_shared_browser(bridge, action):
+    module, client, page = bridge
+    response = client.post(
+        f"/api/diagnostic/{action}",
+        headers={"X-Bridge-Token": "synthetic-bridge-test-value"},
+        json={"message": "private sample", "submit": True},
+    )
+    assert response.status_code == 410
+    assert response.headers["cache-control"] == "no-store"
+    assert "private sample" not in response.text
+    assert not page.mock_calls
+    assert not module._context.mock_calls
+
+
+def test_chat_avoids_unused_capture(bridge, monkeypatch):
+    module, client, _ = bridge
+    module._context.cookies.return_value = [
+        {"name": "sso", "value": "fixture"},
+        {"name": "x-userid", "value": "fixture"},
+    ]
+    capture = AsyncMock()
+    monkeypatch.setattr(module, "_capture_statsig_id", capture)
+    send = AsyncMock(return_value=(200, '{"result":{"token":"ok","messageTag":"final"}}'))
+    monkeypatch.setattr(module, "_send_via_spa_ui", send)
+    response = client.post(
+        "/api/chat",
+        headers={"X-Bridge-Token": "synthetic-bridge-test-value"},
+        json={"conversation_id": "fixture", "messages": [{"role": "user", "content": "test"}]},
+    )
+    assert response.status_code == 200
+    capture.assert_not_awaited()
+    send.assert_awaited_once()
+
+
+def _simulate(bridge, monkeypatch, observations, limit):
+    import asyncio
+    from types import SimpleNamespace
+
+    module, _, page = bridge
+    clock = [0.0]
+
+    async def sleep(delay):
+        clock[0] += delay
+
+    monkeypatch.setenv("BRIDGE_APPEAR_TIMEOUT_SEC", "3")
+    monkeypatch.setenv("BRIDGE_SETTLE_MAX_SEC", str(limit))
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(module, "asyncio", SimpleNamespace(sleep=sleep, wait_for=asyncio.wait_for))
+    page.evaluate.side_effect = observations
+    result = asyncio.run(module._wait_for_reply(page, 1))
+    return result, clock[0]
+
+
+def test_wait_restarts_after_busy_missing_and_changing_reads(bridge, monkeypatch, caplog):
+    import json
+
+    caplog.set_level("INFO", logger="grok-bridge")
+    final = (2, "private complete", False)
+    observations = [
+        (1, "old", False),
+        (2, "partial", False),
+        (2, "partial", True),
+        final,
+        RuntimeError("private browser error"),
+        final,
+        (2, "", False),
+        *([final] * 5),
+    ]
+    (status, body), seconds = _simulate(bridge, monkeypatch, observations, 10)
+    assert seconds == 5.5
+    assert status == 200
+    assert json.loads(body)["result"]["token"] == "private complete"
+    assert "first_ms=500 stable_after_ms=3500 total_ms=5500" in caplog.text
+    assert "private" not in caplog.text
+
+
+@pytest.mark.parametrize("sample", [(1, "old", False), (3, "other", False), (2, "", False)])
+def test_missing_or_ambiguous_reply_cannot_succeed(bridge, monkeypatch, sample):
+    (status, body), seconds = _simulate(bridge, monkeypatch, [sample] * 6, 50)
+    assert status == 599 and seconds == 3
+    assert "appearance" in body
+
+
+def test_settling_timeout_never_returns_partial_reply(bridge, monkeypatch, caplog):
+    samples = [(2, f"private {i}", False) for i in range(100)]
+    (status, body), seconds = _simulate(bridge, monkeypatch, samples, 50)
+    assert status == 599 and seconds == 50
+    assert "settling" in body and "private" not in body + caplog.text

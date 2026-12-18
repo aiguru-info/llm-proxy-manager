@@ -404,6 +404,16 @@ counts often have a common cause that is itself cluster-synced):
 | `ApiKeyRecord` | `auth/keys.py` | Lightweight auth result passed through request lifecycle |
 | `PeerNode` | `cluster/manager.py` | Peer state: URL, status, latency, last heartbeat |
 
+## Shared browser diagnostics
+
+Bridge 1.3.0 keeps the existing authentication boundary on both retired
+diagnostic routes and returns 410 before using the shared browser. Chat
+remains serialized. The reply reader polls only the expected new bubble
+and requires two seconds of stable, nonempty text. A busy marker, missing
+bubble or failed read breaks that interval. Timeouts never promote a partial
+reply to a completed message. Text stability is a heuristic when the page
+supplies no explicit completion signal.
+
 ## Extension Points
 
 - **New provider type**: add row to DB, optionally add `infer_capability_profile()` case in `routing/capability_inference.py`
