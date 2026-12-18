@@ -89,15 +89,31 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
     let cancelled = false
     const poll = async () => {
       try {
-        const r = await fetch(`${DEFAULT_BRIDGE_PUBLIC}/api/status`)
-        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        const r = await fetch(`${DEFAULT_BRIDGE_PUBLIC}/api/status`, {
+          redirect: 'manual',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(4500),
+        })
+        if (r.status === 404) {
+          throw new Error('Bridge controls are unavailable on this gateway. Open Grok settings on the gateway hosting the bridge.')
+        }
+        if (r.type === 'opaqueredirect' || r.status === 401 || r.status === 403) {
+          throw new Error('Sign in to this gateway as an administrator to check the bridge.')
+        }
+        if (!r.ok) throw new Error(`Bridge status check failed (HTTP ${r.status}).`)
         const j = (await r.json()) as BridgeStatus
+        if (typeof j?.logged_in !== 'boolean') throw new Error('Bridge status unavailable.')
         if (!cancelled) {
           setStatus(j)
           setStatusErr(null)
         }
       } catch (e) {
-        if (!cancelled) setStatusErr((e as Error).message)
+        if (!cancelled) {
+          setStatus(null)
+          setStatusErr(e instanceof Error && /^(Bridge |Sign in )/.test(e.message)
+            ? e.message
+            : 'Could not check the local bridge. Retrying automatically.')
+        }
       }
     }
     poll()
@@ -207,7 +223,7 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
             <Button
               type="button"
               variant="secondary"
-              disabled={creatingConv}
+              disabled={creatingConv || !status}
               onClick={async () => {
                 setCreatingConv(true)
                 setCreateConvErr(null)
@@ -279,7 +295,9 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
           </p>
         )}
         <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
-          {mode === 'bridge' && !status?.current_conversation_id ? (
+          {mode === 'bridge' && statusErr ? (
+            <>Local controls are unavailable. The gateway may still send requests to a shared bridge.</>
+          ) : mode === 'bridge' && !status?.current_conversation_id ? (
             <>
               Click <strong>Create new</strong> to have the bridge open a
               fresh grok.com chat and auto-fill its UUID. Or paste one
@@ -302,7 +320,7 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
               <div className="text-xs flex-1">
                 {statusErr ? (
                   <span className="text-amber-700 dark:text-amber-400">
-                    Bridge unreachable: {statusErr}
+                    {statusErr}
                   </span>
                 ) : status ? (
                   <span>
@@ -329,17 +347,17 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
               <Button
                 type="button"
                 variant="primary"
+                disabled={Boolean(statusErr)}
                 onClick={() => window.open(`${DEFAULT_BRIDGE_PUBLIC}/login`, '_blank', 'noopener,noreferrer')}
               >
                 {status?.logged_in ? 'Re-sign in' : 'Connect Grok'}
               </Button>
             </div>
-            <p className="text-[11px] text-gray-500 dark:text-gray-400">
-              Click <strong>Connect Grok</strong> to open the bridge's noVNC
-              login tab. Sign in to grok.com via Google OAuth in the embedded
-              browser. The bridge keeps Cloudflare cookies fresh automatically
-              after that.
-            </p>
+            {!statusErr && (
+              <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                Open the bridge login tab to sign in to Grok when needed.
+              </p>
+            )}
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
