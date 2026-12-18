@@ -1,8 +1,10 @@
-# Gateway status (2026-12-17)
+# Gateway status (2026-12-18)
 
-The deployed gateway baseline is 5.22.74. The 5.22.75 dashboard candidate warns about unconfirmed account changes until dismissed or the Users page is closed. The merged 5.22.73
-source combines that release with the disabled local model preset. Local model enrollment and activation remain on hold.
-The separate 5.23 accelerator work is outside this candidate.
+The 5.22.76 candidate classifies the Grok bridge 1.2 missing-reply deadline as a timeout. A failed probe temporarily marks that bridge unavailable. The next successful probe clears the state. No timeout settings change.
+
+The attention panel distinguishes recent local Grok timeouts from connection failures. A gateway without local bridge controls can still use a shared bridge. Open Grok settings on the gateway hosting the bridge for browser controls.
+
+The 5.22.75 dashboard warns about unconfirmed account changes until dismissed or the Users page is closed. Local model enrollment and activation remain on hold.
 
 Version 5.22.74 keeps public liveness and peer heartbeats on `/health`.
 Before a rollout, migrate diagnostic consumers to `/cluster/health` using a

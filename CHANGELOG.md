@@ -2,7 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
-### v5.22.75 (unreleased)
+### v5.22.76 (unreleased)
+
+- Show half-open providers as checking recovery and distinguish recent Grok probe timeouts from connection failures. The provider editor explains when this gateway has no local bridge controls.
+- Treat the Grok bridge 1.2 reply appearance deadline as a timeout. The probe reports a temporary bridge failure and the caller still receives HTTP 502.
+
+### v5.22.75
 
 - Warn administrators when an account change succeeds locally but a peer has yet to confirm it. Verify the peer before relying on a revocation.
 
