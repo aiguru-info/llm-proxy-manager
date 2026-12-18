@@ -1,5 +1,7 @@
 # Gateway status (2026-12-18)
 
+The 5.22.77 gateway marks automatic Grok checks so bridge 1.3.1 can defer them while the browser is busy. Both upgrades are required for deferral. Earlier versions keep their previous behavior. A deferred check waits for the next scheduled sweep and leaves routing unchanged.
+
 The 5.22.76 candidate classifies the Grok bridge 1.2 missing-reply deadline as a timeout. A failed probe temporarily marks that bridge unavailable. The next successful probe clears the state. No timeout settings change.
 
 The attention panel distinguishes recent local Grok timeouts from connection failures. A gateway without local bridge controls can still use a shared bridge. Open Grok settings on the gateway hosting the bridge for browser controls.
