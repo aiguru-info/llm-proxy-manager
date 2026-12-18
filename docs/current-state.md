@@ -1,11 +1,15 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.75. Residency control requires explicit opt-in.
+This review builds on 5.22.76. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
 
 # Gateway status (2026-12-18)
+
+Gateway 5.22.76 classifies the Grok bridge 1.2 missing-reply deadline as a timeout. A failed probe temporarily marks that bridge unavailable. The next successful probe clears the state. No timeout settings change.
+
+The attention panel distinguishes recent local Grok timeouts from connection failures. A gateway without local bridge controls can still use a shared bridge. Open Grok settings on the gateway hosting the bridge for browser controls.
 
 The 5.22.75 dashboard warns about unconfirmed account changes until dismissed or the Users page is closed. Local model enrollment and activation remain on hold.
 
