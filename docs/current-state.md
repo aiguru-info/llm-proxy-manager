@@ -1,23 +1,21 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.74. Residency control requires explicit opt-in.
+This review builds on 5.22.75. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
 
-# Gateway status (2026-12-17)
+# Gateway status (2026-12-18)
 
-Both gateways run 5.22.72 from the maintenance branch. The merged 5.22.73
-source combines that release with the disabled local model preset. Deployment and enrollment of the local model remain on hold.
-The accelerator changes above remain separate from the 5.22 release line.
+The 5.22.75 dashboard warns about unconfirmed account changes until dismissed or the Users page is closed. Local model enrollment and activation remain on hold.
 
-Version 5.22.74 on main keeps public liveness and peer heartbeats on `/health`.
+Version 5.22.74 keeps public liveness and peer heartbeats on `/health`.
 Before a rollout, migrate diagnostic consumers to `/cluster/health` using a
 current administrator session. Recheck dashboard health polling, peer sends
 and recovery on each node. A successful public heartbeat alone cannot
 confirm synchronization. Keep metrics access controls under separate review.
 
-On the review branch, check the admin response for `pending_user_sync_peers`
+Check the admin response for `pending_user_sync_peers`
 after account changes. A nonzero count means the local change succeeded and
 another peer may still accept an old session. Verify sync and retry delivery
 through the cluster controls. A half-open breaker counts as recovering.
@@ -279,3 +277,12 @@ implemented (`redeem_fable_reset()` raises; the endpoint must be captured from a
 live `/usage` response exposes no "resets available" count, so that input is always None.
 The existing 4-hourly scraper writes `external_usage_snapshot` and IS running (fresh rows);
 the stale 2026-05-06 table is `provider_usage_windows`, a different (proxy-internal) table.
+
+## Grok bridge 1.3.0 candidate
+
+The separate bridge candidate retires both shared-browser diagnostics. Remove
+dependencies on capture and input probes before rollout. Use synthetic browser
+fixtures for troubleshooting. The bridge reports reply appearance, the start
+of the stable interval and total wait in milliseconds. A timeout identifies
+the phase without exposing chat text. Validate a private rehearsal and retained
+rollback image before changing any running bridge. The gateway version is unchanged.

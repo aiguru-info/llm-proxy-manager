@@ -472,20 +472,22 @@ export interface BulkDeleteResult {
   errors: { id: string; reason: string }[]
 }
 
+export type UserSyncResult = { pending_user_sync_peers?: number }
+
 export const usersApi = {
   list:   ()                             => api.get<User[]>('/api/users'),
   create: (data: { username: string; password: string; role: string; email?: string }) =>
-    api.post<User>('/api/users', data),
+    api.post<User & UserSyncResult>('/api/users', data),
   update: (id: string, data: { password?: string; role?: string; email?: string }) =>
-    api.patch<User>(`/api/users/${id}`, data),
+    api.patch<User & UserSyncResult>(`/api/users/${id}`, data),
   // v5.22.7 option A — admin-initiated reset. Omit `password` and the
   // server returns a generated one ONCE in `temporary_password`.
   resetPassword: (id: string, password?: string) =>
-    api.post<{ ok: boolean; username: string; temporary_password?: string }>(
+    api.post<UserSyncResult & { ok: boolean; username: string; temporary_password?: string }>(
       `/api/users/${id}/reset-password`, password ? { password } : {}),
-  delete: (id: string)                   => api.delete<void>(`/api/users/${id}`),
+  delete: (id: string)                   => api.delete<UserSyncResult>(`/api/users/${id}`),
   // v5.0.22 — bulk-delete endpoint (BUG-070 + bulk-UX feature)
-  bulkDelete: (ids: string[])            => api.post<BulkDeleteResult>('/api/users/bulk_delete', { ids }),
+  bulkDelete: (ids: string[])            => api.post<BulkDeleteResult & UserSyncResult>('/api/users/bulk_delete', { ids }),
 }
 
 // ── Monitoring ────────────────────────────────────────────────────────────────

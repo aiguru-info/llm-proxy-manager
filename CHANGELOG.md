@@ -11,11 +11,20 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 - Opted-in asynchronous requests can wait for local capacity in a bounded queue. Poll the returned Run on the accepting node. Local-only requests constrain secondary inference as well as the primary dispatch.
 
-### v5.22.74 (unreleased)
+### v5.22.75
+
+- Warn administrators when an account change succeeds locally but a peer has yet to confirm it. Verify the peer before relying on a revocation.
+
+### v5.22.74
 
 - Limit public `GET /health` to status, version and provider counts, including for signed-in callers.
 - Move breaker, worker, node, database, peer and OAuth diagnostics to `GET /cluster/health`. This requires a current dashboard administrator session. Update monitors before upgrading if they consume these fields.
 - Stop the pool test before generating load when authorization or measurement fails.
+
+### Grok bridge 1.3.0 (unreleased)
+
+- Retire shared browser capture and input diagnostics. Authorized requests return 410.
+- Remove an unused preflight wait. Require a new, stable assistant reply before reporting completion. A timeout returns an upstream error without partial text.
 
 ### v5.22.73 (unreleased)
 
