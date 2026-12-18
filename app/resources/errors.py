@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 # code -> (status, default retry_after_sec)
 ADMISSION_CONTRACT: dict[str, tuple[int, int]] = {
+    "accelerator_busy": (503, 15),
     "model_loading": (503, 30),
     "vram_exhausted": (503, 90),
     "ram_watermark": (503, 30),
@@ -51,7 +52,11 @@ class ResourceUnavailable(Exception):
         return mapped[0] if mapped else 503
 
     def headers(self) -> dict[str, str]:
-        return {"Retry-After": str(int(self.retry_after_sec))}
+        return {
+            "Retry-After": str(int(self.retry_after_sec)),
+            "X-LLMP-Accelerator": self.accelerator,
+            "X-LLMP-Queue-Depth": str(self.queue_depth),
+        }
 
     def body(self) -> dict[str, Any]:
         return {

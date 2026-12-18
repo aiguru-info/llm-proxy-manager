@@ -89,6 +89,8 @@ def _builtin_dim_names() -> set[str]:
         "region",
         "context-length",
         "modality",
+        "accelerator",
+        "residency",
         "max-ttft",
         "max-cost-per-1k",
         "effort",

@@ -198,6 +198,9 @@ OPENAI_RETRIES_TOTAL = Counter(
 
 # v5.23 — local accelerator telemetry (read-only). Resource gauges, not
 # MCP capability-signalling back-pressure.
+LOCAL_MODEL_SWAPS_TOTAL = Counter(
+    "llmp_local_model_swaps_total", "Observed changes between resident models."
+)
 LOCAL_VRAM_USED_BYTES = Gauge(
     "llmp_local_vram_used_bytes",
     "Observed VRAM used bytes per local accelerator (0 when unknown).",

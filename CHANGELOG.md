@@ -7,6 +7,8 @@ All notable changes since v2.7.6. Older history available in `git log`.
 - Operators can opt into exclusive Ollama residency management on a single-worker backend.
 - Native Windows installations use a user-local SQLite path by default. The focused Windows workflow checks accelerator telemetry and model binding.
 
+- Optional admission checks distinguish caller limits (429) from insufficient host capacity (503). Residency hints, dwell time and affinity protect active models.
+
 ### v5.22.76
 
 - Show half-open providers as checking recovery and distinguish recent Grok probe timeouts from connection failures. The provider editor explains when this gateway has no local bridge controls.

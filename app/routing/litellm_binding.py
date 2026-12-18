@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.db import Provider
 from app.providers.local_batch import is_local_batch, validate_local_batch
+from app.providers.ollama_endpoint import ollama_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +338,9 @@ def build_litellm_kwargs(provider: Provider) -> dict:
     # request to api.openai.com (defaulting from the ``openai/`` prefix)
     # and the user_<id>::<JWT> token gets rejected as "Incorrect API
     # key provided" — the exact symptom that confused v4.4.31..v4.4.34.
-    if provider.base_url and provider.provider_type in ("ollama", "compatible", "cursor-oauth"):
+    if provider.provider_type == "ollama" and settings.local_accel_enabled:
+        kwargs["api_base"] = ollama_endpoint(provider)
+    elif provider.base_url and provider.provider_type in ("ollama", "compatible", "cursor-oauth"):
         kwargs["api_base"] = provider.base_url
     from app.routing.aliases import effective_timeout_sec
 

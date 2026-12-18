@@ -97,6 +97,27 @@ def score_candidate(profile: CapabilityProfile, hint: LMRHHint) -> tuple[float, 
 
     for dim in hint.dimensions:
         match dim.key:
+            case "accelerator" | "residency":
+                if profile.accelerator is None:
+                    if dim.key == "residency" and dim.value in {"any", "cold-ok"}:
+                        continue
+                    if dim.required:
+                        return float("-inf"), [dim.key]
+                    unmet.append(dim.key)
+                    continue
+                if dim.key == "accelerator":
+                    match_local = dim.value == "local" and profile.accelerator != "remote"
+                    matched = dim.value == profile.accelerator or match_local
+                else:
+                    matched = dim.value in {"any", "cold-ok"} or (
+                        dim.value == "warm" and profile.residency == "warm"
+                    )
+                if matched:
+                    score += 5
+                elif dim.required:
+                    return float("-inf"), [dim.key]
+                else:
+                    unmet.append(dim.key)
             case "task":
                 compatible = TASK_ALIASES.get(dim.value, [dim.value])
                 if any(t in profile.tasks for t in compatible):
