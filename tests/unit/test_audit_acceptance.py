@@ -220,3 +220,74 @@ def test_direct_probe_respects_sweep_policy(monkeypatch):
     provider.auto_skip_until = None
     monkeypatch.setattr(keepalive, "_probe_backoff_until", {provider.id: float("inf")})
     assert not keepalive._probe_allowed(provider)
+
+
+async def test_signed_demotion_outage_then_full_sync_revokes_session(nodes, monkeypatch):
+    """A disconnected peer keeps its local role until the next successful sync."""
+    import json
+
+    from app.cluster.auth import verify_cluster_request
+
+    sender, receiver = nodes
+    for factory in nodes:
+        async with factory.begin() as db:
+            for name in ("operator", "target"):
+                db.add(User(id=name, username=name, role="admin", password_hash="unused"))
+
+    peer = manager.PeerNode("receiver", "Receiver", "https://receiver.test")
+    monkeypatch.setattr(manager, "_peers", {peer.id: peer})
+    monkeypatch.setattr(settings, "cluster_enabled", True)
+    monkeypatch.setattr(settings, "cluster_node_id", "sender")
+    monkeypatch.setattr(settings, "cluster_sync_secret", secrets.token_hex(32))
+    monkeypatch.setattr(sync, "_peer_key_costs", {})
+    monkeypatch.setattr(cluster_sync_metrics, "record_attempt", lambda *_: None)
+    app = FastAPI()
+    app.include_router(cluster.router)
+    app.include_router(users.router)
+
+    async def get_receiver_db():
+        async with receiver() as db:
+            yield db
+
+    app.dependency_overrides[database.get_db] = get_receiver_db
+    receiver_transport = httpx.ASGITransport(app=app)
+    deliveries = []
+    offline = True
+
+    async def peer_link(request):
+        assert request.url.path == "/cluster/sync"
+        assert verify_cluster_request(request.content, request.headers["x-cluster-sig"])
+        body = json.loads(request.content)
+        deliveries.append(bool(body.get("user_edits_only")))
+        assert any(row["id"] == "target" and row["role"] == "user" for row in body["users"])
+        if offline:
+            raise httpx.ConnectError("synthetic partition", request=request)
+        return await receiver_transport.handle_async_request(request)
+
+    options = manager.peer_http_options
+    monkeypatch.setattr(
+        manager,
+        "peer_http_options",
+        lambda p: {**options(p), "transport": httpx.MockTransport(peer_link)},
+    )
+    token = await admin.create_session("target", "target", "admin")
+    async with httpx.AsyncClient(
+        transport=receiver_transport,
+        base_url=peer.url,
+        cookies={admin.SESSION_COOKIE_NAME: token},
+    ) as client:
+        assert (await client.get("/api/users")).status_code == 200
+        async with sender() as db:
+            result = await users.update_user("target", users.UserUpdate(role="user"), db, None)
+        assert result["pending_user_sync_peers"] == 1
+        assert deliveries == [True]
+        async with sender() as db:
+            assert (await db.get(User, "target")).role == "user"
+        assert (await client.get("/api/users")).status_code == 200
+
+        offline = False
+        assert await manager.push_sync(peer, sender)
+        assert deliveries == [True, False]
+        async with receiver() as db:
+            assert (await db.get(User, "target")).role == "user"
+        assert (await client.get("/api/users")).status_code == 401

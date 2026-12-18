@@ -602,273 +602,10 @@ async def status():
 
 
 @app.post("/api/diagnostic/capture_next_send")
-async def capture_next_send(req: Request, _: None = Depends(require_bridge_token)):
-    """v5.0.18 diagnostic — arm a request listener and capture the next
-    POST to grok.com's chat-create or chat-responses endpoint, fired
-    from inside the bridge's own Chromium tab.
-
-    Usage:
-        1. Operator opens the noVNC viewer and navigates to grok.com.
-        2. Operator calls this endpoint (with X-Bridge-Token).
-        3. Within ``timeout`` seconds, operator clicks 'New chat' in
-           grok.com (or sends a message in an existing chat) — anything
-           that fires a real SPA POST to the chat API.
-        4. The endpoint returns the captured URL, method, headers,
-           and request body of that POST.
-
-    This solves the "DevTools clipboard quirk in noVNC" problem: we
-    don't need the operator to copy-paste the request payload. We
-    observe it from inside the same browser the operator is driving.
-
-    Body params (all optional):
-        timeout_sec:  how long to wait (default 60, max 180)
-        path_match:   substring to match in URL (default
-                      'app-chat/conversations'; matches both /new
-                      and /<id>/responses)
-    """
-    if _page is None:
-        raise HTTPException(503, "playwright not ready")
-    try:
-        body = await req.json()
-    except Exception:
-        body = {}
-    timeout_sec = float(body.get("timeout_sec") or 60.0)
-    timeout_sec = max(5.0, min(180.0, timeout_sec))
-    path_match = body.get("path_match") or "app-chat/conversations"
-
-    captured: dict = {}
-    fut: asyncio.Future = asyncio.get_event_loop().create_future()
-
-    def _on_req(playwright_req):
-        try:
-            if playwright_req.method != "POST":
-                return
-            if "grok.com" not in playwright_req.url:
-                return
-            if path_match not in playwright_req.url:
-                return
-            if fut.done():
-                return
-            # Capture URL, method, headers, and body. Body may be None
-            # for some requests; we serialize whatever is available.
-            try:
-                post_data = playwright_req.post_data
-            except Exception:
-                post_data = None
-            try:
-                post_json = playwright_req.post_data_json
-            except Exception:
-                post_json = None
-            captured.update({
-                "url": playwright_req.url,
-                "method": playwright_req.method,
-                "headers": dict(playwright_req.headers),
-                "post_data": (post_data or "")[:50_000],
-                "post_data_json": post_json,
-            })
-            fut.set_result(True)
-        except Exception:
-            pass
-
-    _page.on("request", _on_req)
-    try:
-        try:
-            await asyncio.wait_for(fut, timeout=timeout_sec)
-            captured["timed_out"] = False
-        except asyncio.TimeoutError:
-            captured["timed_out"] = True
-    finally:
-        try:
-            _page.remove_listener("request", _on_req)
-        except Exception:
-            pass
-
-    # Redact authorization-type headers in the response just in case
-    # logs of this endpoint end up somewhere visible — the actual
-    # value lives in the bridge's existing cookie jar so the operator
-    # doesn't need it returned.
-    if captured.get("headers"):
-        for h in ("cookie", "authorization"):
-            for k in list(captured["headers"].keys()):
-                if k.lower() == h:
-                    captured["headers"][k] = "<redacted>"
-
-    return captured
-
-
 @app.post("/api/diagnostic/probe_input")
-async def probe_input(req: Request, _: None = Depends(require_bridge_token)):
-    """v1.1.0 diagnostic (2026-08-06) — type a message into grok's editor
-    WITHOUT submitting, then report: which selector matched, what text the
-    editor actually holds afterward, the submit button's disabled state and
-    inventory, and a base64 screenshot. Lets us see (headless) whether the
-    typed text registers in grok's controlled input — the root question
-    behind "send POST never fires". Body: {conversation_id, message?}.
-    """
-    global _page
-    if _page is None:
-        raise HTTPException(503, "playwright not ready")
-    try:
-        body = await req.json()
-    except Exception:
-        body = {}
-    conv_id = body.get("conversation_id") or _conv_id_from_url(_page.url)
-    message = body.get("message") or "probe test 123"
-    out: dict = {"conversation_id": conv_id, "message": message, "steps": []}
-
-    try:
-        if conv_id and conv_id not in (_page.url or ""):
-            await _page.goto(f"{GROK_BASE}/c/{conv_id}",
-                             wait_until="domcontentloaded", timeout=20_000)
-        try:
-            await _page.wait_for_load_state("networkidle", timeout=8_000)
-        except PlaywrightTimeout:
-            pass
-        await asyncio.sleep(0.6)
-
-        input_selectors = [
-            'div[contenteditable="true"]',
-            'textarea[placeholder*="What"]',
-            'textarea[placeholder*="Ask"]',
-            'textarea',
-        ]
-        matched = None
-        for sel in input_selectors:
-            try:
-                loc = _page.locator(sel).first
-                if await loc.count() == 0:
-                    continue
-                await loc.wait_for(state="visible", timeout=4_000)
-                await loc.click()
-                # REAL per-key events (keydown/keypress/beforeinput/input)
-                # — what Lexical/ProseMirror editors require. insert_text
-                # (CDP Input.insertText) does NOT generate these.
-                await loc.press_sequentially(message, delay=25)
-                matched = sel
-                out["steps"].append(f"typed via press_sequentially into {sel!r}")
-                break
-            except Exception as e:
-                out["steps"].append(f"selector {sel!r} failed: {str(e)[:100]}")
-                continue
-        out["matched_selector"] = matched
-
-        await asyncio.sleep(0.4)
-        # Read back editor content + dump the COMPOSER's buttons (those
-        # inside the form/region that holds the contenteditable) with
-        # their outerHTML so we can craft a selector for grok's now
-        # testid-less send button (the black up-arrow circle).
-        introspect = await _page.evaluate(
-            """(sel) => {
-                const el = sel ? document.querySelector(sel) : null;
-                const editorText = el ? (el.value !== undefined ? el.value : el.innerText) : null;
-                // Find the composer container: nearest form OR the closest
-                // ancestor of the editor that also contains a button.
-                let composer = null;
-                if (el) {
-                    composer = el.closest('form');
-                    if (!composer) {
-                        let p = el;
-                        for (let i = 0; i < 8 && p; i++) {
-                            if (p.querySelector && p.querySelector('button')) { composer = p; break; }
-                            p = p.parentElement;
-                        }
-                    }
-                }
-                const scope = composer || document;
-                const cbtns = Array.from(scope.querySelectorAll('button')).map(b => ({
-                    testid: b.getAttribute('data-testid'),
-                    aria: b.getAttribute('aria-label'),
-                    type: b.getAttribute('type'),
-                    disabled: b.disabled,
-                    visible: !!(b.offsetWidth || b.offsetHeight),
-                    has_svg: !!b.querySelector('svg'),
-                    html: (b.outerHTML || '').slice(0, 220),
-                })).filter(b => b.visible);
-                return {editor_text: editorText, composer_is_form: !!composer && composer.tagName === 'FORM',
-                        composer_tag: composer ? composer.tagName : null, composer_buttons: cbtns};
-            }""",
-            matched,
-        )
-        out["editor_text_after_typing"] = introspect.get("editor_text")
-        out["composer_tag"] = introspect.get("composer_tag")
-        out["composer_is_form"] = introspect.get("composer_is_form")
-        out["composer_buttons"] = introspect.get("composer_buttons")
-
-        # Optionally submit and record EVERY grok POST URL that fires, so
-        # we can discover grok's current send/response endpoint.
-        if body.get("click_submit"):
-            posts: list[str] = []
-            _NOISE = ("log_metric", "monitoring", "/_data/", "GetGrokCredits",
-                      "statsig", "/i/js", "sentry", "/api/rpc?")
-            def _rec(r):
-                try:
-                    if "grok.com" not in r.url:
-                        return
-                    if any(n in r.url for n in _NOISE):
-                        return
-                    posts.append(f"{r.method} {r.url}")
-                except Exception:
-                    pass
-            _page.on("request", _rec)
-            # Also catch WebSocket opens (grok may stream over WS).
-            ws_urls: list[str] = []
-            _page.on("websocket", lambda ws: ws_urls.append(ws.url))
-            try:
-                await _page.locator(
-                    'button[data-testid="chat-submit"]:not([disabled]), '
-                    'button[type="submit"]:not([disabled])'
-                ).first.click(timeout=5_000)
-                out["steps"].append("clicked submit (native)")
-            except Exception as e:
-                out["steps"].append(f"submit click failed: {str(e)[:100]}")
-            await asyncio.sleep(12.0)
-            try:
-                _page.remove_listener("request", _rec)
-            except Exception:
-                pass
-            # strip conv id for readability
-            out["post_urls_after_submit"] = [
-                u.replace(conv_id, "<CID>") if conv_id else u for u in posts
-            ]
-            out["websocket_urls"] = ws_urls
-
-        # Dump message-bubble DOM structure so we can scrape the reply
-        # from the DOM (grok routes the send POST through a service worker
-        # that _page.on('response') cannot see; the RENDERED response is
-        # the reliable source).
-        try:
-            out["message_dom"] = await _page.evaluate(
-                """() => {
-                    const probe = (sel) => Array.from(document.querySelectorAll(sel))
-                        .slice(-6).map(e => ({
-                            sel, testid: e.getAttribute('data-testid'),
-                            cls: (e.className || '').toString().slice(0, 80),
-                            text: (e.innerText || '').trim().slice(0, 120),
-                        }));
-                    const out = {};
-                    for (const sel of [
-                        '[data-testid*="message" i]',
-                        '[data-testid*="response" i]',
-                        '[class*="message-bubble" i]',
-                        '[class*="response" i]',
-                        'div.prose', '.markdown', '[class*="markdown" i]',
-                    ]) {
-                        const hits = probe(sel);
-                        if (hits.length) out[sel] = hits;
-                    }
-                    return out;
-                }"""
-            )
-        except Exception as e:
-            out["message_dom_err"] = str(e)[:120]
-
-        shot = await _page.screenshot(type="png")
-        import base64 as _b64
-        out["screenshot_b64_len"] = len(shot)
-        out["screenshot_b64"] = _b64.b64encode(shot).decode()
-    except Exception as e:
-        out["error"] = f"{type(e).__name__}: {e}"
-    return out
+async def retired_browser_diagnostic(_: None = Depends(require_bridge_token)):
+    """The shared chat browser must never be used as a diagnostic recorder."""
+    raise HTTPException(410, "Shared browser diagnostics retired")
 
 
 @app.post("/api/conversation/new")
@@ -1635,33 +1372,7 @@ def _build_grok_create_body(message: str) -> dict:
 
 
 async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
-    """v5.0.20 — Drive the SPA's send button via Playwright instead of
-    replaying the POST ourselves. Returns (status, text) matching the
-    httpx contract so chat()'s downstream parsing is unchanged.
-
-    Why this exists: grok's anti-bot rejects requests with reused or
-    SDK-generated-then-replayed ``x-statsig-id`` nonces (see commit
-    5bfa56f). The SPA's own ``Send`` button triggers the React handler
-    that mints a fresh statsig in-call and fires the request through
-    its native API client — which IS what grok's anti-bot accepts. So
-    we just let the SPA do it.
-
-    Steps:
-      1. Navigate to ``/c/<conv_id>`` if not already there. Hydrate.
-      2. Install a response listener for the next ``/responses`` POST.
-      3. Type the message via ``insert_text`` + InputEvent dispatch
-         so React's controlled input sees it.
-      4. Click ``data-testid="chat-submit"`` via React-fiber direct
-         onClick invocation (bypasses ``isTrusted=false`` rejection).
-      5. Await the response listener for up to 45 seconds; return the
-         full streamed NDJSON body.
-
-    Cost: ~15-30 seconds per chat (page navigation + SPA streaming).
-    Suitable for the provider Test path and ad-hoc chat. Production
-    routing should still prefer OpenRouter for grok-3 (no bot
-    detection, ~3s end-to-end).
-    """
-    global _last_429_at, _last_429_body
+    """Submit once under the caller's lock. Only accept a new, stable reply."""
     if _page is None:
         return 599, "playwright not ready"
 
@@ -1675,7 +1386,8 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
             await _page.goto(f"{GROK_BASE}/c/{conv_id}",
                              wait_until="domcontentloaded", timeout=20_000)
         except Exception as e:
-            logger.warning("SPA-UI: nav to /c/%s failed: %s", conv_id, e)
+            logger.warning("SPA-UI: navigation failed (%s)", type(e).__name__)
+            return 599, "SPA-UI: navigation failed"
     # Whether we just navigated or were already here, the SPA may
     # be mid-stream from a previous chat — the textarea is hidden
     # while a response is generating. Wait for network to settle so
@@ -1689,219 +1401,135 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
         pass
     await asyncio.sleep(0.5)
 
-    # ── Step 2: arm a response listener for the next /responses POST ─
-    target_path = f"/conversations/{conv_id}/responses"
-    fut: asyncio.Future = asyncio.get_event_loop().create_future()
-
-    async def _on_response(resp):
+    # ── Step 3: type the message into the SPA's textarea ─────────
+    # Wait up to 15s for the textarea to appear. After a previous
+    # chat's response stream, the SPA hides the input until the
+    # assistant message lands, then re-renders it. 3s wasn't long
+    # enough on slower runs.
+    typed_ok = False
+    for sel in (
+        'div[contenteditable="true"]',
+        'textarea[placeholder*="What"]',
+        'textarea[placeholder*="Ask"]',
+        'textarea',
+    ):
         try:
-            if resp.request.method != "POST":
-                return
-            if target_path not in resp.url:
-                return
-            if fut.done():
-                return
-            # Buffer the full body. For streaming NDJSON, .text() blocks
-            # until the response stream completes.
-            try:
-                text = await resp.text()
-            except Exception as e:
-                text = ""
-                logger.warning("SPA-UI: .text() failed: %s", e)
-            if not fut.done():
-                fut.set_result((resp.status, text))
-        except Exception as e:
-            logger.debug("SPA-UI response listener err: %s", e)
+            loc = _page.locator(sel).first
+            await loc.wait_for(state="visible", timeout=15_000)
+            await loc.click()
+            # v5.21.17 (2026-08-06) — type with REAL per-key events via
+            # press_sequentially (keydown/keypress/beforeinput/input),
+            # which grok's Lexical-style contenteditable editor requires
+            # to register content. The prior keyboard.insert_text (CDP
+            # Input.insertText) inserted text the editor's model never
+            # saw, so submit stayed a no-op and the /responses POST never
+            # fired (confirmed 2026-08-06 via capture diagnostic).
+            await loc.press_sequentially(message, delay=25)
+            typed_ok = True
+            break
+        except Exception:
+            continue
+    if not typed_ok:
+        return 599, "SPA-UI: no usable textarea found"
 
-    # Playwright will await async listeners.
-    _page.on("response", _on_response)
+    # ── Step 4: submit via TRUSTED events ────────────────────────
+    # v5.21.17 (2026-08-06) — grok's anti-bot IGNORES the synthetic
+    # React-fiber onClick used through v5.21.16 (spoofing isTrusted
+    # does NOT fire the real send). Diagnostic proof: on a send, the
+    # only POST grok fired was
+    # /app-chat/conversations/<id>/load-responses — the actual
+    # /responses send POST never fired, so every chat 599'd after the
+    # 45s wait. Chromium marks Playwright's OWN keyboard/mouse input
+    # isTrusted=true, so we now drive the submit with REAL events:
+    #   4a. keyboard Enter (grok's chat input sends on Enter)
+    #   4b. native locator.click() on the submit button (fallback,
+    #       covers contenteditable inputs where Enter inserts a
+    #       newline instead of submitting)
+    # The synthetic react-fiber path is retired.
+    submit_sel = (
+        'button[data-testid="chat-submit"]:not([disabled]), '
+        'button[data-testid*="submit" i]:not([disabled]), '
+        'button[data-testid*="send" i]:not([disabled]), '
+        'button[aria-label*="Send" i]:not([disabled]), '
+        'button[aria-label*="submit" i]:not([disabled]), '
+        'button[type="submit"]:not([disabled]), '
+        'form button[type="submit"]:not([disabled])'
+    )
 
     try:
-        # ── Step 3: type the message into the SPA's textarea ─────────
-        # Wait up to 15s for the textarea to appear. After a previous
-        # chat's response stream, the SPA hides the input until the
-        # assistant message lands, then re-renders it. 3s wasn't long
-        # enough on slower runs.
-        typed_ok = False
-        for sel in (
-            'div[contenteditable="true"]',
-            'textarea[placeholder*="What"]',
-            'textarea[placeholder*="Ask"]',
-            'textarea',
-        ):
-            try:
-                loc = _page.locator(sel).first
-                await loc.wait_for(state="visible", timeout=15_000)
-                await loc.click()
-                # v5.21.17 (2026-08-06) — type with REAL per-key events via
-                # press_sequentially (keydown/keypress/beforeinput/input),
-                # which grok's Lexical-style contenteditable editor requires
-                # to register content. The prior keyboard.insert_text (CDP
-                # Input.insertText) inserted text the editor's model never
-                # saw, so submit stayed a no-op and the /responses POST never
-                # fired (confirmed 2026-08-06 via capture diagnostic).
-                await loc.press_sequentially(message, delay=25)
-                typed_ok = True
-                break
-            except Exception:
-                continue
-        if not typed_ok:
-            return 599, "SPA-UI: no usable textarea found"
-
-        # ── Step 4: submit via TRUSTED events ────────────────────────
-        # v5.21.17 (2026-08-06) — grok's anti-bot IGNORES the synthetic
-        # React-fiber onClick used through v5.21.16 (spoofing isTrusted
-        # does NOT fire the real send). Diagnostic proof: on a send, the
-        # only POST grok fired was
-        # /app-chat/conversations/<id>/load-responses — the actual
-        # /responses send POST never fired, so every chat 599'd after the
-        # 45s wait. Chromium marks Playwright's OWN keyboard/mouse input
-        # isTrusted=true, so we now drive the submit with REAL events:
-        #   4a. keyboard Enter (grok's chat input sends on Enter)
-        #   4b. native locator.click() on the submit button (fallback,
-        #       covers contenteditable inputs where Enter inserts a
-        #       newline instead of submitting)
-        # The synthetic react-fiber path is retired.
-        submit_sel = (
-            'button[data-testid="chat-submit"]:not([disabled]), '
-            'button[data-testid*="submit" i]:not([disabled]), '
-            'button[data-testid*="send" i]:not([disabled]), '
-            'button[aria-label*="Send" i]:not([disabled]), '
-            'button[aria-label*="submit" i]:not([disabled]), '
-            'button[type="submit"]:not([disabled]), '
-            'form button[type="submit"]:not([disabled])'
-        )
-        # Surface a grok testid rename as data (not a generic timeout):
-        # dump the button inventory when no enabled submit control is
-        # present at send time.
+        previous_count = await _page.locator('[data-testid="assistant-message"]').count()
+    except Exception:
+        return 599, "SPA-UI: could not establish reply baseline"
+    # 4: native trusted click on the submit button. grok's send
+    # control is <button type="submit" data-testid="chat-submit"
+    # aria-label="Submit"> inside the composer <form>; enabled once
+    # the editor holds text. A native Playwright click issues a real
+    # Chromium MouseEvent (isTrusted=true) that grok honors — unlike
+    # the retired synthetic dispatch and unlike Enter (which inserts a
+    # newline in grok's contenteditable rather than submitting).
+    try:
+        await _page.locator(submit_sel).first.click(timeout=5_000)
+        logger.info("SPA-UI: native click on submit (trusted)")
+    except Exception:
+        logger.warning("SPA-UI: native submit click failed")
         try:
-            if await _page.locator(submit_sel).first.count() == 0:
-                inv = await _page.evaluate("""() => {
-                    return Array.from(document.querySelectorAll('button')).slice(0, 20).map(b => ({
-                        testid: b.getAttribute('data-testid'),
-                        aria: b.getAttribute('aria-label'),
-                        type: b.getAttribute('type'),
-                        text: (b.textContent || '').trim().slice(0, 30),
-                        disabled: b.disabled,
-                        visible: !!(b.offsetWidth || b.offsetHeight),
-                        has_svg: !!b.querySelector('svg'),
-                    }));
-                }""")
-                logger.warning(
-                    "SPA-UI: no enabled submit control; button_inventory=%s",
-                    [b for b in inv if b.get("visible")][:10],
-                )
-        except Exception as exc:
-            logger.debug("SPA-UI: submit-control probe failed: %r", exc)
-
-        # Snapshot existing assistant replies BEFORE submitting so we can
-        # detect the NEW one. grok's bubbles carry stable testids:
-        # data-testid="assistant-message" / "user-message".
-        async def _assistant_texts() -> list:
-            try:
-                return await _page.evaluate(
-                    "() => Array.from(document.querySelectorAll("
-                    "'[data-testid=\"assistant-message\"]')).map("
-                    "e => (e.innerText || '').trim())"
-                )
-            except Exception:
-                return []
-        pre_n = len(await _assistant_texts())
-
-        submit_methods: list[str] = []
-        # 4: native trusted click on the submit button. grok's send
-        # control is <button type="submit" data-testid="chat-submit"
-        # aria-label="Submit"> inside the composer <form>; enabled once
-        # the editor holds text. A native Playwright click issues a real
-        # Chromium MouseEvent (isTrusted=true) that grok honors — unlike
-        # the retired synthetic dispatch and unlike Enter (which inserts a
-        # newline in grok's contenteditable rather than submitting).
-        try:
-            await _page.locator(submit_sel).first.click(timeout=5_000)
-            submit_methods.append("native_click")
-            logger.info("SPA-UI: native click on submit (trusted)")
-        except Exception as e:
-            logger.warning("SPA-UI: native submit click failed: %s", e)
-            try:
-                await _page.keyboard.press("Control+Enter")
-                submit_methods.append("ctrl_enter")
-            except Exception:
-                try:
-                    await _page.keyboard.press("Enter")
-                    submit_methods.append("enter")
-                except Exception:
-                    pass
-
-        # ── Step 5: SCRAPE the reply from the DOM ────────────────────
-        # v5.21.17 (2026-08-06) — grok routes the send POST through a
-        # service worker that _page.on('response') CANNOT observe
-        # (confirmed: send succeeds + reply renders, but no page-level
-        # /responses event ever fires — every prior chat 599'd here). So
-        # we read the RENDERED assistant reply instead: wait for a new
-        # assistant-message bubble, then for its text to stop growing
-        # (stream settled). Robust to grok's send-transport changes.
-        # Two-phase, tightly bounded so a failed/blocked send never holds
-        # the bridge _lock for long (probes + real traffic serialize on it):
-        #   A) wait up to APPEAR_TIMEOUT for a NEW assistant bubble to
-        #      appear+become non-empty. If none, the send didn't take —
-        #      return 599 fast so the proxy fails over to OpenRouter.
-        #   B) once it appears, wait for its text to stop growing (stream
-        #      settled), capped by SETTLE_MAX.
-        # 2026-08-18: both were hardcoded (25s / 50s). Observed grok.com
-        # first-token latency reached >25s repeatedly (see the 16:47 and
-        # 16:49 scrape failures on 2026-08-18), so a slow-but-healthy reply
-        # was being thrown away as a failure and tripping the provider's
-        # circuit breaker. Raised the appear window to 45s and made both
-        # env-tunable so this can be adjusted without an image rebuild.
-        # Keep APPEAR_TIMEOUT + SETTLE_MAX comfortably under the caller's
-        # GROK_WEB_USER_TIMEOUT_SEC or the outer timeout fires first and the
-        # work is wasted anyway.
-        APPEAR_TIMEOUT = float(os.environ.get("BRIDGE_APPEAR_TIMEOUT_SEC", "45"))
-        SETTLE_MAX = float(os.environ.get("BRIDGE_SETTLE_MAX_SEC", "50"))
-        appear_deadline = time.time() + APPEAR_TIMEOUT
-        last_text = ""
-        stable_since = None
-        appeared = False
-        settle_deadline = None
-        while True:
-            now = time.time()
-            if not appeared and now >= appear_deadline:
-                break
-            if appeared and settle_deadline and now >= settle_deadline:
-                break
-            cur = await _assistant_texts()
-            if len(cur) > pre_n and cur[-1]:
-                if not appeared:
-                    appeared = True
-                    settle_deadline = time.time() + SETTLE_MAX
-                txt = cur[-1]
-                if txt == last_text:
-                    if stable_since and (time.time() - stable_since) >= 2.0:
-                        break  # stream settled
-                else:
-                    last_text = txt
-                    stable_since = time.time()
-            await asyncio.sleep(0.5)
-        if not appeared or not last_text:
-            logger.warning(
-                "SPA-UI: no new assistant reply within %.0fs (methods=%s)",
-                APPEAR_TIMEOUT, "+".join(submit_methods) or "none",
-            )
-            return 599, "SPA-UI: no reply rendered after submit"
-        logger.info(
-            "SPA-UI: scraped reply (%d chars) via %s",
-            len(last_text), "+".join(submit_methods) or "none",
-        )
-        # Emit synthetic NDJSON the chat() parser already understands
-        # ({"result": {"token": ..., "messageTag": "final"}}).
-        return 200, json.dumps(
-            {"result": {"token": last_text, "messageTag": "final"}}
-        )
-    finally:
-        try:
-            _page.remove_listener("response", _on_response)
+            await _page.keyboard.press("Control+Enter")
         except Exception:
-            pass
+            try:
+                await _page.keyboard.press("Enter")
+            except Exception:
+                pass
+
+    return await _wait_for_reply(_page, previous_count)
+
+
+async def _wait_for_reply(page: Page, previous_count: int) -> tuple[int, str]:
+    """Track the newest bubble without transferring the browser's chat history."""
+    start = time.monotonic()
+    appear_limit = float(os.environ.get("BRIDGE_APPEAR_TIMEOUT_SEC", "45"))
+    settle_limit = float(os.environ.get("BRIDGE_SETTLE_MAX_SEC", "50"))
+    deadline = start + appear_limit
+    first = stable_since = None
+    last_text = ""
+    while time.monotonic() < deadline:
+        try:
+            count, text, busy = await asyncio.wait_for(
+                page.evaluate("""expected => {
+                    const replies = document.querySelectorAll('[data-testid="assistant-message"]');
+                    if (replies.length !== expected) return [replies.length, "", false];
+                    const last = replies[expected - 1];
+                    return [replies.length, (last?.innerText || '').trim(),
+                            !!last?.closest('[aria-busy="true"]')];
+                }""", previous_count + 1),
+                timeout=max(0, deadline - time.monotonic()),
+            )
+        except Exception:
+            # A missing observation cannot count toward an uninterrupted stable interval.
+            count, text, busy = 0, "", True
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        if count == previous_count + 1 and text and first is None:
+            first = now
+            deadline = now + settle_limit
+        if count != previous_count + 1 or not text or busy:
+            stable_since = None
+        elif text != last_text or stable_since is None:
+            last_text = text
+            stable_since = now
+        elif now - stable_since >= 2:
+            logger.info(
+                "SPA-UI: reply settled first_ms=%d stable_after_ms=%d total_ms=%d",
+                (first - start) * 1000, (stable_since - start) * 1000, (now - start) * 1000,
+            )
+            return 200, json.dumps(
+                {"result": {"token": text, "messageTag": "final"}}
+            )
+        await asyncio.sleep(min(0.5, max(0, deadline - time.monotonic())))
+
+    phase = "appearance" if first is None else "settling"
+    logger.warning("SPA-UI: reply timeout phase=%s total_ms=%d", phase, (time.monotonic() - start) * 1000)
+    return 599, f"SPA-UI: reply {phase} timed out"
 
 
 async def _post_to_grok(conv_id: str, body: dict, statsig_id: Optional[str]) -> tuple[int, str]:
@@ -1934,7 +1562,7 @@ async def chat(req: Request, _: None = Depends(require_bridge_token)):
        - messages:        list[dict]  required
        - model:           str         optional (grok-3|grok-4 etc, defaults grok-3)
        - conversation_id: str         required (operator's grok.com conv UUID)
-       - statsig_id:      str         optional (we'll capture one if absent)
+       - statsig_id:      str         optional (ignored by the SPA)
        - stream:          bool        optional (NDJSON pass-through if True)
     """
     payload = await req.json()
@@ -1979,45 +1607,12 @@ async def chat(req: Request, _: None = Depends(require_bridge_token)):
     prompt = _flatten_messages(messages)
     body = _build_grok_body(prompt, mode_id)
 
-    # v5.0.19 — statsig-id priority order:
-    #   1. caller-supplied (rare; only if proxy passes one)
-    #   2. context-level cache (updated by ANY SPA traffic — operator's
-    #      manual chats, suggestions stream from typing, etc.)
-    #   3. fresh capture (provoke a keystroke + listen)
-    # The cache is the meaningful fix: as long as SPA activity is
-    # occurring SOMEWHERE in the browser, we have a fresh nonce.
-    #
-    # v5.0.22 / remediation Batch 2 (BUG-052): the SPA-driven flow
-    # mutates _page state (goto, textarea typing, button click,
-    # response listener). Concurrent /api/chat calls without
-    # serialization corrupt each other — confirmed via 2-call
-    # reproducer (one returned wrong content, the other failed with
-    # "chat-submit not found"). The whole flow now runs under _lock.
-    # 429 cool-off check above remains outside (read-only state).
+    # The browser handles its own request metadata. A preflight capture
+    # would touch the shared page and wait up to eight seconds for unused data.
     async with _lock:
-        if not statsig_id:
-            # Accept cache up to 10 minutes old. Statsig nonces don't
-            # encode a strict timestamp but they do rotate; staleness
-            # beyond ~10min reads as suspicious to grok's anti-bot.
-            if _last_valid_statsig and (time.time() - _last_valid_statsig_at) < 600:
-                statsig_id = _last_valid_statsig
-                logger.info("chat: using cached statsig (age=%.1fs)",
-                            time.time() - _last_valid_statsig_at)
-            else:
-                statsig_id = await _capture_statsig_id(timeout_sec=8.0)
-                if statsig_id:
-                    logger.info("chat: captured fresh statsig")
-
         # First attempt
         status, text = await _post_to_grok(conv_id, body, statsig_id)
 
-        # On 401/403: refresh page (Playwright will silently solve any CF
-        # challenge), then retry once. The retry goes through
-        # _post_to_grok → _send_via_spa_ui, which drives the SPA itself; a
-        # passed-in statsig_id is ignored on that path (the SPA mints its
-        # own per-request statsig). The pre-retry capture below is kept
-        # only because the bridge could fall back to the legacy httpx
-        # path in a future revision.
         if status in (401, 403) and INFERENCE_RETRY_AFTER_REFRESH:
             logger.warning("grok.com %s — refreshing playwright page and retrying", status)
             # v5.0.25 / Batch 5 (BUG-060) — invalidate the statsig
@@ -2027,7 +1622,6 @@ async def chat(req: Request, _: None = Depends(require_bridge_token)):
             # context-level listener observing the next SPA traffic.
             invalidate_statsig_cache(reason=f"chat.{status}")
             await _force_refresh()
-            statsig_id = await _capture_statsig_id(timeout_sec=8.0) or statsig_id
             status, text = await _post_to_grok(conv_id, body, statsig_id)
 
     if status != 200:
