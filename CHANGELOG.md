@@ -2,14 +2,18 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
-### v5.22.78 (unreleased)
+### Grok bridge 1.3.4 (unreleased)
 
-- Batch capability, latest first-token timing and daily spend reads during provider selection. Keep ranking inputs in candidate order and skip spend calculations when no candidate has a daily cap.
+- Record a fixed reason when the browser cannot confirm a new answer. Keep chat text, URLs and browser errors out of these timeout logs. The reply still has to match a single new user message and settle before the deadline.
 
 ### Grok bridge 1.3.3 (unreleased)
 
 - Create a new chat with one browser submission. If confirmation fails, check Grok history before trying again. The operation leaves the provider configuration unchanged.
 - Remove the separate creation request, response previews and browser diagnostics from this operation. Require an empty composer and the expected HTTPS site.
+
+### v5.22.78 (unreleased)
+
+- Batch capability, latest first-token timing and daily spend reads during provider selection. Keep ranking inputs in candidate order and skip spend calculations when no candidate has a daily cap.
 
 ### v5.22.77 and Grok bridge 1.3.2 (unreleased)
 

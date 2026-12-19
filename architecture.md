@@ -422,6 +422,12 @@ bubble or failed read breaks that interval. Timeouts never promote a partial
 reply to a completed message. Text stability is a heuristic when the page
 supplies no explicit completion signal.
 
+The bridge records the last observation on timeout using a fixed set of
+categories. Rejected observations return no page text. The category stays in
+the bridge log. Callers receive only the timeout phase. A page redraw can
+replace several user messages at once and make an otherwise visible reply
+ambiguous.
+
 ## Extension Points
 
 - **New provider type**: add row to DB, optionally add `infer_capability_profile()` case in `routing/capability_inference.py`
