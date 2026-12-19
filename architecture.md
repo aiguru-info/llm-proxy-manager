@@ -422,6 +422,12 @@ bubble or failed read breaks that interval. Timeouts never promote a partial
 reply to a completed message. Text stability is a heuristic when the page
 supplies no explicit completion signal.
 
+Existing chats use the same unique, visible and enabled chat submit button
+as chat creation. A generic form submit can reload the document and destroy
+the reply tracker. The bridge checks the target conversation before typing
+and submission. Ambiguous controls stop the operation. A change of chat
+path during polling invalidates the reply.
+
 The bridge records the last observation on timeout using a fixed set of
 categories. Rejected observations return no page text. The category stays in
 the bridge log. Callers receive only the timeout phase. A page redraw can

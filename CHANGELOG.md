@@ -2,6 +2,10 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### Grok bridge 1.3.5 (unreleased)
+
+- Send only from the requested chat using its dedicated submit control. An earlier form on the page could receive a click and interrupt reply tracking. Reject ambiguous editors, ambiguous buttons and replies from another chat path.
+
 ### Grok bridge 1.3.4 (unreleased)
 
 - Record a fixed reason when the browser cannot confirm a new answer. Keep chat text, URLs and browser errors out of these timeout logs. The reply still has to match a single new user message and settle before the deadline.
