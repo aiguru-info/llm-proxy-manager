@@ -203,13 +203,13 @@ def test_uncertain_submit_is_not_repeated(bridge):
     from unittest.mock import MagicMock
 
     module, _, page = bridge
-    page.url = "https://fixture.invalid/c/example"
+    page.url = "https://grok.com/c/" + "a" * 32
     editor = AsyncMock()
     editor.evaluate.return_value = False
     submit = AsyncMock()
     submit.click.side_effect = TimeoutError
-    page.locator = MagicMock(side_effect=[MagicMock(first=editor), MagicMock(first=submit)])
-    status, body = asyncio.run(module._send_via_spa_ui("example", "fixture"))
+    page.locator = MagicMock(side_effect=[editor, submit])
+    status, body = asyncio.run(module._send_via_spa_ui("a" * 32, "fixture"))
     assert status == 599 and "submit" in body
     submit.click.assert_awaited_once()
     page.keyboard.press.assert_not_awaited()
@@ -290,3 +290,32 @@ def test_timeout_logs_only_fixed_observation_names(bridge, monkeypatch, caplog, 
     assert detail == "SPA-UI: reply appearance timed out"
     assert f"observation={reason}" in caplog.text
     assert "private" not in caplog.text
+
+
+@pytest.mark.parametrize("target", ["", "invalid", "../redirect", "a" * 32 + "?other"])
+def test_invalid_chat_cannot_navigate_or_type(bridge, target):
+    import asyncio
+
+    module, _, page = bridge
+    status, _ = asyncio.run(module._send_via_spa_ui(target, "fixture"))
+    assert status == 599
+    page.goto.assert_not_called()
+    page.locator.assert_not_called()
+
+
+def test_redirect_cannot_receive_a_prompt(bridge):
+    import asyncio
+    from unittest.mock import MagicMock
+
+    module, _, page = bridge
+    target = "a" * 32
+    page.url = "https://example.test/?next=https://grok.com/c/" + target
+    editor = AsyncMock()
+    editor.evaluate.return_value = False
+    page.locator = MagicMock(return_value=editor)
+    status, _ = asyncio.run(module._send_via_spa_ui(target, "fixture"))
+    assert status == 599
+    page.goto.assert_awaited_once()
+    editor.click.assert_not_awaited()
+    editor.press_sequentially.assert_not_awaited()
+    page.evaluate_handle.assert_not_called()
