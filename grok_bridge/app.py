@@ -877,13 +877,28 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
 _REPLY_TRACKER = """message => {
     const selector = '[data-testid="user-message"], [data-testid="assistant-message"]';
     const text = el => (el.innerText || '').trim().replaceAll('\\r\\n', '\\n');
+    // Keep the entire visible body. Never search for the expected string
+    // inside a larger message, another candidate body or a button label.
+    const userText = row => {
+        if (row.matches('button')) return null;
+        if (!row.querySelector('button')) return text(row);
+        const bodies = [...row.childNodes].filter(node =>
+            node.nodeType === Node.TEXT_NODE ? node.textContent.trim() :
+            node.nodeType === Node.ELEMENT_NODE && !node.matches('button'));
+        if (bodies.length !== 1) return null;
+        const body = bodies[0];
+        if (body.nodeType === Node.TEXT_NODE) return body.textContent.trim();
+        if (body.querySelector('button') ||
+            !body.checkVisibility({opacityProperty: true, visibilityProperty: true})) return null;
+        return text(body);
+    };
     const isUser = el => el.dataset.testid === 'user-message';
     const expected = message.trim().replaceAll('\\r\\n', '\\n');
     const path = location.pathname;
     let changed = false;
     const old = [...document.querySelectorAll(selector)];
     const baseline = new WeakSet(old);
-    const repeats = old.filter(el => isUser(el) && text(el) === expected);
+    const repeats = old.filter(el => isUser(el) && (text(el) === expected || userText(el) === expected));
     return () => {
         const nodes = [...document.querySelectorAll(selector)];
         const reply = nodes.at(-1), user = nodes.at(-2);
@@ -896,7 +911,11 @@ _REPLY_TRACKER = """message => {
         if (!expected || baseline.has(user) || baseline.has(reply)) return reject("not_new");
         if (!user.getClientRects().length || !reply.getClientRects().length)
             return reject("hidden");
-        if (text(user) !== expected) return reject("different_user_text");
+        if (!user.checkVisibility({opacityProperty: true, visibilityProperty: true}))
+            return reject("hidden");
+        const rendered = userText(user);
+        if (rendered === null) return reject("ambiguous_body");
+        if (rendered !== expected) return reject("different_user_text");
         if (repeats.some(el => !el.isConnected)) return reject("repeat_evicted");
         const fresh = nodes.filter(el => !baseline.has(el));
         if (fresh.filter(isUser).length !== 1) return reject("ambiguous");
@@ -909,7 +928,7 @@ _REPLY_TRACKER = """message => {
 # Only these constants may cross from a rejected page observation into logs.
 _REJECTED_TURN = (
     "no_messages", "no_reply", "no_user", "not_new", "hidden",
-    "different_user_text", "repeat_evicted", "ambiguous", "chat_changed",
+    "different_user_text", "repeat_evicted", "ambiguous", "chat_changed", "ambiguous_body",
 )
 
 
@@ -921,7 +940,8 @@ async def _wait_for_reply(page: Page, turn: JSHandle) -> tuple[int, str]:
     deadline = start + appear_limit
     first = stable_since = None
     last_text = ""
-    observation = "no_read"
+    observation = last_read = "no_read"
+    reads = failures = 0
     while time.monotonic() < deadline:
         try:
             matched, text, busy, reason = await asyncio.wait_for(
@@ -933,7 +953,10 @@ async def _wait_for_reply(page: Page, turn: JSHandle) -> tuple[int, str]:
             else:
                 observation = reason if reason in _REJECTED_TURN else "unrecognized"
                 matched, text, busy = False, "", True
+            last_read = observation
+            reads += 1
         except Exception:
+            failures += 1
             observation = "read_failed"
             # A missing observation cannot count toward an uninterrupted stable interval.
             matched, text, busy = False, "", True
@@ -960,8 +983,10 @@ async def _wait_for_reply(page: Page, turn: JSHandle) -> tuple[int, str]:
 
     phase = "appearance" if first is None else "settling"
     logger.warning(
-        "SPA-UI: reply timeout phase=%s observation=%s total_ms=%d",
+        "SPA-UI: reply timeout phase=%s observation=%s total_ms=%d "
+        "last_read=%s reads=%d failures=%d",
         phase, observation, (time.monotonic() - start) * 1000,
+        last_read, reads, failures,
     )
     return 599, f"SPA-UI: reply {phase} timed out"
 
