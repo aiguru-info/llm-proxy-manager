@@ -4,7 +4,7 @@ See [current deployment status](docs/current-state.md) and the [Grok bridge rele
 
 ## Routing profile reads
 
-After access and availability filtering, the router reads matching model capabilities and latest first-token times for up to 400 providers per batch. A third query sums spend since UTC midnight for providers with daily budgets. The latest metric lookup uses the existing provider and bucket index. Each request constructs fresh profiles in candidate order.
+After access and availability filtering, the router reads matching model capabilities and latest first-token times for up to 400 providers per batch. The latest timing query also sums spend since UTC midnight for providers with daily budgets. A conditional expression skips that range scan for all other providers. The latest metric lookup uses the existing provider and bucket index. Each request constructs fresh profiles in candidate order.
 
 ## Dashboard and API-key access
 

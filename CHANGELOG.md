@@ -4,7 +4,7 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 ### v5.22.78 (unreleased)
 
-- Batch capability, latest first-token timing and daily spend reads during provider selection. Keep ranking inputs in candidate order and skip spend queries when no candidate has a daily cap.
+- Batch capability, latest first-token timing and daily spend reads during provider selection. Keep ranking inputs in candidate order and skip spend calculations when no candidate has a daily cap.
 
 ### Grok bridge 1.3.3 (unreleased)
 

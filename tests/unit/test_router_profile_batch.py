@@ -87,7 +87,7 @@ async def test_budget_latest_metric_and_duplicate_capabilities(store):
     await db.commit()
     reads.clear()
     profiles = await _load_profiles(db, [b, a, c, d])
-    assert len(reads) == 3
+    assert len(reads) == 2
     assert profiles[1].context_length == 2000
     assert [p.avg_ttft_ms for p in profiles] == [40, 42, 0, 0]
     assert [p.over_daily_budget for p in profiles] == [False, True, False, True]

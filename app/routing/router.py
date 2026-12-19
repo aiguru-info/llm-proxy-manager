@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import case, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -203,25 +203,21 @@ async def _load_profiles(db: AsyncSession, providers: list[Provider]) -> list[Ca
             .limit(1)
             .scalar_subquery()
         )
-        latency = await db.execute(
-            select(Provider.id, latest).where(Provider.id.in_([p.id for p in batch]))
+        spend = (
+            select(func.sum(ProviderMetric.total_cost_usd))
+            .where(ProviderMetric.provider_id == Provider.id, ProviderMetric.bucket_ts >= midnight)
+            .scalar_subquery()
         )
-        ttft = dict(latency.all())
-
-        limited = [p.id for p in batch if p.daily_budget_usd is not None]
-        costs = {}
-        if limited:
-            totals = await db.execute(
-                select(ProviderMetric.provider_id, func.sum(ProviderMetric.total_cost_usd))
-                .where(
-                    ProviderMetric.provider_id.in_(limited), ProviderMetric.bucket_ts >= midnight
-                )
-                .group_by(ProviderMetric.provider_id)
-            )
-            costs = dict(totals.all())
-
+        # CASE skips the bucket range scan for providers with no daily cap.
+        metrics = await db.execute(
+            select(
+                Provider.id, latest, case((Provider.daily_budget_usd.is_not(None), spend))
+            ).where(Provider.id.in_([p.id for p in batch]))
+        )
+        values = {pid: (ttft, cost or 0.0) for pid, ttft, cost in metrics}
         for p in batch:
-            profiles.append(_profile(p, caps.get(p.id), ttft.get(p.id), costs.get(p.id) or 0.0))
+            ttft, cost = values.get(p.id, (None, 0.0))
+            profiles.append(_profile(p, caps.get(p.id), ttft, cost))
     return profiles
 
 
