@@ -13,7 +13,7 @@ from starlette.requests import HTTPConnection, Request
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
-BRIDGE_VERSION = "1.3.3"
+BRIDGE_VERSION = "1.3.4"
 SESSION_RECHECK_SECONDS = 30
 TOKEN_ONLY_PATHS = {
     "/api/chat",

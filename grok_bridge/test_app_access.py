@@ -158,15 +158,15 @@ def test_wait_restarts_after_busy_missing_and_changing_reads(bridge, monkeypatch
     import json
 
     caplog.set_level("INFO", logger="grok-bridge")
-    final = (True, "private complete", False)
+    final = (True, "private complete", False, "paired")
     observations = [
-        (False, "old", False),
-        (True, "partial", False),
-        (True, "partial", True),
+        (False, "old", False, "not_new"),
+        (True, "partial", False, "paired"),
+        (True, "partial", True, "paired"),
         final,
         RuntimeError("private browser error"),
         final,
-        (True, "", False),
+        (True, "", False, "paired"),
         *([final] * 5),
     ]
     (status, body), seconds = _simulate(bridge, monkeypatch, observations, 10)
@@ -178,7 +178,12 @@ def test_wait_restarts_after_busy_missing_and_changing_reads(bridge, monkeypatch
 
 
 @pytest.mark.parametrize(
-    "sample", [(False, "old", False), (False, "other", False), (True, "", False)]
+    "sample",
+    [
+        (False, "old", False, "not_new"),
+        (False, "other", False, "ambiguous"),
+        (True, "", False, "paired"),
+    ],
 )
 def test_missing_or_ambiguous_reply_cannot_succeed(bridge, monkeypatch, sample):
     (status, body), seconds = _simulate(bridge, monkeypatch, [sample] * 6, 50)
@@ -187,7 +192,7 @@ def test_missing_or_ambiguous_reply_cannot_succeed(bridge, monkeypatch, sample):
 
 
 def test_settling_timeout_never_returns_partial_reply(bridge, monkeypatch, caplog):
-    samples = [(True, f"private {i}", False) for i in range(100)]
+    samples = [(True, f"private {i}", False, "paired") for i in range(100)]
     (status, body), seconds = _simulate(bridge, monkeypatch, samples, 50)
     assert status == 599 and seconds == 50
     assert "settling" in body and "private" not in body + caplog.text
@@ -267,3 +272,21 @@ def test_busy_creation_does_not_queue_or_navigate(bridge, monkeypatch):
         page.goto.assert_not_called()
     finally:
         module._lock.release()
+
+
+@pytest.mark.parametrize(
+    "read, reason",
+    [
+        ([False, "", True, "no_user"], "no_user"),
+        ([False, "", True, "no_reply"], "no_reply"),
+        ([False, "", True, "ambiguous"], "ambiguous"),
+        ([False, "", True, "private webpage text"], "unrecognized"),
+        (RuntimeError("private browser failure"), "read_failed"),
+    ],
+)
+def test_timeout_logs_only_fixed_observation_names(bridge, monkeypatch, caplog, read, reason):
+    (status, detail), seconds = _simulate(bridge, monkeypatch, [read] * 6, 50)
+    assert status == 599 and seconds == 3
+    assert detail == "SPA-UI: reply appearance timed out"
+    assert f"observation={reason}" in caplog.text
+    assert "private" not in caplog.text
