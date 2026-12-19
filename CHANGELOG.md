@@ -2,6 +2,10 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### Grok bridge 1.3.4 (unreleased)
+
+- Record a fixed reason when the browser cannot confirm a new answer. Keep chat text, URLs and browser errors out of these timeout logs. The reply still has to match a single new user message and settle before the deadline.
+
 ### Grok bridge 1.3.3 (unreleased)
 
 - Create a new chat with one browser submission. If confirmation fails, check Grok history before trying again. The operation leaves the provider configuration unchanged.

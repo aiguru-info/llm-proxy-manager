@@ -22,6 +22,9 @@ async def run():
         for case in (
             "sliding",
             "wrong",
+            "no_messages",
+            "no_reply",
+            "rerender",
             "missing",
             "multiple",
             "changing",
@@ -53,8 +56,11 @@ async def run():
                         main.appendChild(el);
                         return el;
                     }
+                    if (kind === 'no_messages') { main.replaceChildren(); return; }
+                    if (kind === 'rerender') main.innerHTML = main.innerHTML;
                     if (kind !== 'missing')
                         add('user', kind === 'wrong' ? 'different' : editor.innerText);
+                    if (kind === 'no_reply') return;
                     const el = add('assistant','answer');
                     if (kind === 'multiple') add('assistant','extra');
                     if (kind === 'changing') setInterval(() => el.textContent += '!', 100);

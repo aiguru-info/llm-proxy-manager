@@ -878,17 +878,28 @@ _REPLY_TRACKER = """message => {
     return () => {
         const nodes = [...document.querySelectorAll(selector)];
         const reply = nodes.at(-1), user = nodes.at(-2);
-        if (!expected || !user || !isUser(user) || isUser(reply) ||
-            baseline.has(user) || baseline.has(reply) ||
-            !user.getClientRects().length || !reply.getClientRects().length ||
-            text(user) !== expected ||
-            repeats.some(el => !el.isConnected)) return [false, "", true];
+        const reject = reason => [false, "", true, reason];
+        if (!nodes.length) return reject("no_messages");
+        if (isUser(reply)) return reject("no_reply");
+        if (!user || !isUser(user)) return reject("no_user");
+        if (!expected || baseline.has(user) || baseline.has(reply)) return reject("not_new");
+        if (!user.getClientRects().length || !reply.getClientRects().length)
+            return reject("hidden");
+        if (text(user) !== expected) return reject("different_user_text");
+        if (repeats.some(el => !el.isConnected)) return reject("repeat_evicted");
         const fresh = nodes.filter(el => !baseline.has(el));
-        if (fresh.filter(isUser).length !== 1) return [false, "", true];
+        if (fresh.filter(isUser).length !== 1) return reject("ambiguous");
         return [true, (reply.innerText || '').trim(),
-                !!reply.closest('[aria-busy="true"]')];
+                !!reply.closest('[aria-busy="true"]'), "paired"];
     };
 }"""
+
+
+# Only these constants may cross from a rejected page observation into logs.
+_REJECTED_TURN = (
+    "no_messages", "no_reply", "no_user", "not_new", "hidden",
+    "different_user_text", "repeat_evicted", "ambiguous",
+)
 
 
 async def _wait_for_reply(page: Page, turn: JSHandle) -> tuple[int, str]:
@@ -899,13 +910,20 @@ async def _wait_for_reply(page: Page, turn: JSHandle) -> tuple[int, str]:
     deadline = start + appear_limit
     first = stable_since = None
     last_text = ""
+    observation = "no_read"
     while time.monotonic() < deadline:
         try:
-            matched, text, busy = await asyncio.wait_for(
+            matched, text, busy, reason = await asyncio.wait_for(
                 page.evaluate("read => read()", turn),
                 timeout=max(0, deadline - time.monotonic()),
             )
+            if matched is True and reason == "paired" and isinstance(text, str) and type(busy) is bool:
+                observation = "empty" if not text else "busy" if busy else "unstable"
+            else:
+                observation = reason if reason in _REJECTED_TURN else "unrecognized"
+                matched, text, busy = False, "", True
         except Exception:
+            observation = "read_failed"
             # A missing observation cannot count toward an uninterrupted stable interval.
             matched, text, busy = False, "", True
         now = time.monotonic()
@@ -930,7 +948,10 @@ async def _wait_for_reply(page: Page, turn: JSHandle) -> tuple[int, str]:
         await asyncio.sleep(min(0.5, max(0, deadline - time.monotonic())))
 
     phase = "appearance" if first is None else "settling"
-    logger.warning("SPA-UI: reply timeout phase=%s total_ms=%d", phase, (time.monotonic() - start) * 1000)
+    logger.warning(
+        "SPA-UI: reply timeout phase=%s observation=%s total_ms=%d",
+        phase, observation, (time.monotonic() - start) * 1000,
+    )
     return 599, f"SPA-UI: reply {phase} timed out"
 
 
