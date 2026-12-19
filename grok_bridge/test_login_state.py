@@ -99,3 +99,24 @@ def test_refresh_tick_ok_when_logged_in(bridge, monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         asyncio.run(module._cookie_refresh_loop())
     assert module._last_refresh_status == "ok"
+
+
+def test_only_authenticated_signed_in_probes_can_defer(bridge, monkeypatch):
+    module, client, _ = bridge
+    headers = {"X-Bridge-Token": TOKEN}
+    probe = {**CHAT, "skip_if_busy": True}
+    send = AsyncMock(return_value=(200, '{"result":{"token":"ok","messageTag":"final"}}'))
+    monkeypatch.setattr(module, "_post_to_grok", send)
+    monkeypatch.setattr(module._lock, "locked", lambda: True)
+    assert client.post("/api/chat", json=probe).status_code in (401, 403)
+    assert client.post("/api/chat", json=probe, headers=headers).status_code == 401
+    module._context.cookies.return_value = LOGGED_IN
+    response = client.post("/api/chat", headers=headers, json=probe)
+    assert response.status_code == 409 and response.json() == {"detail": "bridge_busy"}
+    assert response.headers["cache-control"] == "no-store"
+    send.assert_not_awaited()
+    assert client.post("/api/chat", headers=headers, json=CHAT).status_code == 200
+    send.assert_awaited_once()
+    monkeypatch.setattr(module._lock, "locked", lambda: False)
+    assert client.post("/api/chat", headers=headers, json=probe).status_code == 200
+    assert send.await_count == 2

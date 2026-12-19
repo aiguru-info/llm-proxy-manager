@@ -690,24 +690,29 @@ async def _test_grok_web(provider: Provider) -> dict:
     string that anti-bot signature-fingerprinted).
     """
     from app.providers.grok_web import (
+        BRIDGE_PROBE_TIMEOUT_SEC,
         GrokWebAuthError,
         GrokWebError,
+        bridge_challenge,
         complete_grok_web,
+        probe_reply,
     )
     from app.routing.circuit_breaker import is_billing_error, record_failure, record_success
 
     model = provider.default_model or "grok-3"
-    prompt = _random.choice(_GROK_TEST_PROMPTS)
+    extra = provider.extra_config or {}
+    if extra.get("bridge_url"):
+        prompt, marker = bridge_challenge()
+    else:
+        prompt, marker = _random.choice(_GROK_TEST_PROMPTS), None
     try:
         result = await complete_grok_web(
-            provider.extra_config or {},
+            extra,
             messages=[{"role": "user", "content": prompt}],
             model=model,
-            timeout=30.0,
+            timeout=BRIDGE_PROBE_TIMEOUT_SEC if extra.get("bridge_url") else 30.0,
         )
-        text = ""
-        if result.get("choices"):
-            text = result["choices"][0].get("message", {}).get("content", "") or ""
+        text = probe_reply(result, marker)
         await record_success(provider.id)
         return {"success": True, "response": text, "model": model}
     except GrokWebAuthError as e:

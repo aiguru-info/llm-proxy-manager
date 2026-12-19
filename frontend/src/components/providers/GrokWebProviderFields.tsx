@@ -295,6 +295,7 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
           </p>
         )}
         <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">
+          Reusing a Grok conversation can share earlier messages across calls. Keep unrelated callers separate.{' '}
           {mode === 'bridge' && statusErr ? (
             <>Local controls are unavailable. The gateway may still send requests to a shared bridge.</>
           ) : mode === 'bridge' && !status?.current_conversation_id ? (
@@ -305,9 +306,8 @@ export function GrokWebProviderFields({ form, set, editing }: Props) {
             </>
           ) : (
             <>
-              Each proxy call uses <code>parentResponseId: ""</code> so callers
-              don't share context inside this conversation. The conversation
-              grows in your grok.com UI; pick a fresh one when it gets unwieldy.
+              Use a dedicated conversation for each workload. Start a new chat
+              when the thread becomes too long.
             </>
           )}
         </p>

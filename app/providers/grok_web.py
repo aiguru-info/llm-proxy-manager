@@ -19,8 +19,8 @@ Reverse-engineered 2026-05-08 from a logged-in browser session:
   ``x-userid``) + headers (``user-agent``, ``x-statsig-id``,
   ``x-xai-request-id``, ``referer``, ``sec-ch-ua-*``, ``origin``).
 - Body: ``{message, parentResponseId, modeId, …feature_flags}``. We pass
-  ``parentResponseId: ""`` so each proxy call is a fresh thread inside the
-  operator's conversation (avoids context bleed between callers).
+  ``parentResponseId: ""`` in direct mode. The browser uses the website's
+  own conversation state. Neither mode guarantees context isolation.
 - Model selection: ``modeId: "fast"`` → grok-3, ``modeId: "expert"`` → grok-4.
 - Response: NDJSON stream — collect ``result.token`` where
   ``result.messageTag == "final"``; final boundary signaled by
@@ -31,8 +31,7 @@ Anti-bot constraints:
 - ``POST /conversations/new`` is rejected (HTTP 403) by Cloudflare's
   anti-bot rules from server IPs. So we cannot create fresh conversations
   programmatically — operator pastes ONE existing conversation_id and we
-  reuse it indefinitely. ``parentResponseId: ""`` keeps proxy turns
-  independent within that single conversation.
+  reuse it. Reserve shared conversations for a single trusted workload.
 - ``POST /conversations/{existing}/responses`` is allowed (Cloudflare
   tolerates IP changes for already-blessed conversations).
 - ``cf_clearance`` rotates every few hours; ``__cf_bm`` every 30 min;
@@ -147,6 +146,28 @@ class GrokWebAuthError(GrokWebError):
 
     def __init__(self, message: str):
         super().__init__(message, status_code=401)
+
+
+BRIDGE_PROBE_TIMEOUT_SEC = 120.0
+
+
+def bridge_challenge() -> tuple[str, str]:
+    """Use a fresh, non-secret marker so a previous reply cannot confirm recovery."""
+    marker = uuid.uuid4().hex[:10].upper()
+    return f"Reply with only these ten characters, without formatting: {marker}", marker
+
+
+def probe_reply(result: dict, marker: str | None) -> str:
+    """An HTTP success without a usable message cannot establish recovery."""
+    try:
+        text = result["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        text = None
+    if not isinstance(text, str) or not text.strip():
+        raise GrokWebError("grok-web 502: missing probe reply")
+    if marker is not None and text.strip() != marker:
+        raise GrokWebError("grok-web 502: probe reply did not match this check")
+    return text
 
 
 def _map_upstream_status(upstream_sc: int) -> int:
@@ -426,6 +447,8 @@ async def complete_grok_web(
     messages: list[dict],
     model: str,
     timeout: float = 60.0,
+    *,
+    probe: bool = False,
 ) -> dict:
     """Non-streaming completion. Returns OpenAI-shape response dict.
 
@@ -446,6 +469,7 @@ async def complete_grok_web(
             model,
             stream=False,
             timeout=timeout,
+            probe=probe,
         )
     prompt = _flatten_messages_to_prompt(messages)
     conv_id, mode_id, url, headers, body = _build_manual_request(

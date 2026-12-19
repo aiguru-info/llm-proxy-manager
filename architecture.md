@@ -10,9 +10,11 @@ After committing an account edit, the sender signs a message containing only the
 
 The public heartbeat at `/health` exposes four fields. They are `status`, `version`, `healthyProviders` and `totalProviders`. Cluster heartbeats use the same response. Administrators use `/cluster/health` for live diagnostics with private, no-store responses. The dashboard separates health queries by role and username and hides stale diagnostics when authorization fails.
 
-Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling. The Grok adapter identifies the bridge 1.2 missing-reply deadline so keepalive can record a transient failure even when the bridge omits the word “timeout”.
+Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Grok browser checks use a 120 second HTTP timeout, with an overall 120 second deadline on scheduled checks. Each asks for a fresh random marker and checks the trimmed answer before counting a success. Direct Grok tests retain their 30 second HTTP timeout. The chronic failure gate still enforces its initial pause. A successful half-open bridge trial can be confirmed on the next regular sweep without waiting another full pause. No extra request is scheduled. The Grok adapter identifies the bridge 1.2 missing-reply deadline so keepalive can record a transient failure even when the bridge omits the word “timeout”.
 
 For Grok providers with an open or recovering breaker, the administrator attention view can label a local timeout from the last 30 minutes. It reads the stored probe result without returning the error body. Browser controls use same-origin status checks only. A missing local control route says nothing about remote inference.
+
+The gateway marks only background Grok checks with `skip_if_busy`. An authenticated bridge may return 409 with the exact `bridge_busy` detail before submission. Only a marked check accepts that signal as neutral. The bridge still verifies the session and applies rate limits. Ordinary chats, explicit tests and other conflicts retain their normal handling.
 
 ## Overview
 
