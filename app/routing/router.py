@@ -12,7 +12,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -176,23 +176,59 @@ class RouteResult:
 # for the split rationale.
 
 
-async def _load_profile(db: AsyncSession, provider: Provider) -> CapabilityProfile:
-    """Load capability profile from DB, or infer from model name."""
-    model_id = provider.default_model or ""
-    # v5.22.50: tolerate duplicate (provider_id, model_id) capability rows.
-    # There is no UNIQUE constraint on that pair; a manual row plus a later
-    # inferred/scanner row can coexist. scalar_one_or_none() would raise
-    # MultipleResultsFound and crash routing for every decision listing this
-    # provider. Prefer a 'manual' row, else newest, and never crash on a dup.
-    result = await db.execute(
-        select(ModelCapability)
-        .where(
-            ModelCapability.provider_id == provider.id,
-            ModelCapability.model_id == model_id,
+async def _load_profiles(db: AsyncSession, providers: list[Provider]) -> list[CapabilityProfile]:
+    """Read candidate facts in batches without sharing mutable profiles across requests."""
+    midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    profiles = []
+    # Two parameters per capability pair. Stay below SQLite's legacy 999 parameter limit.
+    for offset in range(0, len(providers), 400):
+        batch = providers[offset : offset + 400]
+        keys = [(p.id, p.default_model or "") for p in batch]
+        rows = await db.scalars(
+            select(ModelCapability)
+            .where(tuple_(ModelCapability.provider_id, ModelCapability.model_id).in_(keys))
+            .order_by(ModelCapability.source.desc(), ModelCapability.id.desc())
         )
-        .order_by(ModelCapability.source.desc(), ModelCapability.id.desc())
-    )
-    cap = result.scalars().first()
+        # Manual rows take precedence over inferred duplicates, then newest ID wins.
+        caps = {}
+        for row in rows:
+            caps.setdefault(row.provider_id, row)
+
+        # Use the existing (provider_id, bucket_ts DESC) index for one lookup
+        # per provider inside SQLite. Do not load the full metric history.
+        latest = (
+            select(ProviderMetric.avg_ttft_ms)
+            .where(ProviderMetric.provider_id == Provider.id)
+            .order_by(ProviderMetric.bucket_ts.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        latency = await db.execute(
+            select(Provider.id, latest).where(Provider.id.in_([p.id for p in batch]))
+        )
+        ttft = dict(latency.all())
+
+        limited = [p.id for p in batch if p.daily_budget_usd is not None]
+        costs = {}
+        if limited:
+            totals = await db.execute(
+                select(ProviderMetric.provider_id, func.sum(ProviderMetric.total_cost_usd))
+                .where(
+                    ProviderMetric.provider_id.in_(limited), ProviderMetric.bucket_ts >= midnight
+                )
+                .group_by(ProviderMetric.provider_id)
+            )
+            costs = dict(totals.all())
+
+        for p in batch:
+            profiles.append(_profile(p, caps.get(p.id), ttft.get(p.id), costs.get(p.id) or 0.0))
+    return profiles
+
+
+def _profile(
+    provider: Provider, cap: ModelCapability | None, ttft: float | None, today_cost: float
+) -> CapabilityProfile:
+    model_id = provider.default_model or ""
     if cap:
         profile = CapabilityProfile(
             provider_id=provider.id,
@@ -228,37 +264,18 @@ async def _load_profile(db: AsyncSession, provider: Provider) -> CapabilityProfi
         profile.latency = "high"
         profile.regions = ["local"]
 
-    # Populate avg_ttft_ms from the most recent metric bucket for LMRH scoring
-    metric_res = await db.execute(
-        select(ProviderMetric)
-        .where(ProviderMetric.provider_id == provider.id)
-        .order_by(ProviderMetric.bucket_ts.desc())
-        .limit(1)
-    )
-    recent = metric_res.scalar_one_or_none()
-    if recent and recent.avg_ttft_ms:
-        profile.avg_ttft_ms = recent.avg_ttft_ms
-
-    # Check daily budget cap: sum today's spend across all metric buckets
-    if provider.daily_budget_usd is not None:
-        today_midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        cost_res = await db.execute(
-            select(func.sum(ProviderMetric.total_cost_usd)).where(
-                ProviderMetric.provider_id == provider.id,
-                ProviderMetric.bucket_ts >= today_midnight,
-            )
+    if ttft:
+        profile.avg_ttft_ms = ttft
+    if provider.daily_budget_usd is not None and today_cost >= provider.daily_budget_usd:
+        profile.over_daily_budget = True
+        logger.info(
+            "router.budget_demotion",
+            extra={
+                "provider": provider.id,
+                "today_cost": today_cost,
+                "budget": provider.daily_budget_usd,
+            },
         )
-        today_cost = cost_res.scalar_one_or_none() or 0.0
-        if today_cost >= provider.daily_budget_usd:
-            profile.over_daily_budget = True
-            logger.info(
-                "router.budget_demotion",
-                extra={
-                    "provider": provider.id,
-                    "today_cost": today_cost,
-                    "budget": provider.daily_budget_usd,
-                },
-            )
 
     return profile
 
@@ -779,7 +796,7 @@ async def select_provider(
                 cross_family_requested = model_override
 
     # Load capability profiles
-    profiles = [await _load_profile(db, p) for p in available]
+    profiles = await _load_profiles(db, available)
     provider_map = {p.id: p for p in available}
 
     # v3.0.55: when caller specifies a model (model_override), re-derive
