@@ -718,13 +718,10 @@ grok_bridge/
 ├── start.sh             waits for Xvfb, then exec's uvicorn (FastAPI app)
 └── app.py               FastAPI control plane:
                            /healthz                 alive check
-                           /api/status              login state + cookie freshness
-                                                      (PUBLIC — no token; surfaces
-                                                       only booleans + counts so
-                                                       the /login HTML can render)
-                           /api/login/start         drive Chromium to grok.com
-                           /api/conversation/new    POST /conversations/new
-                                                      (gated by token)
+                           /api/status              administrator session required
+                           /api/login/start         administrator browser control
+                           /api/conversation/new    same-origin administrator only
+                                                      one greeting and URL confirmation
                            /api/chat                inference surface called by
                                                       llm-proxy2's grok-web
                                                       dispatcher; X-Bridge-Token

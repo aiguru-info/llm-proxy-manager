@@ -122,7 +122,7 @@ def test_chat_avoids_unused_capture(bridge, monkeypatch):
         {"name": "x-userid", "value": "fixture"},
     ]
     capture = AsyncMock()
-    monkeypatch.setattr(module, "_capture_statsig_id", capture)
+    monkeypatch.setattr(module, "_capture_statsig_id", capture, raising=False)
     send = AsyncMock(return_value=(200, '{"result":{"token":"ok","messageTag":"final"}}'))
     monkeypatch.setattr(module, "_send_via_spa_ui", send)
     response = client.post(
@@ -209,3 +209,61 @@ def test_uncertain_submit_is_not_repeated(bridge):
     submit.click.assert_awaited_once()
     page.keyboard.press.assert_not_awaited()
     page.evaluate_handle.return_value.dispose.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://notgrok.com/c/" + "a" * 32,
+        "https://example.test/?next=https://grok.com/c/" + "a" * 32,
+        "https://grok.com/c/" + "a" * 32 + "/extra",
+        "https://grok.com/c/" + "-" * 36,
+        "http://grok.com/c/" + "a" * 32,
+    ],
+)
+def test_conversation_requires_an_exact_site_and_id(bridge, url):
+    module, _, _ = bridge
+    assert module._conv_id_from_url(url) is None
+
+
+def test_creation_hides_navigation_errors(bridge, monkeypatch, caplog):
+    module, client, page = bridge
+    _admin_session(module, monkeypatch)
+    module._context.cookies.return_value = [
+        {"name": "sso", "value": "fixture"},
+        {"name": "x-userid", "value": "fixture"},
+    ]
+    page.goto.side_effect = RuntimeError("private navigation detail")
+    client = TestClient(module.app, raise_server_exceptions=False)
+    response = client.post("/api/conversation/new", headers=ADMIN_HEADERS)
+    assert response.status_code == 502
+    assert response.json()["conversation_id"] is None
+    assert "private navigation detail" not in response.text + caplog.text
+    page.goto.assert_awaited_once()
+    page.evaluate.assert_not_called()
+
+
+def test_creation_requires_a_signed_in_browser(bridge, monkeypatch):
+    module, client, page = bridge
+    _admin_session(module, monkeypatch)
+    page.goto.side_effect = RuntimeError("no navigation allowed")
+    response = client.post("/api/conversation/new", headers=ADMIN_HEADERS)
+    assert response.status_code == 409
+    assert response.json()["conversation_id"] is None
+    page.goto.assert_not_called()
+
+
+def test_busy_creation_does_not_queue_or_navigate(bridge, monkeypatch):
+    import asyncio
+
+    module, client, page = bridge
+    _admin_session(module, monkeypatch)
+    asyncio.run(module._lock.acquire())
+    try:
+        response = client.post("/api/conversation/new", headers=ADMIN_HEADERS)
+        assert response.status_code == 409
+        assert "busy" in response.json()["hint"]
+        assert response.headers["cache-control"] == "no-store"
+        page.goto.assert_not_called()
+    finally:
+        module._lock.release()
