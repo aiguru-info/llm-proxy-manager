@@ -799,12 +799,12 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
     if _page is None:
         return 599, "playwright not ready"
 
-    # ── Step 1: ensure we're on the right conversation page ──────────
-    try:
-        cur_url = _page.url or ""
-    except Exception:
-        cur_url = ""
-    if conv_id not in cur_url:
+    # Never use a query string or a partial path as proof of the target chat.
+    if not isinstance(conv_id, str) or not conv_id or _conv_id_from_url(
+        f"{GROK_BASE}/c/{conv_id}"
+    ) != conv_id:
+        return 599, "SPA-UI: invalid conversation"
+    if _conv_id_from_url(_page.url) != conv_id:
         try:
             await _page.goto(f"{GROK_BASE}/c/{conv_id}",
                              wait_until="domcontentloaded", timeout=20_000)
@@ -824,29 +824,36 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
         pass
     await asyncio.sleep(0.5)
 
-    # Wait for any visible composer under one deadline. Never append a
+    if _conv_id_from_url(_page.url) != conv_id:
+        return 599, "SPA-UI: conversation changed"
+
+    # Require a single visible composer under one deadline. Never append a
     # request to an existing draft or retry after a partial typing failure.
     editor = _page.locator(
         'div[contenteditable="true"]:visible, textarea:visible'
-    ).first
+    )
     try:
         await editor.wait_for(state="visible", timeout=15_000)
         if await editor.evaluate("e => (e.value ?? e.innerText ?? '').trim() !== ''"):
             return 599, "SPA-UI: composer already occupied"
+        if _conv_id_from_url(_page.url) != conv_id:
+            return 599, "SPA-UI: conversation changed"
         await editor.click(timeout=5_000)
+        if _conv_id_from_url(_page.url) != conv_id:
+            return 599, "SPA-UI: conversation changed"
         await editor.press_sequentially(message, delay=25)
     except Exception:
         return 599, "SPA-UI: no usable composer"
 
-    submit_sel = (
-        'button[data-testid="chat-submit"]:not([disabled]), '
-        'button[data-testid*="submit" i]:not([disabled]), '
-        'button[data-testid*="send" i]:not([disabled]), '
-        'button[aria-label*="Send" i]:not([disabled]), '
-        'button[aria-label*="submit" i]:not([disabled]), '
-        'button[type="submit"]:not([disabled]), '
-        'form button[type="submit"]:not([disabled])'
-    )
+    # A page-wide list of submit selectors matches in document order. An
+    # unrelated form can navigate away and invalidate the reply tracker.
+    submit = _page.locator('button[data-testid="chat-submit"]:visible:enabled')
+    try:
+        await submit.wait_for(state="visible", timeout=5_000)
+        if _conv_id_from_url(_page.url) != conv_id:
+            return 599, "SPA-UI: conversation changed"
+    except Exception:
+        return 599, "SPA-UI: no unique chat submit control"
 
     try:
         turn = await _page.evaluate_handle(_REPLY_TRACKER, message)
@@ -854,7 +861,7 @@ async def _send_via_spa_ui(conv_id: str, message: str) -> tuple[int, str]:
         return 599, "SPA-UI: could not establish reply baseline"
     try:
         try:
-            await _page.locator(submit_sel).first.click(timeout=5_000)
+            await submit.click(timeout=5_000)
         except Exception:
             # A click timeout is ambiguous. Retrying can send a second copy.
             return 599, "SPA-UI: submit could not be confirmed"
@@ -872,6 +879,8 @@ _REPLY_TRACKER = """message => {
     const text = el => (el.innerText || '').trim().replaceAll('\\r\\n', '\\n');
     const isUser = el => el.dataset.testid === 'user-message';
     const expected = message.trim().replaceAll('\\r\\n', '\\n');
+    const path = location.pathname;
+    let changed = false;
     const old = [...document.querySelectorAll(selector)];
     const baseline = new WeakSet(old);
     const repeats = old.filter(el => isUser(el) && text(el) === expected);
@@ -879,6 +888,8 @@ _REPLY_TRACKER = """message => {
         const nodes = [...document.querySelectorAll(selector)];
         const reply = nodes.at(-1), user = nodes.at(-2);
         const reject = reason => [false, "", true, reason];
+        if (location.pathname !== path) changed = true;
+        if (changed) return reject("chat_changed");
         if (!nodes.length) return reject("no_messages");
         if (isUser(reply)) return reject("no_reply");
         if (!user || !isUser(user)) return reject("no_user");
@@ -898,7 +909,7 @@ _REPLY_TRACKER = """message => {
 # Only these constants may cross from a rejected page observation into logs.
 _REJECTED_TURN = (
     "no_messages", "no_reply", "no_user", "not_new", "hidden",
-    "different_user_text", "repeat_evicted", "ambiguous",
+    "different_user_text", "repeat_evicted", "ambiguous", "chat_changed",
 )
 
 

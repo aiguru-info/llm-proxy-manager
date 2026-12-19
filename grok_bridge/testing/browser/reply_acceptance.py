@@ -18,8 +18,13 @@ async def run():
         await page.route(
             "**/*", lambda route: route.fulfill(body="<html></html>", content_type="text/html")
         )
-        await page.goto("https://fixture.invalid/c/fixture")
+        cid = "a" * 32
+        await page.goto("https://grok.com/c/" + cid)
         for case in (
+            "other_form",
+            "two_editors",
+            "two_sends",
+            "generic_only",
             "sliding",
             "wrong",
             "no_messages",
@@ -32,6 +37,7 @@ async def run():
             "occupied",
             "repeat",
             "normal",
+            "switch",
         ):
             await page.set_content("""
                 <main><div data-testid="user-message">earlier</div>
@@ -46,8 +52,20 @@ async def run():
                 if (kind === 'occupied') editor.innerText = 'draft';
                 if (kind === 'repeat') main.firstElementChild.innerText = 'current';
                 window.sends = 0;
-                document.querySelector('button').onclick = () => {
+                const send = document.querySelector('button');
+                window.otherClicks = 0;
+                if (kind === 'other_form') {
+                    const other = document.createElement('button');
+                    other.type = 'submit';
+                    other.onclick = () => { window.otherClicks++; location.reload(); };
+                    document.body.prepend(other);
+                }
+                if (kind === 'two_editors') document.body.append(editor.cloneNode());
+                if (kind === 'two_sends') document.body.append(send.cloneNode());
+                if (kind === 'generic_only') send.removeAttribute('data-testid');
+                send.onclick = () => {
                     window.sends++;
+                    if (kind === 'switch') history.pushState({}, '', '/c/' + 'b'.repeat(32));
                     if (['sliding','repeat'].includes(kind)) main.replaceChildren();
                     function add(type, value) {
                         const el = document.createElement('div');
@@ -69,9 +87,11 @@ async def run():
             }""",
                 case,
             )
-            status, raw = await app._send_via_spa_ui("fixture", "current")
-            assert await page.evaluate("window.sends") == (0 if case == "occupied" else 1)
-            if case in ("sliding", "normal"):
+            status, raw = await app._send_via_spa_ui(cid, "current")
+            blocked = case in ("occupied", "two_editors", "two_sends", "generic_only")
+            assert await page.evaluate("window.otherClicks") == 0
+            assert await page.evaluate("window.sends") == (0 if blocked else 1)
+            if case in ("sliding", "normal", "other_form"):
                 assert status == 200 and json.loads(raw)["result"]["token"] == "answer"
             else:
                 assert status == 599 and "answer" not in raw and "prior" not in raw
