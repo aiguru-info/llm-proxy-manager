@@ -26,6 +26,10 @@ All notable changes since v2.7.6. Older history available in `git log`.
 - Create a new chat with one browser submission. If confirmation fails, check Grok history before trying again. The operation leaves the provider configuration unchanged.
 - Remove the separate creation request, response previews and browser diagnostics from this operation. Require an empty composer and the expected HTTPS site.
 
+### v5.22.78 (unreleased)
+
+- Batch capability, latest first-token timing and daily spend reads during provider selection. Keep ranking inputs in candidate order and skip spend calculations when no candidate has a daily cap.
+
 ### v5.22.77 and Grok bridge 1.3.2 (unreleased)
 
 - Give the Grok browser re-test the same 120 second request timeout as the scheduled check. Both require the current check's ten-character answer before reporting success. Invalid replies cannot trigger a peer reset.

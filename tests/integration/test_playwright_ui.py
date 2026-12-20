@@ -10,6 +10,7 @@ Run with:
 import os
 import re
 import time
+import uuid
 
 import pytest
 
@@ -352,6 +353,15 @@ class TestLLMProxy2API:
 # ── llm-proxy2 UI tests ───────────────────────────────────────────────────────
 
 
+def _delete_test_key(admin_session, name):
+    response = admin_session.get(f"{BASE_URL}/api/keys")
+    response.raise_for_status()
+    for key in response.json():
+        if key["name"] == name:
+            admin_session.delete(f"{BASE_URL}/api/keys/{key['id']}").raise_for_status()
+            return
+
+
 class TestLLMProxy2UI:
     def test_root_redirects_to_login(self, page: Page):
         """Unauthenticated root redirects to login."""
@@ -556,8 +566,6 @@ class TestLLMProxy2UI:
         # leaving one tombstoned row per CI run. Across 7-day cluster-sync
         # tombstone retention this can accumulate enough rows to slow
         # apply_sync (root cause of the 2026-05-07 sync-latency incident).
-        import uuid
-
         key_name = f"test-playwright-{uuid.uuid4().hex[:8]}"
         login(page)
         try:
@@ -565,22 +573,13 @@ class TestLLMProxy2UI:
             page.click("text=Create Key")
             page.fill('input[placeholder*="production"]', key_name)
             page.locator('.fixed.inset-0 button:has-text("Create Key")').click()
-            expect(page.locator("text=Your New API Key")).to_be_visible(timeout=8_000)
-            expect(page.locator("text=NOT be shown again")).to_be_visible()
-            page.click('button:has-text("Done")')
+            # Avoid dumping a DOM snapshot of the newly generated key on failure.
+            page.get_by_text("Your New API Key", exact=True).wait_for(timeout=8_000)
+            page.get_by_text("reveal button on its row").wait_for()
+            page.get_by_role("button", name="I've saved the key — Done").click()
+            page.get_by_role("checkbox", name=f"Select {key_name}", exact=True).wait_for()
         finally:
-            # Find and delete the key by name (we don't capture the id from
-            # the UI; query the API). Soft-delete via the standard endpoint —
-            # session-finish hook in conftest.py hard-purges tombstones.
-            try:
-                rs = admin_session.get(f"{BASE_URL}/api/keys")
-                if rs.status_code == 200:
-                    for k in rs.json():
-                        if k.get("name") == key_name:
-                            admin_session.delete(f"{BASE_URL}/api/keys/{k['id']}")
-                            break
-            except Exception:
-                pass  # best-effort cleanup; sessionfinish hook is the safety net
+            _delete_test_key(admin_session, key_name)
 
     def test_logout_redirects_to_login(self, page: Page):
         login(page)
@@ -705,10 +704,11 @@ class TestProviderActions:
         """Activity page ?provider= filter shows filter label and clear button."""
         login(page)
         page.goto(f"{BASE_URL}/activity?provider=testprovider123")
-        expect(page.locator("text=Filtered to provider")).to_be_visible(timeout=8_000)
-        expect(page.locator("text=Clear filter")).to_be_visible()
-        page.click("text=Clear filter")
+        marker = page.get_by_text("testprovider123", exact=True)
+        expect(marker).to_be_visible(timeout=8_000)
+        page.get_by_role("button", name="Clear all", exact=True).click()
         page.wait_for_url(f"{BASE_URL}/activity", timeout=5_000)
+        expect(marker).to_have_count(0)
 
 
 # ── User Management Tests ─────────────────────────────────────────────────────
@@ -842,118 +842,73 @@ class TestAPIKeyLimitsUI:
             "Expected rate limit column"
         )
 
-    def test_edit_limits_modal_opens_via_pencil(self, page: Page):
-        """Clicking the pencil icon on a key row opens the limits edit modal."""
+    @pytest.fixture
+    def limits_key(self, admin_session):
+        """Edit a dedicated disposable key, independent of row order."""
+        if os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1":
+            pytest.skip("Limit edits require the ephemeral fixture")
+        name = f"test-limits-{uuid.uuid4().hex[:12]}"
+        url = f"{BASE_URL}/api/keys"
+        created = admin_session.post(url, json={"name": name, "key_type": "standard"})
+        created.raise_for_status()
+        key_id = created.json()["id"]
+        try:
+            yield name, key_id
+        finally:
+            admin_session.delete(f"{url}/{key_id}").raise_for_status()
+
+    def _open_limits(self, page, name):
         login(page)
         page.goto(f"{BASE_URL}/keys")
-        page.wait_for_load_state("networkidle")
-        # Click the first pencil (edit limits) button in the keys list
-        pencil_btn = page.locator("button[title='Edit limits']").first
-        expect(pencil_btn).to_be_visible(timeout=8_000)
-        pencil_btn.click()
-        page.wait_for_timeout(500)
-        # Modal should appear — look for spending cap or rate limit input
-        _modal_visible = page.locator(
-            "text=Spending Cap, text=Rate Limit, "
-            "input[placeholder*='cap'], "
-            "input[placeholder*='RPM']"
-        ).first
-        # Use a broader check: a modal overlay appears
-        expect(page.locator(".fixed.inset-0")).to_be_visible(timeout=5_000)
-        page.keyboard.press("Escape")
+        row = page.get_by_role("checkbox", name=f"Select {name}", exact=True).locator("..")
+        row.get_by_title("Edit limits + compliance policy", exact=True).click()
+        modal = page.locator(".fixed.inset-0").filter(has_text=f"Edit — {name}")
+        modal.wait_for(timeout=8_000)
+        return row, modal
 
-    def test_edit_limits_sets_spending_cap(self, page: Page):
-        """Fill in spending cap, save, verify value appears in table."""
-        login(page)
-        page.goto(f"{BASE_URL}/keys")
-        page.wait_for_load_state("networkidle")
+    def test_edit_limits_modal_opens_via_pencil(self, page: Page, limits_key):
+        _, modal = self._open_limits(page, limits_key[0])
+        modal.get_by_text("Lifetime spending cap in USD").wait_for()
+        modal.get_by_text("Rate limit (requests/minute").wait_for()
+        modal.get_by_role("button", name="Cancel", exact=True).click()
+        modal.wait_for(state="hidden")
 
-        # Open first edit modal
-        pencil_btn = page.locator("button[title='Edit limits']").first
-        expect(pencil_btn).to_be_visible(timeout=8_000)
-        pencil_btn.click()
-        page.wait_for_timeout(400)
+    @pytest.mark.parametrize(
+        "placeholder,value,display,cap,rpm",
+        [("e.g. 10.00", "25", "$25.00", 25, None), ("e.g. 60", "60", "60/min", None, 60)],
+        ids=["spending-cap", "rate-limit"],
+    )
+    def test_edit_limits_persists(
+        self, page: Page, admin_session, limits_key, placeholder, value, display, cap, rpm
+    ):
+        name, key_id = limits_key
+        row, modal = self._open_limits(page, name)
+        modal.get_by_placeholder(placeholder, exact=True).fill(value)
+        modal.get_by_role("button", name="Save", exact=True).click()
+        modal.wait_for(state="hidden")
+        row.get_by_text(display, exact=True).wait_for()
+        response = admin_session.get(f"{BASE_URL}/api/keys")
+        response.raise_for_status()
+        saved = next(k for k in response.json() if k["id"] == key_id)
+        assert saved["spending_cap_usd"] == cap
+        assert saved["rate_limit_rpm"] == rpm
 
-        modal = page.locator(".fixed.inset-0")
-        expect(modal).to_be_visible(timeout=5_000)
-
-        # Find spending cap input and set a value
-        cap_input = modal.locator("input[type='number']").first
-        if cap_input.is_visible(timeout=3_000):
-            cap_input.click(click_count=3)
-            cap_input.fill("25.00")
-
-        # Save
-        save_btn = modal.locator("button:has-text('Save')").first
-        if save_btn.is_visible(timeout=3_000):
-            save_btn.click()
-            page.wait_for_timeout(1_000)
-            # Modal should close
-            page.wait_for_function(
-                "() => document.querySelectorAll('.fixed.inset-0').length === 0",
-                timeout=5_000,
-            )
-
-    def test_edit_limits_sets_rate_limit(self, page: Page):
-        """Fill in rate limit RPM and save."""
-        login(page)
-        page.goto(f"{BASE_URL}/keys")
-        page.wait_for_load_state("networkidle")
-
-        pencil_btn = page.locator("button[title='Edit limits']").first
-        expect(pencil_btn).to_be_visible(timeout=8_000)
-        pencil_btn.click()
-        page.wait_for_timeout(400)
-
-        modal = page.locator(".fixed.inset-0")
-        expect(modal).to_be_visible(timeout=5_000)
-
-        # Second number input is rate limit RPM
-        inputs = modal.locator("input[type='number']")
-        if inputs.count() >= 2:
-            rate_input = inputs.nth(1)
-            rate_input.click(click_count=3)
-            rate_input.fill("120")
-
-        save_btn = modal.locator("button:has-text('Save')").first
-        if save_btn.is_visible(timeout=3_000):
-            save_btn.click()
-            page.wait_for_timeout(1_000)
-
-    def test_create_key_with_limits_flow(self, page: Page):
-        """The create-key modal accepts spending_cap and rate_limit fields."""
+    def test_create_key_with_limits_flow(self, page: Page, admin_session):
+        """Creation offers a rate limit. The lifetime cap is set in Edit."""
+        name = f"test-limits-{uuid.uuid4().hex[:12]}"
         login(page)
         page.goto(f"{BASE_URL}/keys")
         page.click("text=Create Key")
-        page.wait_for_timeout(300)
         modal = page.locator(".fixed.inset-0")
-        expect(modal).to_be_visible(timeout=5_000)
-
-        # Fill name
-        page.fill('input[placeholder*="production"]', "test-limits-key")
-
-        # If spending cap field exists in create modal, fill it
-        cap_input = modal.locator("input[placeholder*='cap'], input[placeholder*='Spending']").first
-        if cap_input.count() and cap_input.is_visible():
-            cap_input.fill("10.00")
-
-        # Submit
-        modal.locator("button:has-text('Create Key')").click()
-
-        # Raw key shown or key appears in table
-        page.wait_for_function(
-            (
-                "() => document.body.innerText.inclu"
-                "des('NOT be shown') || "
-                "document.body.innerText.includes('t"
-                "est-limits-key')"
-            ),
-            timeout=10_000,
-        )
-        # Close if the raw key modal appeared
-        done_btn = page.locator("button:has-text('Done')")
-        if done_btn.is_visible(timeout=2_000):
-            done_btn.click()
+        modal.locator('input[placeholder*="production"]').fill(name)
+        modal.get_by_role("spinbutton").fill("45")
+        try:
+            modal.get_by_role("button", name="Create Key", exact=True).click()
+            modal.get_by_role("button", name="I've saved the key — Done").click()
+            row = page.get_by_role("checkbox", name=f"Select {name}", exact=True).locator("..")
+            row.get_by_text("45/min", exact=True).wait_for()
+        finally:
+            _delete_test_key(admin_session, name)
 
 
 # ── Provider Capability Edit UI Tests ─────────────────────────────────────────
@@ -1105,7 +1060,7 @@ class TestAiriTTS:
     The AIRI chat SSE is stubbed so the test is deterministic and costs no
     LLM call; /api/airi/speak is stubbed to a minimal WAV and its invocation
     is recorded — the assertion is that a completed message triggers it.
-    Requires the deployment to have airi_tts_enabled on (v4.3.0+)."""
+    Stub the feature status so the test also runs on a fresh installation."""
 
     # a valid, empty 16-bit PCM WAV (44-byte header, zero data)
     _WAV = (
@@ -1127,7 +1082,12 @@ class TestAiriTTS:
     def test_completed_message_triggers_speak(self, page: Page):
         login(page)
 
-        speak_calls = []
+        page.route(
+            "**/api/airi/status",
+            lambda route: route.fulfill(
+                json={"enabled": True, "voice_enabled": False, "tts_enabled": True}
+            ),
+        )
         canned_sse = (
             'event: conversation\ndata: {"conversation_id":"qa-tts-wiring"}\n\n'
             'event: message\ndata: {"text":"Yes, the supervisor is enabled."}\n\n'
@@ -1139,33 +1099,19 @@ class TestAiriTTS:
             ),
         )
 
-        def speak_handler(route):
-            speak_calls.append(route.request.url)
-            route.fulfill(status=200, content_type="audio/wav", body=self._WAV)
-
-        page.route("**/api/airi/speak", speak_handler)
-
-        page.goto(f"{BASE_URL}/routing")
-        page.wait_for_load_state("networkidle")
-        page.wait_for_timeout(1500)
-
-        spk = page.get_by_role("button", name=re.compile("spoken replies", re.I))
-        assert spk.count() == 1, "speaker toggle should render when TTS is enabled"
-        spk.first.click()
-        page.wait_for_timeout(300)
-        assert spk.first.get_attribute("aria-pressed") == "true", "speaker toggle should switch on"
-
-        page.get_by_placeholder(re.compile("Ask AIRI", re.I)).fill("Is the supervisor enabled?")
-        page.get_by_role("button", name="Send").first.click()
-
-        # the completed assistant message must trigger POST /api/airi/speak
-        for _ in range(20):
-            if speak_calls:
-                break
-            page.wait_for_timeout(500)
-        assert len(speak_calls) >= 1, (
-            "a completed AIRI message must trigger /api/airi/speak (the v4.3 wiring)"
+        page.route(
+            "**/api/airi/speak",
+            lambda route: route.fulfill(status=200, content_type="audio/wav", body=self._WAV),
         )
+        page.goto(f"{BASE_URL}/routing")
+        spk = page.get_by_role("button", name=re.compile("spoken replies", re.I))
+        spk.click(timeout=8_000)
+        expect(spk).to_have_attribute("aria-pressed", "true")
+        page.get_by_placeholder(re.compile("Ask AIRI", re.I)).fill("Is the supervisor enabled?")
+        with page.expect_request("**/api/airi/speak", timeout=8_000) as spoken:
+            page.get_by_role("button", name="Send").first.click()
+        assert spoken.value.method == "POST"
+        assert spoken.value.post_data_json["text"] == "Yes, the supervisor is enabled."
 
 
 # ── F2 coverage: BUG-027 Activity Log deep filters ────────────────────────────

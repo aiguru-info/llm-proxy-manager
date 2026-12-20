@@ -2,6 +2,10 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Routing profile reads
+
+After access and availability filtering, the router reads matching model capabilities and latest first-token times for up to 400 providers per batch. The latest timing query also sums spend since UTC midnight for providers with daily budgets. A conditional expression skips that range scan for all other providers. The latest metric lookup uses the existing provider and bucket index. Each request constructs fresh profiles in candidate order.
+
 ## Dashboard and API-key access
 
 A new database has no dashboard login until an operator runs the local bootstrap command described in the README. Each dashboard request resolves the session against its active user. A newer account edit invalidates the session, including edits received through replication. When an API-key route policy cannot be read, the gateway returns HTTP 503 before dispatch.
