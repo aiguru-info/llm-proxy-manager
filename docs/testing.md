@@ -21,8 +21,17 @@ tests use a mock transport and never generate gateway traffic.
   (`tests/_ephemeral.py`, what CI uses); `LLMPROXY_TEST_LIVE=1` + `LLMPROXY_TEST_BASE_URL=<url>`
   aims at a real deployment on purpose. Nothing targets production by default (`tests/conftest.py`).
 - **`tests/known_failures.txt` is empty** (since v5.22.37) and must stay empty. Its header also
-  records the few tests that fail only inside the production image. Triage lists for the other
-  suites: `tests/known_integration_failures.txt`, `tests/known_ui_failures.txt`.
+  records the few tests that fail only inside the production image. The original integration triage is
+  archived in [the test history](recovery/integration-triage-history.txt).
+
+## Streaming and dashboard coverage
+
+The ephemeral integration suite has no exclusions. With a tool-capable mock,
+planning and critique can run independently. With a compatible mock lacking
+native tools, check that the combined streaming path makes one upstream call
+and omits private response text. The dashboard suite exercises the key editor
+on disposable keys, clears an activity filter and simulates speech support.
+The live cache check still needs a configured cache.
 
 ## How to run
 - Run `make lint` using the development dependencies. It checks both lint and
@@ -44,7 +53,7 @@ tests use a mock transport and never generate gateway traffic.
 - **`secrets`**: `tools/secret_scan.py` over tracked files, plus a check that no forbidden path
   (`.env*`, key material, databases, dumps, `data/`, `backups/`) is tracked.
 - **`integration-ephemeral`**: `tests/integration` with `LLMPROXY_TEST_EPHEMERAL=1`, excluding the
-  browser-driven files and deselecting the entries in `tests/known_integration_failures.txt`; then
+  browser-driven files, followed by
   `tools/check_integration_hermetic.py`.
 - **`playwright-ui`**: builds the frontend, installs Chromium, runs
   `tests/integration/test_playwright_ui.py` against the ephemeral instance (12-minute job cap,

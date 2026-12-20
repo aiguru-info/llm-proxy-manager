@@ -1,0 +1,26 @@
+# Integration tests excluded from ephemeral CI. No current exclusions.
+#
+# READ THIS BEFORE ADDING A LINE. This is a TRIAGE LIST, not a parking space.
+# The unit suite's known_failures.txt reached 75 entries by being treated as the
+# latter; driving it to 0 over v5.22.26-37 turned up six real defects. Do not
+# repeat that here — a new line needs a recorded reason.
+#
+# History: this file started at 13 entries on 2026-09-28, when v5.22.38 first
+# made the integration suite runnable. Clearing them found FIVE real product
+# bugs that nothing had ever exercised:
+#
+#   BUG-095  usage/cost reported as zero on the whole tool-emulation path
+#   BUG-096  emulated SSE streams omitted the mandatory message_start frame,
+#            and the non-emulated stream never reported input_tokens at all
+#   BUG-097  `compatible` — the generic OpenAI-compatible provider type — was
+#            missing from the translatable set, so tool-using Anthropic
+#            requests falling back to one got a spurious 503
+#   (vision) four tests were asserting that image requests get silently
+#            stripped and answered blind; the proxy deliberately refuses now,
+#            and the tests were pinning the fabrication
+#   (keys)   a failing test printed a raw API key into the pytest report
+#
+# All 13 cleared. Planning tests now use a mock with native tools, so the
+# proxy's injected tools no longer divert them through tool emulation.
+# A separate streaming regression checks one combined call and private text
+# suppression when the compatible mock lacks native tools.

@@ -81,7 +81,13 @@ COT_BODY = {
 
 class TestCoTToggle:
     def test_cot_enabled_produces_thinking_blocks(
-        self, only_mock_routing, mock_ctl, cot_headers, admin_session, settings_snapshot
+        self,
+        native_tool_mock,
+        only_mock_routing,
+        mock_ctl,
+        cot_headers,
+        admin_session,
+        settings_snapshot,
     ):
         _original = settings_snapshot["cot_enabled"]
         _set(admin_session, cot_enabled=True, cot_max_iterations=1)
@@ -103,7 +109,13 @@ class TestCoTToggle:
         assert _has_thinking_blocks(resp), "Expected thinking blocks when CoT is enabled"
 
     def test_cot_disabled_no_thinking_blocks(
-        self, only_mock_routing, mock_ctl, cot_headers, admin_session, settings_snapshot
+        self,
+        native_tool_mock,
+        only_mock_routing,
+        mock_ctl,
+        cot_headers,
+        admin_session,
+        settings_snapshot,
     ):
         _set(admin_session, cot_enabled=False)
         mock_ctl.queue(type="text", content="def parse_config(path): ...")
@@ -118,7 +130,13 @@ class TestCoTToggle:
 
 class TestCoTIterations:
     def test_max_iterations_zero_skips_critique(
-        self, only_mock_routing, mock_ctl, cot_headers, admin_session, settings_snapshot
+        self,
+        native_tool_mock,
+        only_mock_routing,
+        mock_ctl,
+        cot_headers,
+        admin_session,
+        settings_snapshot,
     ):
         """cot_max_iterations=0 → pipeline runs plan + draft only (2 mock calls)."""
         _set(admin_session, cot_enabled=True, cot_max_iterations=0)
@@ -137,6 +155,7 @@ class TestCoTIterations:
             if e.get("type") == "content_block_delta"
             and e.get("delta", {}).get("type") == "thinking_delta"
         ]
+        assert len(mock_ctl.received()) == 2
         combined = " ".join(thinking_texts)
         # With 0 iterations, no "Quality Check" thinking block should appear
         assert "Quality Check" not in combined, (
