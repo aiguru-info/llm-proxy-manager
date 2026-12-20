@@ -19,12 +19,18 @@ from __future__ import annotations
 import httpx
 
 
+class BridgeProbeDeferred(Exception):
+    """The shared browser declined a background check before submission."""
+
+
 async def _bridge_chat(
     provider_extra_config: dict,
     messages: list[dict],
     model: str,
     stream: bool,
     timeout: float,
+    *,
+    probe: bool = False,
 ) -> dict:
     """Forward an OpenAI-shape body to the Playwright bridge sidecar.
 
@@ -56,6 +62,8 @@ async def _bridge_chat(
         "conversation_id": conv_id,
         "stream": stream,
     }
+    if probe:
+        body["skip_if_busy"] = True
     if statsig_id:
         body["statsig_id"] = statsig_id
     headers = {"content-type": "application/json"}
@@ -79,6 +87,13 @@ async def _bridge_chat(
             )
         except httpx.HTTPError as e:
             raise GrokWebError(f"grok-web bridge unreachable: {e}")
+    if probe and r.status_code == 409:
+        try:
+            deferred = r.json() == {"detail": "bridge_busy"}
+        except ValueError:
+            deferred = False
+        if deferred:
+            raise BridgeProbeDeferred
     if r.status_code == 401 and "logged out" in r.text.lower():
         # v5.22.60: bridge fails fast when its grok.com session is logged out.
         raise GrokWebAuthError(
