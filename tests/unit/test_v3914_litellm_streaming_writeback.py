@@ -1,9 +1,7 @@
 """v3.9.14 — litellm streaming write-back + tighter litellm pin.
 
 Two changes:
-1. requirements.txt: litellm pinned ``>=1.83.0,<1.84.0``. The 1.84.0
-   release (2026-05-14) ships breaking changes per upstream notes; we
-   stay on the 1.83.x stable line until patches settle.
+1. The gateway dependency remains explicitly pinned.
 2. ``app/api/_messages_streaming.py::_stream_anthropic`` (the litellm
    path for non-claude-oauth Anthropic-shape providers) now accumulates
    tool_use blocks across SSE chunks + feeds the assembled response
@@ -23,26 +21,19 @@ from pathlib import Path
 
 
 def test_litellm_pin_is_tight():
-    """Pin must be explicitly bounded — not the old decorative
-    ``>=1.40.0`` floor. v3.9.14 set ``<1.84.0``; v3.9.17 widened to
-    ``<1.85.0`` after the P4 evaluation found 1.84.0's breaking changes
-    are all Proxy-server features (see test_v3917_litellm_pin.py).
-    This test just guards that SOME explicit upper bound exists."""
-    req = Path("requirements.txt").read_text()
-    # Look at the pin line specifically (comments may mention old
-    # ceilings for historical context).
-    pin_lines = [
+    """Require an exact release and matching package metadata."""
+    import tomllib
+
+    deps = tomllib.loads(Path("pyproject.toml").read_text())["project"]["dependencies"]
+    manifest = [dep for dep in deps if dep.startswith("litellm")]
+    requirements = [
         line
-        for line in req.splitlines()
-        if line.strip().startswith("litellm") and not line.strip().startswith("#")
+        for line in Path("requirements.txt").read_text().splitlines()
+        if line.startswith("litellm")
     ]
-    assert pin_lines, "no litellm pin found"
-    pin = pin_lines[0]
-    # v4.4.30: bumped past <1.85.0 to address 3 critical CVEs
-    # (SSTI in /completions, RCE via eval, OIDC auth bypass).
-    assert pin == "litellm>=1.85.2,<1.87.0", f"expected canonical v4.4.30 pin; got {pin!r}"
-    # The old loose pin must be gone (otherwise pip resolves to >=1.40)
-    assert "litellm>=1.40.0" not in req
+    assert manifest == requirements
+    assert len(manifest) == 1
+    assert manifest[0].startswith("litellm==")
 
 
 # ── Function signature ─────────────────────────────────────────────

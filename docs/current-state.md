@@ -1,3 +1,10 @@
+# Gateway 5.22.80 candidate
+
+The Ollama metadata fix uses LiteLLM 1.108.33. Upgrade the Python dependencies
+with the application. The default provider configuration and access rules
+are unchanged. Keep the previous application image with its matching
+dependencies for rollback.
+
 # Gateway status (2026-12-19)
 
 Grok bridge 1.3.6 distinguishes a message from a sibling button label. A timeout log includes the last completed observation and counts of completed and failed reads. If all reads failed, the log cannot identify the last visible message.

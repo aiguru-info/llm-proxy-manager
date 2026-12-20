@@ -2,6 +2,13 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Ollama metadata
+
+The gateway supplies the provider base URL to LiteLLM. Its cost logger can
+receive a complete inference URL. The installed adapter resolves model
+metadata at `/api/show` under the original server prefix. The dependency
+contract test exercises both base and inference URLs without network access.
+
 ## External status checks
 
 A successful status check supplies an incident signal for one polling interval.
