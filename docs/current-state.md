@@ -237,8 +237,8 @@ there.
   from `create_all` plus in-place `ALTER TABLE` in `init_db()`.
 - **Usage-reset advisor cannot redeem.** It alerts only; the redemption request has not been
   captured (see the section below).
-- Triage lists: `tests/known_integration_failures.txt` (3 entries) and
-  `tests/known_ui_failures.txt` (7 entries), each with recorded reasons.
+- The ephemeral integration job has no test deselections. The dashboard job still
+  excludes one live cache check, documented in `tests/known_ui_failures.txt`.
 - Older gap notes that were not re-verified for this rewrite (nginx log growth on the NFS
   share, tmrwww02 whole-stack compose error) are in the history file under "Other known gaps".
 
