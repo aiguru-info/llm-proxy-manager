@@ -1,3 +1,4 @@
+# Historical notes from the original UI rollout. All seven exclusions are retired.
 # ── CI STATUS, 2026-10-05 ───────────────────────────────────────────────────
 # The playwright-ui job is GATING as of 2026-10-05: 63 passed / 3 skipped /
 # 7 deselected in 1m52s on the runner. Getting there took six attempts:
