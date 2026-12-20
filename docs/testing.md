@@ -31,7 +31,11 @@ planning and critique can run independently. With a compatible mock lacking
 native tools, check that the combined streaming path makes one upstream call
 and omits private response text. The dashboard suite exercises the key editor
 on disposable keys, clears an activity filter and simulates speech support.
-The live cache check still needs a configured cache.
+The cache check sends two identical requests through a single session with a
+default key. Each must report a bypass and receive a distinct mock result.
+Unit tests simulate a backend miss and hit and check both JSON and streaming
+responses. This does not establish Redis or embedding service availability.
+See the [original dashboard triage](recovery/dashboard-triage-history.txt).
 
 ## How to run
 - Run `make lint` using the development dependencies. It checks both lint and
@@ -57,7 +61,7 @@ The live cache check still needs a configured cache.
   `tools/check_integration_hermetic.py`.
 - **`playwright-ui`**: builds the frontend, installs Chromium, runs
   `tests/integration/test_playwright_ui.py` against the ephemeral instance (12-minute job cap,
-  120 s per-test timeout), deselecting the entries in `tests/known_ui_failures.txt`.
+  120 s per-test timeout), with no per-test deselections.
 
 Path-filtered workflows run only when their area (or the `Makefile`) changes:
 `gateway-offline-recovery.yml` (`make test-gateway-recovery lint-gateway-recovery`),
