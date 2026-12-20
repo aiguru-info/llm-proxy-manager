@@ -1,13 +1,25 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.76. Residency control requires explicit opt-in.
+This review builds on 5.22.77. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
 
-# Gateway status (2026-12-18)
+# Gateway status (2026-12-19)
 
-Gateway 5.22.76 classifies the Grok bridge 1.2 missing-reply deadline as a timeout. A failed probe temporarily marks that bridge unavailable. The next successful probe clears the state. No timeout settings change.
+Grok bridge 1.3.6 distinguishes a message from a sibling button label. A timeout log includes the last completed observation and counts of completed and failed reads. If all reads failed, the log cannot identify the last visible message.
+
+Grok bridge 1.3.5 requires the dedicated chat submit button and a single visible editor. If the chat changes or the controls are ambiguous, check the browser for an unsent draft before trying again. The bridge never clicks a generic submit button as a fallback.
+
+Grok bridge 1.3.4 adds a final observation to the local timeout log. For example, `no_reply` means the last detected sequence ended with a user message, and `ambiguous` means more than one new user message appeared. The last observation alone cannot establish whether the provider processed the request. Check chat history before retrying. No new endpoint or access permission is required.
+
+The Grok bridge 1.3.3 candidate lets a signed-in administrator create a chat by sending one short greeting from an empty composer. It requires a new conversation URL on the expected site. An occupied browser or draft prevents creation. A timeout can mean a chat already exists. Check history before trying again. The editor still requires an explicit save. The browser may need a fresh login, and changes to the website can prevent confirmation.
+
+The 5.22.77 gateway marks automatic Grok checks so bridge 1.3.1 can defer them while the browser is busy. Both upgrades are required for deferral. Earlier versions keep their previous behavior. A deferred check waits for the next scheduled sweep and leaves routing unchanged.
+
+The 5.22.77 candidate asks the Grok browser for a fresh short answer on each scheduled or manual check. A mismatched response leaves the provider unconfirmed. Extra prose or formatting can fail the check even when a model answered. No reply body is included in a mismatch error. A valid first trial after a prolonged pause allows the next ordinary check to confirm recovery. The gateway cannot repair a missing browser reply or establish why the browser returned unexpected text.
+
+Version 5.22.76 classifies the Grok bridge 1.2 missing-reply deadline as a timeout. A failed probe temporarily marks that bridge unavailable. The next successful probe clears the state. No timeout settings change.
 
 The attention panel distinguishes recent local Grok timeouts from connection failures. A gateway without local bridge controls can still use a shared bridge. Open Grok settings on the gateway hosting the bridge for browser controls.
 
@@ -290,3 +302,9 @@ fixtures for troubleshooting. The bridge reports reply appearance, the start
 of the stable interval and total wait in milliseconds. A timeout identifies
 the phase without exposing chat text. Validate a private rehearsal and retained
 rollback image before changing any running bridge. The gateway version is unchanged.
+
+### Grok browser 1.3.2 candidate
+
+The browser associates a reply with the submitted user message even when the page evicts previous messages. A missing pair, an ambiguous repeat, a busy response or an occupied composer fails closed. The browser does not retry an uncertain submit. A shared conversation may still carry earlier context. Use dedicated fictional test accounts and keep private workloads separate.
+
+Run `grok_bridge/testing/browser/reply_acceptance.py` through Python in the exact candidate image with an empty profile and networking disabled. The fixture intercepts navigation locally. Before rollout verify the actual browser layout and recovery process. Retain the previous image and profile for rollback.

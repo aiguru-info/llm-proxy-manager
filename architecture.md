@@ -10,9 +10,11 @@ After committing an account edit, the sender signs a message containing only the
 
 The public heartbeat at `/health` exposes four fields. They are `status`, `version`, `healthyProviders` and `totalProviders`. Cluster heartbeats use the same response. Administrators use `/cluster/health` for live diagnostics with private, no-store responses. The dashboard separates health queries by role and username and hides stale diagnostics when authorization fails.
 
-Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Browser bridge probes allow 120 seconds for navigation, submission and reply settling. The Grok adapter identifies the bridge 1.2 missing-reply deadline so keepalive can record a transient failure even when the bridge omits the word “timeout”.
+Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Grok browser checks use a 120 second HTTP timeout, with an overall 120 second deadline on scheduled checks. Each asks for a fresh random marker and checks the trimmed answer before counting a success. Direct Grok tests retain their 30 second HTTP timeout. The chronic failure gate still enforces its initial pause. A successful half-open bridge trial can be confirmed on the next regular sweep without waiting another full pause. No extra request is scheduled. The Grok adapter identifies the bridge 1.2 missing-reply deadline so keepalive can record a transient failure even when the bridge omits the word “timeout”.
 
 For Grok providers with an open or recovering breaker, the administrator attention view can label a local timeout from the last 30 minutes. It reads the stored probe result without returning the error body. Browser controls use same-origin status checks only. A missing local control route says nothing about remote inference.
+
+The gateway marks only background Grok checks with `skip_if_busy`. An authenticated bridge may return 409 with the exact `bridge_busy` detail before submission. Only a marked check accepts that signal as neutral. The bridge still verifies the session and applies rate limits. Ordinary chats, explicit tests and other conflicts retain their normal handling.
 
 ## Optional local accelerator
 
@@ -423,6 +425,24 @@ bubble or failed read breaks that interval. Timeouts never promote a partial
 reply to a completed message. Text stability is a heuristic when the page
 supplies no explicit completion signal.
 
+Existing chats use the same unique, visible and enabled chat submit button
+as chat creation. A generic form submit can reload the document and destroy
+the reply tracker. The bridge checks the target conversation before typing
+and submission. Ambiguous controls stop the operation. A change of chat
+path during polling invalidates the reply.
+
+A user row containing buttons must have exactly one separate visible message
+body. The tracker compares that entire body with the submitted text. The
+same rule detects repeated earlier prompts. A timeout records counts of
+completed and failed polls and the last completed observation, so a failed
+final poll does not hide previous results.
+
+The bridge records the last observation on timeout using a fixed set of
+categories. Rejected observations return no page text. The category stays in
+the bridge log. Callers receive only the timeout phase. A page redraw can
+replace several user messages at once and make an otherwise visible reply
+ambiguous.
+
 ## Extension Points
 
 - **New provider type**: add row to DB, optionally add `infer_capability_profile()` case in `routing/capability_inference.py`
@@ -723,13 +743,10 @@ grok_bridge/
 ├── start.sh             waits for Xvfb, then exec's uvicorn (FastAPI app)
 └── app.py               FastAPI control plane:
                            /healthz                 alive check
-                           /api/status              login state + cookie freshness
-                                                      (PUBLIC — no token; surfaces
-                                                       only booleans + counts so
-                                                       the /login HTML can render)
-                           /api/login/start         drive Chromium to grok.com
-                           /api/conversation/new    POST /conversations/new
-                                                      (gated by token)
+                           /api/status              administrator session required
+                           /api/login/start         administrator browser control
+                           /api/conversation/new    same-origin administrator only
+                                                      one greeting and URL confirmation
                            /api/chat                inference surface called by
                                                       llm-proxy2's grok-web
                                                       dispatcher; X-Bridge-Token
