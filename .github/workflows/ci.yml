@@ -220,8 +220,6 @@ jobs:
           LLMPROXY_TEST_EPHEMERAL: "1"
           PYTHONUNBUFFERED: "1"
         run: |
-          DESELECT=$(grep -vE '^\s*(#|$)' tests/known_ui_failures.txt \
-            | sed 's/^/--deselect=/' | tr '\n' ' ')
           python -u -m pytest -v -p no:cacheprovider -o asyncio_mode=strict \
             --timeout=120 --timeout-method=signal \
-            tests/integration/test_playwright_ui.py $DESELECT
+            tests/integration/test_playwright_ui.py

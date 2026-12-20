@@ -1433,10 +1433,32 @@ class TestCacheHeaderLive:
     cache layer was bypassed entirely (i.e. header absent on the second
     call)."""
 
-    def test_cache_status_header_present(self, page: Page, admin_session):
-        """Two identical /v1/messages calls. Both responses must carry
-        X-Cache-Status (one of bypass/miss/hit) — proves the cache decision
-        is in the request path."""
+    def test_cache_status_header_present(self, admin_session, request):
+        """Check both responses over the same client session."""
+        if os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1":
+            self._check_configured_cache(admin_session)
+            return
+
+        # A default key bypasses the cache. No Redis, embedding service or
+        # live provider is required. Exercise the duplicate without a retry.
+        mock = request.getfixturevalue("mock_ctl")
+        headers = request.getfixturevalue("llm_headers")
+        payload = {
+            "model": "claude-haiku-4-5",
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "cache header fixture"}],
+        }
+        for text in ("first", "second"):
+            mock.queue(type="text", content=text)
+            response = admin_session.post(
+                f"{BASE_URL}/v1/messages", json=payload, headers=headers, timeout=30
+            )
+            assert response.status_code == 200
+            assert response.headers["X-Cache-Status"] == "bypass"
+            assert response.json()["content"][0]["text"] == text
+        assert len(mock.received()) == 2
+
+    def _check_configured_cache(self, admin_session):
         # Use a dedicated key so the spending-cap counter is clean
         import uuid
 
