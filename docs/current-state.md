@@ -8,6 +8,11 @@ Grok bridge 1.3.4 adds a final observation to the local timeout log. For example
 
 The Grok bridge 1.3.3 candidate lets a signed-in administrator create a chat by sending one short greeting from an empty composer. It requires a new conversation URL on the expected site. An occupied browser or draft prevents creation. A timeout can mean a chat already exists. Check history before trying again. The editor still requires an explicit save. The browser may need a fresh login, and changes to the website can prevent confirmation.
 
+Gateway 5.22.79 adds an Unavailable badge when the external status poll fails.
+This concerns the status feed itself. Use the provider checks to assess actual
+availability. A failed poll cannot open or close a circuit. Vertex providers
+recognize active Vertex AI and Vertex AI Online Prediction incidents.
+
 The 5.22.77 gateway marks automatic Grok checks so bridge 1.3.1 can defer them while the browser is busy. Both upgrades are required for deferral. Earlier versions keep their previous behavior. A deferred check waits for the next scheduled sweep and leaves routing unchanged.
 
 The 5.22.77 candidate asks the Grok browser for a fresh short answer on each scheduled or manual check. A mismatched response leaves the provider unconfirmed. Extra prose or formatting can fail the check even when a model answered. No reply body is included in a mismatch error. A valid first trial after a prolonged pause allows the next ordinary check to confirm recovery. The gateway cannot repair a missing browser reply or establish why the browser returned unexpected text.

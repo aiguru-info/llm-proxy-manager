@@ -53,17 +53,16 @@ def register_provider(
     set_provider_config(provider_id, hold_down_sec, failure_threshold)
 
 
-def _is_degraded_statuspage(data: dict, provider_type: str) -> bool:
-    """Parse Atlassian status page response."""
-    try:
-        indicator = data.get("status", {}).get("indicator", "none")
-        return indicator not in ("none", "minor")
-    except Exception:
-        return False
+def _is_degraded_statuspage(data: dict) -> bool:
+    """Only a recognized incident indicator can affect a circuit."""
+    indicator = data["status"]["indicator"]
+    if indicator not in ("none", "minor", "major", "critical"):
+        raise ValueError("Unknown status indicator")
+    return indicator in ("major", "critical")
 
 
-async def _check_one(provider_type: str) -> tuple[bool, str]:
-    """Returns (is_degraded, description)."""
+async def _check_one(provider_type: str) -> tuple[bool | None, str]:
+    """None means no current observation. It must never trip a circuit."""
     url = STATUS_PAGES.get(provider_type)
     if not url:
         return False, ""
@@ -75,9 +74,10 @@ async def _check_one(provider_type: str) -> tuple[bool, str]:
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(url)
+            resp.raise_for_status()
             data = resp.json()
 
-        if provider_type == "google":
+        if provider_type in ("google", "vertex"):
             # Google uses a different format — array of active incidents.
             # v5.7.9 fix: the previous code flagged degraded on ANY active
             # GCP incident. status.cloud.google.com lists 100+ products
@@ -93,7 +93,9 @@ async def _check_one(provider_type: str) -> tuple[bool, str]:
             #      and Gemini circuits.
             # Filter to incidents whose ``affected_products`` mentions a
             # product we actually depend on.
-            active = [i for i in (data if isinstance(data, list) else []) if not i.get("end")]
+            if not isinstance(data, list):
+                raise ValueError("Expected incident list")
+            active = [i for i in data if not i.get("end")]
             relevant_titles = {
                 "Vertex AI",
                 "Vertex AI Online Prediction",
@@ -104,6 +106,11 @@ async def _check_one(provider_type: str) -> tuple[bool, str]:
                 "AI Platform",
             }
 
+            if provider_type == "vertex":
+                relevant_titles = {
+                    title for title in relevant_titles if title.startswith("Vertex AI")
+                }
+
             def _touches_llm(inc: dict) -> bool:
                 for p in inc.get("affected_products") or []:
                     title = (p.get("title") or "").strip()
@@ -111,22 +118,25 @@ async def _check_one(provider_type: str) -> tuple[bool, str]:
                         return True
                 # Fallback: if affected_products absent but service_name
                 # is one of the relevant ones (older incidents).
-                return (inc.get("service_name") or "") in relevant_titles
+                return (
+                    not inc.get("affected_products") and inc.get("service_name") in relevant_titles
+                )
 
             relevant = [i for i in active if _touches_llm(i)]
             degraded = len(relevant) > 0
             desc = relevant[0].get("external_desc", "") if relevant else ""
         else:
-            degraded = _is_degraded_statuspage(data, provider_type)
+            degraded = _is_degraded_statuspage(data)
             desc = data.get("status", {}).get("description", "")
 
-        _cache[provider_type] = {"ts": now, "degraded": degraded, "desc": desc}
-        return degraded, desc
-    except Exception as e:
-        logger.debug(f"Status check failed for {provider_type}: {e}")
-        # Don't degrade on a failed check — only on confirmed incident
-        old = _cache.get(provider_type, {})
-        return old.get("degraded", False), old.get("desc", "")
+    except Exception as exc:
+        logger.debug("Status check failed for %s (%s)", provider_type, type(exc).__name__)
+        degraded, desc = None, ""
+
+    # Cache an unavailable observation too. One failed refresh must not trigger
+    # repeated requests per provider or replay a previous incident.
+    _cache[provider_type] = {"ts": now, "degraded": degraded, "desc": desc}
+    return degraded, desc
 
 
 async def _monitor_loop(notify_fn=None):
@@ -148,10 +158,7 @@ async def _monitor_loop(notify_fn=None):
                         f"Provider {provider_type} status page reports incident: {desc}",
                         provider_id,
                     )
-            elif not degraded and current == "open":
-                # Only auto-close if the status page says it's recovered
-                # (normal circuit recovery is handled by the half-open mechanism)
-                pass
+            # Only the ordinary half-open mechanism can recover a circuit.
 
 
 def start_monitor(notify_fn=None):
@@ -165,5 +172,9 @@ async def get_status_summary() -> dict[str, dict]:
     result = {}
     for ptype in STATUS_PAGES:
         degraded, desc = await _check_one(ptype)
-        result[ptype] = {"degraded": degraded, "description": desc}
+        result[ptype] = {
+            "available": degraded is not None,
+            "degraded": degraded is True,
+            "description": desc,
+        }
     return result

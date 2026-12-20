@@ -40,6 +40,9 @@ async def test_google_non_llm_incident_not_degraded(monkeypatch):
     ]
 
     class _StubResp:
+        def raise_for_status(self):
+            return None
+
         def json(self):
             return fake_incidents
 
@@ -81,6 +84,9 @@ async def test_google_vertex_incident_flags_degraded(monkeypatch):
     ]
 
     class _StubResp:
+        def raise_for_status(self):
+            return None
+
         def json(self):
             return fake_incidents
 
@@ -118,6 +124,9 @@ async def test_google_generative_language_incident_flags(monkeypatch):
     ]
 
     class _StubResp:
+        def raise_for_status(self):
+            return None
+
         def json(self):
             return fake_incidents
 
@@ -145,6 +154,9 @@ async def test_google_no_active_incidents_clean(monkeypatch):
     fake_incidents = []  # All resolved
 
     class _StubResp:
+        def raise_for_status(self):
+            return None
+
         def json(self):
             return fake_incidents
 

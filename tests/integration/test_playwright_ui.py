@@ -376,6 +376,27 @@ class TestLLMProxy2UI:
         assert page.url.startswith(BASE_URL)
         expect(page.locator("h1")).to_contain_text("Dashboard")
 
+    def test_dashboard_distinguishes_missing_status_from_recovery(self, page: Page):
+        # Also accept older gateways that omit the availability flag.
+        page.route(
+            "**/api/monitoring/status-pages",
+            lambda route: route.fulfill(
+                json={
+                    "openai": {"available": False, "degraded": False, "description": ""},
+                    "anthropic": {"degraded": False, "description": ""},
+                    "google": {"available": True, "degraded": True, "description": "fixture"},
+                }
+            ),
+        )
+        login(page)
+        for label, status in (
+            ("openai", "Unavailable"),
+            ("anthropic", "Operational"),
+            ("google", "Degraded"),
+        ):
+            row = page.get_by_text(label, exact=True).locator("..")
+            expect(row.get_by_text(status, exact=True)).to_be_visible()
+
     def test_dashboard_requests_private_diagnostics(self, page: Page):
         with page.expect_response("**/cluster/health") as observed:
             login(page)

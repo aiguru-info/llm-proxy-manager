@@ -2,6 +2,14 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## External status checks
+
+A successful status check supplies an incident signal for one polling interval.
+A failed refresh replaces the previous signal with an unavailable observation.
+Only a current incident can trigger the status monitor. Normal circuit recovery
+still requires the provider's own checks. The admin status page endpoint exposes
+`available` alongside `degraded` and `description`.
+
 ## Dashboard and API-key access
 
 A new database has no dashboard login until an operator runs the local bootstrap command described in the README. Each dashboard request resolves the session against its active user. A newer account edit invalidates the session, including edits received through replication. When an API-key route policy cannot be read, the gateway returns HTTP 503 before dispatch.
