@@ -304,6 +304,12 @@ def get_all_states() -> dict[str, dict]:
     return result
 
 
+def recovery_in_progress(provider_id: str) -> bool:
+    """A successful half-open trial still needs confirmation. Never start a probe here."""
+    state = _local_states.get(provider_id)
+    return state is not None and state.state == CBState.HALF_OPEN and state.successes > 0
+
+
 def get_consecutive_opens(provider_id: str) -> int:
     """v5.17.1 — helper for keepalive-side chronic-CB gating. Returns 0
     if the provider isn't in the CB state table (no probes have run

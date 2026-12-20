@@ -184,12 +184,13 @@ async def test_browser_probe_deadline_and_overlap(nodes, monkeypatch):
     async def bridge(*args, timeout, **kwargs):
         deadlines.append(timeout)
         await asyncio.sleep(0)
-        return {"usage": {}}
+        return {"choices": [{"message": {"content": "ok"}}], "usage": {}}
 
     async def deadline(task, timeout):
         deadlines.append(timeout)
         return await task
 
+    monkeypatch.setattr(grok_web, "bridge_challenge", lambda: ("test", "ok"))
     monkeypatch.setattr(grok_web, "complete_grok_web", bridge)
     monkeypatch.setattr(asyncio, "wait_for", deadline)
     await asyncio.gather(keepalive._probe_one(provider), keepalive._probe_one(provider))

@@ -9,6 +9,30 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 - Optional admission checks distinguish caller limits (429) from insufficient host capacity (503). Residency hints, dwell time and affinity protect active models.
 
+### Grok bridge 1.3.6 (unreleased)
+
+- Compare the submitted user message with its full visible body when a separate button adds text to the same row. Reject ambiguous bodies. Keep the last completed observation and read counts when the final poll fails.
+
+### Grok bridge 1.3.5 (unreleased)
+
+- Send only from the requested chat using its dedicated submit control. An earlier form on the page could receive a click and interrupt reply tracking. Reject ambiguous editors, ambiguous buttons and replies from another chat path.
+
+### Grok bridge 1.3.4 (unreleased)
+
+- Record a fixed reason when the browser cannot confirm a new answer. Keep chat text, URLs and browser errors out of these timeout logs. The reply still has to match a single new user message and settle before the deadline.
+
+### Grok bridge 1.3.3 (unreleased)
+
+- Create a new chat with one browser submission. If confirmation fails, check Grok history before trying again. The operation leaves the provider configuration unchanged.
+- Remove the separate creation request, response previews and browser diagnostics from this operation. Require an empty composer and the expected HTTPS site.
+
+### v5.22.77 and Grok bridge 1.3.2 (unreleased)
+
+- Give the Grok browser re-test the same 120 second request timeout as the scheduled check. Both require the current check's ten-character answer before reporting success. Invalid replies cannot trigger a peer reset.
+- After the initial pause for repeated failures, allow the next scheduled browser check to confirm a successful recovery trial. Further failures restore the normal hold.
+- Defer an automatic Grok check when another request holds the shared browser. Preserve the previous result until a check runs. Regular chats retain their existing queue behavior.
+- Require a new user message followed by a stable reply in the browser. Avoid duplicate submissions.
+
 ### v5.22.76
 
 - Show half-open providers as checking recovery and distinguish recent Grok probe timeouts from connection failures. The provider editor explains when this gateway has no local bridge controls.

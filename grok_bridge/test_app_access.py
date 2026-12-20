@@ -122,7 +122,7 @@ def test_chat_avoids_unused_capture(bridge, monkeypatch):
         {"name": "x-userid", "value": "fixture"},
     ]
     capture = AsyncMock()
-    monkeypatch.setattr(module, "_capture_statsig_id", capture)
+    monkeypatch.setattr(module, "_capture_statsig_id", capture, raising=False)
     send = AsyncMock(return_value=(200, '{"result":{"token":"ok","messageTag":"final"}}'))
     monkeypatch.setattr(module, "_send_via_spa_ui", send)
     response = client.post(
@@ -150,7 +150,7 @@ def _simulate(bridge, monkeypatch, observations, limit):
     monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(module, "asyncio", SimpleNamespace(sleep=sleep, wait_for=asyncio.wait_for))
     page.evaluate.side_effect = observations
-    result = asyncio.run(module._wait_for_reply(page, 1))
+    result = asyncio.run(module._wait_for_reply(page, object()))
     return result, clock[0]
 
 
@@ -158,15 +158,15 @@ def test_wait_restarts_after_busy_missing_and_changing_reads(bridge, monkeypatch
     import json
 
     caplog.set_level("INFO", logger="grok-bridge")
-    final = (2, "private complete", False)
+    final = (True, "private complete", False, "paired")
     observations = [
-        (1, "old", False),
-        (2, "partial", False),
-        (2, "partial", True),
+        (False, "old", False, "not_new"),
+        (True, "partial", False, "paired"),
+        (True, "partial", True, "paired"),
         final,
         RuntimeError("private browser error"),
         final,
-        (2, "", False),
+        (True, "", False, "paired"),
         *([final] * 5),
     ]
     (status, body), seconds = _simulate(bridge, monkeypatch, observations, 10)
@@ -177,7 +177,14 @@ def test_wait_restarts_after_busy_missing_and_changing_reads(bridge, monkeypatch
     assert "private" not in caplog.text
 
 
-@pytest.mark.parametrize("sample", [(1, "old", False), (3, "other", False), (2, "", False)])
+@pytest.mark.parametrize(
+    "sample",
+    [
+        (False, "old", False, "not_new"),
+        (False, "other", False, "ambiguous"),
+        (True, "", False, "paired"),
+    ],
+)
 def test_missing_or_ambiguous_reply_cannot_succeed(bridge, monkeypatch, sample):
     (status, body), seconds = _simulate(bridge, monkeypatch, [sample] * 6, 50)
     assert status == 599 and seconds == 3
@@ -185,7 +192,140 @@ def test_missing_or_ambiguous_reply_cannot_succeed(bridge, monkeypatch, sample):
 
 
 def test_settling_timeout_never_returns_partial_reply(bridge, monkeypatch, caplog):
-    samples = [(2, f"private {i}", False) for i in range(100)]
+    samples = [(True, f"private {i}", False, "paired") for i in range(100)]
     (status, body), seconds = _simulate(bridge, monkeypatch, samples, 50)
     assert status == 599 and seconds == 50
     assert "settling" in body and "private" not in body + caplog.text
+
+
+def test_uncertain_submit_is_not_repeated(bridge):
+    import asyncio
+    from unittest.mock import MagicMock
+
+    module, _, page = bridge
+    page.url = "https://grok.com/c/" + "a" * 32
+    editor = AsyncMock()
+    editor.evaluate.return_value = False
+    submit = AsyncMock()
+    submit.click.side_effect = TimeoutError
+    page.locator = MagicMock(side_effect=[editor, submit])
+    status, body = asyncio.run(module._send_via_spa_ui("a" * 32, "fixture"))
+    assert status == 599 and "submit" in body
+    submit.click.assert_awaited_once()
+    page.keyboard.press.assert_not_awaited()
+    page.evaluate_handle.return_value.dispose.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://notgrok.com/c/" + "a" * 32,
+        "https://example.test/?next=https://grok.com/c/" + "a" * 32,
+        "https://grok.com/c/" + "a" * 32 + "/extra",
+        "https://grok.com/c/" + "-" * 36,
+        "http://grok.com/c/" + "a" * 32,
+    ],
+)
+def test_conversation_requires_an_exact_site_and_id(bridge, url):
+    module, _, _ = bridge
+    assert module._conv_id_from_url(url) is None
+
+
+def test_creation_hides_navigation_errors(bridge, monkeypatch, caplog):
+    module, client, page = bridge
+    _admin_session(module, monkeypatch)
+    module._context.cookies.return_value = [
+        {"name": "sso", "value": "fixture"},
+        {"name": "x-userid", "value": "fixture"},
+    ]
+    page.goto.side_effect = RuntimeError("private navigation detail")
+    client = TestClient(module.app, raise_server_exceptions=False)
+    response = client.post("/api/conversation/new", headers=ADMIN_HEADERS)
+    assert response.status_code == 502
+    assert response.json()["conversation_id"] is None
+    assert "private navigation detail" not in response.text + caplog.text
+    page.goto.assert_awaited_once()
+    page.evaluate.assert_not_called()
+
+
+def test_creation_requires_a_signed_in_browser(bridge, monkeypatch):
+    module, client, page = bridge
+    _admin_session(module, monkeypatch)
+    page.goto.side_effect = RuntimeError("no navigation allowed")
+    response = client.post("/api/conversation/new", headers=ADMIN_HEADERS)
+    assert response.status_code == 409
+    assert response.json()["conversation_id"] is None
+    page.goto.assert_not_called()
+
+
+def test_busy_creation_does_not_queue_or_navigate(bridge, monkeypatch):
+    import asyncio
+
+    module, client, page = bridge
+    _admin_session(module, monkeypatch)
+    asyncio.run(module._lock.acquire())
+    try:
+        response = client.post("/api/conversation/new", headers=ADMIN_HEADERS)
+        assert response.status_code == 409
+        assert "busy" in response.json()["hint"]
+        assert response.headers["cache-control"] == "no-store"
+        page.goto.assert_not_called()
+    finally:
+        module._lock.release()
+
+
+@pytest.mark.parametrize(
+    "read, reason",
+    [
+        ([False, "", True, "no_user"], "no_user"),
+        ([False, "", True, "no_reply"], "no_reply"),
+        ([False, "", True, "ambiguous"], "ambiguous"),
+        ([False, "", True, "private webpage text"], "unrecognized"),
+        (RuntimeError("private browser failure"), "read_failed"),
+    ],
+)
+def test_timeout_logs_only_fixed_observation_names(bridge, monkeypatch, caplog, read, reason):
+    (status, detail), seconds = _simulate(bridge, monkeypatch, [read] * 6, 50)
+    assert status == 599 and seconds == 3
+    assert detail == "SPA-UI: reply appearance timed out"
+    assert f"observation={reason}" in caplog.text
+    assert "private" not in caplog.text
+
+
+@pytest.mark.parametrize("target", ["", "invalid", "../redirect", "a" * 32 + "?other"])
+def test_invalid_chat_cannot_navigate_or_type(bridge, target):
+    import asyncio
+
+    module, _, page = bridge
+    status, _ = asyncio.run(module._send_via_spa_ui(target, "fixture"))
+    assert status == 599
+    page.goto.assert_not_called()
+    page.locator.assert_not_called()
+
+
+def test_redirect_cannot_receive_a_prompt(bridge):
+    import asyncio
+    from unittest.mock import MagicMock
+
+    module, _, page = bridge
+    target = "a" * 32
+    page.url = "https://example.test/?next=https://grok.com/c/" + target
+    editor = AsyncMock()
+    editor.evaluate.return_value = False
+    page.locator = MagicMock(return_value=editor)
+    status, _ = asyncio.run(module._send_via_spa_ui(target, "fixture"))
+    assert status == 599
+    page.goto.assert_awaited_once()
+    editor.click.assert_not_awaited()
+    editor.press_sequentially.assert_not_awaited()
+    page.evaluate_handle.assert_not_called()
+
+
+def test_final_read_error_keeps_last_safe_observation(bridge, monkeypatch, caplog):
+    samples = [[False, "private text", True, "different_user_text"]] * 5
+    samples.append(RuntimeError("private browser failure"))
+    (status, detail), _ = _simulate(bridge, monkeypatch, samples, 50)
+    assert status == 599
+    assert "observation=read_failed" in caplog.text
+    assert "last_read=different_user_text reads=5 failures=1" in caplog.text
+    assert "private" not in detail + caplog.text
