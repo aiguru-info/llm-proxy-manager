@@ -238,7 +238,7 @@ def _api_session() -> requests.Session:
     s.verify = False
     s.headers.update({"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"})
     r = s.post(f"{BASE_URL}/api/auth/login", json={"username": ADMIN_USER, "password": ADMIN_PASS})
-    assert r.status_code == 200, f"Admin login failed: {r.status_code} {r.text[:200]}"
+    assert r.status_code == 200, f"Admin login failed: {r.status_code}"
     return s
 
 
@@ -266,7 +266,7 @@ def test_api_key(admin_session) -> str:
         f"{BASE_URL}/api/keys",
         json={"name": f"pytest-{uuid.uuid4().hex[:8]}", "key_type": "standard"},
     )
-    assert r.status_code == 200, f"API key creation failed: {r.text}"
+    assert r.status_code == 200, f"API key creation failed: {r.status_code}"
     data = r.json()
     key_id = data["id"]
     raw_key = data["raw_key"]
@@ -281,7 +281,7 @@ def cot_api_key(admin_session) -> str:
         f"{BASE_URL}/api/keys",
         json={"name": f"pytest-cot-{uuid.uuid4().hex[:8]}", "key_type": "claude-code"},
     )
-    assert r.status_code == 200, f"CoT API key creation failed: {r.text}"
+    assert r.status_code == 200, f"CoT API key creation failed: {r.status_code}"
     data = r.json()
     key_id = data["id"]
     raw_key = data["raw_key"]
@@ -342,7 +342,7 @@ def mock_server(admin_session):
             "exclude_from_tool_requests": False,
         },
     )
-    assert r.status_code == 200, f"Mock provider registration failed: {r.text}"
+    assert r.status_code == 200, f"Mock provider registration failed: {r.status_code}"
     provider_id = r.json()["id"]
 
     yield {"id": provider_id, "srv": srv}
