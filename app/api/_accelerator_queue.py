@@ -40,8 +40,10 @@ async def queue_or_refuse(exc, db, request, key, body, messages, hint):
         or key.allowed_paths is not None
         or body.get("model") != exc.requested_model
         or body.get("stream")
+        # Messages writes an empty list when no tools survive the key policy.
+        or body.get("tools", []) != []
         or set(body)
-        - {"model", "messages", "max_tokens", "max_completion_tokens", "stream", "system"}
+        - {"model", "messages", "max_tokens", "max_completion_tokens", "stream", "system", "tools"}
         or any(
             k.startswith(
                 ("x-cot-", "x-memory-", "x-hedge", "x-webhook", "x-context-", "x-conversation-")

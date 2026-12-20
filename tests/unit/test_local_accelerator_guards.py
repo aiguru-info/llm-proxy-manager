@@ -197,3 +197,64 @@ async def test_ollama_dispatch_and_guards_use_same_endpoint(
     await admission.AcceleratorRequestScope(dispatch)(
         {"type": "http", "path": "/v1/messages"}, None, None
     )
+
+
+@pytest.mark.asyncio
+async def test_interrupted_load_recovers_only_after_fresh_exclusive_confirmation(monkeypatch):
+    from app.resources import residency as control
+
+    manager = ResidencyManager()
+    monkeypatch.setattr(control, "residency", manager)
+    monkeypatch.setattr(settings, "local_accel_enabled", True)
+    monkeypatch.setattr(probe, "_probe_gpus", lambda: ([], []))
+    monkeypatch.setattr(probe, "_probe_ram", lambda: (1, 1, 0, 0, []))
+    loading = asyncio.Event()
+
+    async def backend(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": []})
+        loading.set()
+        await asyncio.Future()
+
+    async def report(url):
+        return [OllamaResident(name) for name in names], [], available
+
+    monkeypatch.setattr(probe, "_probe_ollama_ps", report)
+    try:
+        async with httpx.AsyncClient(
+            base_url="http://fixture/", transport=httpx.MockTransport(backend)
+        ) as client:
+            task = asyncio.create_task(manager.set_desired("coder", client))
+            await asyncio.wait_for(loading.wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        for names, available in (
+            ([], True),
+            (["coder"], False),
+            (["other"], True),
+            (["coder", "other"], True),
+        ):
+            await probe.collect_snapshot(force=True)
+            assert manager.transition == "error"
+        names, available = ["coder:latest"], True
+        await probe.collect_snapshot(force=True)
+        assert manager.transition is None
+        assert manager.status(names, available)["state"] == "ready"
+    finally:
+        probe.reset_probe_cache()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_row", [None, {}, {"name": 3}, {"name": " "}])
+async def test_incomplete_probe_cannot_confirm_exclusive_load(monkeypatch, bad_row):
+    def backend(request):
+        return httpx.Response(200, json={"models": [{"name": "coder"}, bad_row]})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(backend))
+    monkeypatch.setattr(probe.httpx, "AsyncClient", lambda **kwargs: client)
+    assert await probe._probe_ollama_ps("http://fixture") == (
+        [],
+        ["ollama_invalid_snapshot"],
+        False,
+    )

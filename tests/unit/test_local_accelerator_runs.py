@@ -243,8 +243,8 @@ async def test_key_revoked_after_load_no_model_call(client, monkeypatch):
 async def test_other_input_formats_return_poll_contract(client, path, body, monkeypatch):
     client, _, _ = client
     auth = client.headers["authorization"].split(" ", 1)[1]
-    # This request shape has no caller tools. Disable optional tool injection in this fixture.
-    monkeypatch.setattr("app.proxy_tools.inject_anthropic_async", AsyncMock(return_value=[]))
+    # Run real injection with an empty registry. Messages adds tools=[] in this case.
+    monkeypatch.setattr("app.proxy_tools.get_registry_async", AsyncMock(return_value=[]))
     monkeypatch.setattr(local, "_prepare_model", AsyncMock())
     monkeypatch.setattr(local, "infer", AsyncMock(return_value=("ok", 1, 1)))
     result = await client.post(
@@ -254,3 +254,22 @@ async def test_other_input_formats_return_poll_contract(client, path, body, monk
     rid = result.json()["run_id"]
     await asyncio.wait_for(local._tasks[rid], 2)
     assert (await client.get(result.json()["result"])).json()["result"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_tool_request_cannot_silently_queue_as_plain_text(client, monkeypatch):
+    client, _, _ = client
+    monkeypatch.setattr("app.proxy_tools.get_registry_async", AsyncMock(return_value=[]))
+    enqueue = AsyncMock()
+    monkeypatch.setattr("app.api._accelerator_queue.enqueue", enqueue)
+    response = await client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "fixture",
+            "messages": [{"role": "user", "content": "fixture"}],
+            "tools": [{"type": "function", "function": {"name": "lookup"}}],
+        },
+        headers={"X-LLMP-Async": "allow"},
+    )
+    assert response.status_code == 503
+    enqueue.assert_not_awaited()

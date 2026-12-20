@@ -11,6 +11,8 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 - Opted-in asynchronous requests can wait for local capacity in a bounded queue. Poll the returned Run on the accepting node. Local-only requests constrain secondary inference as well as the primary dispatch.
 
+- New requests can resume after an interrupted model load once Ollama confirms exclusive residency. Cancelled and expired requests stay closed. Messages with an empty tool list can queue as plain text.
+
 ### Grok bridge 1.3.6 (unreleased)
 
 - Compare the submitted user message with its full visible body when a separate button adds text to the same row. Reject ambiguous bodies. Keep the last completed observation and read counts when the final poll fails.

@@ -3,7 +3,9 @@
 This review builds on 5.22.79. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
-outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
+outstanding. After a cancelled or expired load, the gateway can admit new
+requests when a fresh probe confirms only the requested model is resident.
+See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
 
 # Gateway status (2026-12-19)
 

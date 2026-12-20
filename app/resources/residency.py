@@ -28,6 +28,20 @@ class ResidencyManager:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     desired: str | None = None
     transition: str | None = None
+    _interrupted_load: bool = False
+
+    def confirm_interrupted_load(self, models: list[str]) -> None:
+        """A cancelled load may still finish on Ollama. Never retry the request."""
+        if (
+            self._interrupted_load
+            and self.transition == "error"
+            and not self.lock.locked()
+            and self.desired
+            and len(models) == 1
+            and model_tag(models[0]) == model_tag(self.desired)
+        ):
+            self.transition = None
+            self._interrupted_load = False
 
     def status(self, models: list[str], observed: bool) -> dict:
         state = self.transition
@@ -64,6 +78,7 @@ class ResidencyManager:
         if self.lock.locked():
             raise ResidencyBusy("A residency change is in progress")
         async with self.lock:
+            self._interrupted_load = False
             self.desired = target
             self.transition = None
             reset_probe_cache()
@@ -87,6 +102,7 @@ class ResidencyManager:
                             response.raise_for_status()
                             models = await self._wait(client, target)
             except asyncio.CancelledError:
+                self._interrupted_load = self.transition == "loading"
                 self.transition = "error"
                 raise
             except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, ResidencyError):
