@@ -95,3 +95,37 @@ async def test_failed_refresh_cannot_reopen_a_recovered_circuit(monkeypatch, fee
         "description": "",
     }
     assert not feed
+
+
+async def test_openai_alerts_once_until_confirmed_clear_without_changing_routing(monkeypatch):
+    monkeypatch.setattr(status, "_provider_type_map", {"api": "openai", "other": "anthropic"})
+    # An unavailable poll between two incident reports cannot re-arm the alert.
+    observations = iter([True, None, True, False, True])
+
+    async def check(provider_type):
+        if provider_type == "openai":
+            return next(observations), "aggregate"
+        return True, "current"
+
+    monkeypatch.setattr(status, "_check_one", check)
+    monkeypatch.setattr(
+        status,
+        "asyncio",
+        SimpleNamespace(sleep=AsyncMock(side_effect=[None] * 5 + [asyncio.CancelledError()])),
+    )
+    opened, closed, notified = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(status, "force_open", opened)
+    monkeypatch.setattr(status, "force_close", closed)
+    monkeypatch.setattr(
+        status,
+        "get_all_states",
+        lambda: {
+            "api": {"state": "closed"},
+            "other": {"state": "open" if opened.await_count else "closed"},
+        },
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await status._monitor_loop(notified)
+    opened.assert_awaited_once_with("other")
+    closed.assert_not_awaited()
+    assert [call.args[2] for call in notified.await_args_list] == ["api", "other", "api"]

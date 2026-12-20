@@ -24,9 +24,7 @@ name: CI
 #
 # The integration suite is blocking too, which it has never been. It no longer
 # needs a deployment at all: LLMPROXY_TEST_EPHEMERAL=1 boots a private
-# throwaway instance per run (tests/_ephemeral.py). See
-# tests/known_integration_failures.txt for the tests that making it runnable
-# surfaced — those are a triage list, not a parking space.
+# throwaway instance per run (tests/_ephemeral.py).
 
 # Runner and actions are PINNED deliberately (v5.22.39). `ubuntu-latest` emitted a
 # migration notice and the v4/v5 actions emitted a Node.js 20 deprecation warning
@@ -142,20 +140,14 @@ jobs:
       - name: Integration suite against an ephemeral instance
         env:
           LLMPROXY_TEST_EPHEMERAL: "1"
-        # Playwright UI tests need a browser and a built frontend; they are a
-        # separate concern and stay out until that is wired. The deselect list
-        # is tests/known_integration_failures.txt — read its header before
-        # adding to it.
+        # Browser tests run in the dedicated job below.
         run: |
-          DESELECT=$(grep -vE '^\s*(#|$)' tests/known_integration_failures.txt \
-            | sed 's/^/--deselect=/' | tr '\n' ' ')
           pytest -q -p no:cacheprovider tests/integration \
             --ignore=tests/integration/test_playwright_ui.py \
             --ignore=tests/integration/test_v5205_load_detail_button.py \
             --ignore=tests/integration/test_v5210_self_edit_ui_pin.py \
             --ignore=tests/integration/test_v5212_default_refuse_tolerance_ui_pin.py \
-            --ignore=tests/integration/test_manual_override_flow.py \
-            $DESELECT
+            --ignore=tests/integration/test_manual_override_flow.py
 
       - name: Integration suite must not need the network
         run: python3 tools/check_integration_hermetic.py

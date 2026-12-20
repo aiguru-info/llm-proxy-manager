@@ -335,7 +335,13 @@ class TestCoTEmulation:
     """
 
     def test_cot_produces_thinking_blocks(
-        self, only_mock_routing, mock_ctl, cot_headers, admin_session, settings_snapshot
+        self,
+        native_tool_mock,
+        only_mock_routing,
+        mock_ctl,
+        cot_headers,
+        admin_session,
+        settings_snapshot,
     ):
         # Ensure CoT is enabled globally
         admin_session.put(
@@ -361,7 +367,7 @@ class TestCoTEmulation:
             stream=True,
         )
 
-        assert r.status_code == 200, f"CoT request failed: {r.text}"
+        assert r.status_code == 200
         events = collect_sse(r)
         types = [e.get("type") for e in events]
         thinking_deltas = [
@@ -374,8 +380,36 @@ class TestCoTEmulation:
             f"Expected thinking blocks in SSE stream, got event types: {types}"
         )
 
-    def test_cot_disabled_produces_no_thinking(
+    def test_injected_tools_use_one_call_and_hide_private_text(
         self, only_mock_routing, mock_ctl, cot_headers, admin_session, settings_snapshot
+    ):
+        admin_session.put(
+            f"{BASE_URL}/api/settings", json={"cot_enabled": True, "cot_max_iterations": 1}
+        ).raise_for_status()
+        mock_ctl.queue(type="text", content="<thinking>private-marker</thinking>public-answer")
+        response = post_messages(cot_headers, {**SIMPLE_ANTHROPIC, "stream": True}, stream=True)
+        assert response.status_code == 200
+        capability = response.headers["LLM-Capability"]
+        assert "cot-engaged=?1" in capability
+        assert "tool-emulation=?1" in capability
+        # Check the entire wire stream, including non-default event channels.
+        contains_private = b"private-marker" in response.content
+        assert not contains_private
+        events = collect_sse(response)
+        assert len(mock_ctl.received()) == 1
+        assert not any(event.get("delta", {}).get("type") == "thinking_delta" for event in events)
+        assert (
+            "".join(event.get("delta", {}).get("text", "") for event in events) == "public-answer"
+        )
+
+    def test_cot_disabled_produces_no_thinking(
+        self,
+        native_tool_mock,
+        only_mock_routing,
+        mock_ctl,
+        cot_headers,
+        admin_session,
+        settings_snapshot,
     ):
         admin_session.put(f"{BASE_URL}/api/settings", json={"cot_enabled": False})
         mock_ctl.queue(type="text", content="def sum_list(lst): return sum(lst)")

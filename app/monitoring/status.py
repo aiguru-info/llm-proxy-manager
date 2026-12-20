@@ -1,7 +1,7 @@
 """
 External provider status page monitor.
 Polls official status pages every 5 minutes and auto-degrades circuit
-breakers when a provider reports an incident.
+breakers on current incidents. Aggregate OpenAI reports are advisory.
 """
 
 import asyncio
@@ -140,10 +140,24 @@ async def _check_one(provider_type: str) -> tuple[bool | None, str]:
 
 
 async def _monitor_loop(notify_fn=None):
+    advised: set[str] = set()
     while True:
         await asyncio.sleep(_POLL_INTERVAL)
         for provider_id, provider_type in list(_provider_type_map.items()):
             degraded, desc = await _check_one(provider_type)
+            if provider_type == "openai":
+                # The aggregate feed also covers non-API products. Only actual
+                # API failures may trip this circuit. An unavailable poll is
+                # not a recovery and must not re-arm duplicate notifications.
+                if degraded is False:
+                    advised.discard(provider_id)
+                elif degraded and provider_id not in advised:
+                    advised.add(provider_id)
+                    message = "OpenAI incident reported. API routing follows local health checks."
+                    logger.warning("%s Provider %s", message, provider_id)
+                    if notify_fn:
+                        await notify_fn("warning", message, provider_id)
+                continue
             states = get_all_states()
             current = states.get(provider_id, {}).get("state", "closed")
             if degraded and current == "closed":

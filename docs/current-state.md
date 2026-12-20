@@ -8,10 +8,16 @@ Grok bridge 1.3.4 adds a final observation to the local timeout log. For example
 
 The Grok bridge 1.3.3 candidate lets a signed-in administrator create a chat by sending one short greeting from an empty composer. It requires a new conversation URL on the expected site. An occupied browser or draft prevents creation. A timeout can mean a chat already exists. Check history before trying again. The editor still requires an explicit save. The browser may need a fresh login, and changes to the website can prevent confirmation.
 
+An OpenAI service-wide incident can appear on the dashboard while the API
+remains reachable. The monitor sends one advisory per configured API provider
+until the feed clears. Ordinary API failures and recovery probes still apply.
+
 Gateway 5.22.79 adds an Unavailable badge when the external status poll fails.
 This concerns the status feed itself. Use the provider checks to assess actual
 availability. A failed poll cannot open or close a circuit. Vertex providers
 recognize active Vertex AI and Vertex AI Online Prediction incidents.
+
+The 5.22.78 candidate batches profile queries in provider selection. It uses the existing tables and indexes. It requires no migration.
 
 The 5.22.77 gateway marks automatic Grok checks so bridge 1.3.1 can defer them while the browser is busy. Both upgrades are required for deferral. Earlier versions keep their previous behavior. A deferred check waits for the next scheduled sweep and leaves routing unchanged.
 
@@ -242,8 +248,8 @@ there.
   from `create_all` plus in-place `ALTER TABLE` in `init_db()`.
 - **Usage-reset advisor cannot redeem.** It alerts only; the redemption request has not been
   captured (see the section below).
-- Triage lists: `tests/known_integration_failures.txt` (3 entries) and
-  `tests/known_ui_failures.txt` (7 entries), each with recorded reasons.
+- The ephemeral integration job has no test deselections. The dashboard job still
+  excludes one live cache check, documented in `tests/known_ui_failures.txt`.
 - Older gap notes that were not re-verified for this rewrite (nginx log growth on the NFS
   share, tmrwww02 whole-stack compose error) are in the history file under "Other known gaps".
 

@@ -212,22 +212,11 @@ def test_ephemeral_run_provisions_a_provider():
     assert "mock_server" in src.split("_ephemeral_default_provider", 1)[1]
 
 
-# ── The triage list is a triage list ─────────────────────────────────────────
-
-
-def test_known_integration_failures_is_documented_and_bounded():
-    """Making the suite runnable surfaced 13 failures nobody could have seen
-    before. They are recorded with causes, not parked silently — the unit
-    suite's list reached 75 by being treated as a parking space."""
-    path = Path("tests/known_integration_failures.txt")
-    assert path.is_file()
-    text = path.read_text()
-    entries = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
-    assert entries, "if it is empty, delete the file and the CI deselect with it"
-    assert len(entries) <= 13, (
-        f"{len(entries)} entries — this list is meant to shrink. Adding to it "
-        "needs a recorded reason; see the file header."
-    )
-    assert "TRIAGE LIST" in text
-    for e in entries:
-        assert e.startswith("tests/integration/") and "::" in e, f"malformed: {e}"
+def test_ephemeral_integration_suite_has_no_deselections():
+    """All 13 original exclusions have been resolved. Keep them in the gate."""
+    assert not Path("tests/known_integration_failures.txt").exists()
+    workflow = Path(".github/workflows/ci.yml").read_text()
+    job = workflow.split("  integration-ephemeral:", 1)[1].split("  playwright-ui:", 1)[0]
+    assert "pytest -q -p no:cacheprovider tests/integration" in job
+    assert "--deselect" not in job
+    assert "DESELECT" not in job
