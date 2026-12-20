@@ -27,7 +27,7 @@ export function DashboardPage() {
   const { data: metrics } = useQuery({ queryKey: ['metrics', 24], queryFn: () => monitoringApi.metrics(24), refetchInterval: 60_000 })
   const { data: providers } = useQuery({ queryKey: ['providers'], queryFn: providersApi.list, refetchInterval: 30_000 })
   const { data: activity } = useQuery({ queryKey: ['activity'], queryFn: () => monitoringApi.activity({ limit: 20 }), refetchInterval: 10_000 })
-  const { data: extStatus } = useQuery({ queryKey: ['status-pages'], queryFn: monitoringApi.statusPages, refetchInterval: 300_000 })
+  const { data: extStatus, isError: statusError } = useQuery({ queryKey: ['status-pages'], queryFn: monitoringApi.statusPages, refetchInterval: 300_000 })
   // v3.5.6 — keep-alive probe back-off state. Polls every 30s; the
   // back-off windows are typically 10-30 minutes long so a 30s poll
   // surfaces transitions within that resolution while keeping the
@@ -226,11 +226,12 @@ export function DashboardPage() {
             <CardContent className="space-y-3">
               {(['anthropic', 'openai', 'google'] as const).map(key => {
                 const s = extStatus?.[key]
+                const unavailable = statusError || s?.available === false
                 return (
                   <div key={key} className="flex items-center justify-between">
                     <span className="text-sm font-medium text-gray-700 dark:text-gray-300 capitalize">{key}</span>
-                    <Badge variant={!s ? 'muted' : s.degraded ? 'danger' : 'success'}>
-                      {!s ? 'Checking…' : s.degraded ? 'Degraded' : 'Operational'}
+                    <Badge variant={!s || unavailable ? 'muted' : s.degraded ? 'danger' : 'success'}>
+                      {unavailable ? 'Unavailable' : !s ? 'Checking…' : s.degraded ? 'Degraded' : 'Operational'}
                     </Badge>
                   </div>
                 )

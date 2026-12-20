@@ -489,7 +489,7 @@ export interface HealthStatus {
 }
 
 export interface ExternalStatus {
-  anthropic: { degraded: boolean; description: string }
-  openai: { degraded: boolean; description: string }
-  google: { degraded: boolean; description: string }
+  anthropic: { available?: boolean; degraded: boolean; description: string }
+  openai: { available?: boolean; degraded: boolean; description: string }
+  google: { available?: boolean; degraded: boolean; description: string }
 }

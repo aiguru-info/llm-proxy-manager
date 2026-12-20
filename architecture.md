@@ -2,6 +2,17 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## External status checks
+
+A successful status check supplies an incident signal for one polling interval.
+A failed refresh replaces the previous signal with an unavailable observation.
+The OpenAI feed covers multiple products. Its incidents only notify operators,
+once per provider per continuous incident during a monitor run. A failed poll
+does not clear this notification state. Other current incidents may open
+circuits for the affected providers. Normal circuit recovery
+still requires the provider's own checks. The admin status page endpoint exposes
+`available` alongside `degraded` and `description`.
+
 ## Routing profile reads
 
 After access and availability filtering, the router reads matching model capabilities and latest first-token times for up to 400 providers per batch. The latest timing query also sums spend since UTC midnight for providers with daily budgets. A conditional expression skips that range scan for all other providers. The latest metric lookup uses the existing provider and bucket index. Each request constructs fresh profiles in candidate order.

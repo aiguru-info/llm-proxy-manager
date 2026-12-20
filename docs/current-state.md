@@ -1,6 +1,6 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.78. Residency control requires explicit opt-in.
+This review builds on 5.22.79. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
@@ -14,6 +14,15 @@ Grok bridge 1.3.5 requires the dedicated chat submit button and a single visible
 Grok bridge 1.3.4 adds a final observation to the local timeout log. For example, `no_reply` means the last detected sequence ended with a user message, and `ambiguous` means more than one new user message appeared. The last observation alone cannot establish whether the provider processed the request. Check chat history before retrying. No new endpoint or access permission is required.
 
 The Grok bridge 1.3.3 candidate lets a signed-in administrator create a chat by sending one short greeting from an empty composer. It requires a new conversation URL on the expected site. An occupied browser or draft prevents creation. A timeout can mean a chat already exists. Check history before trying again. The editor still requires an explicit save. The browser may need a fresh login, and changes to the website can prevent confirmation.
+
+An OpenAI service-wide incident can appear on the dashboard while the API
+remains reachable. The monitor sends one advisory per configured API provider
+until the feed clears. Ordinary API failures and recovery probes still apply.
+
+Gateway 5.22.79 adds an Unavailable badge when the external status poll fails.
+This concerns the status feed itself. Use the provider checks to assess actual
+availability. A failed poll cannot open or close a circuit. Vertex providers
+recognize active Vertex AI and Vertex AI Online Prediction incidents.
 
 The 5.22.78 candidate batches profile queries in provider selection. It uses the existing tables and indexes. It requires no migration.
 
@@ -246,8 +255,8 @@ there.
   from `create_all` plus in-place `ALTER TABLE` in `init_db()`.
 - **Usage-reset advisor cannot redeem.** It alerts only; the redemption request has not been
   captured (see the section below).
-- The ephemeral integration job has no test deselections. The dashboard job still
-  excludes one live cache check, documented in `tests/known_ui_failures.txt`.
+- Both ephemeral test jobs run without per-test deselections. Duplicate requests
+  with a default key must return the cache bypass header on both replies.
 - Older gap notes that were not re-verified for this rewrite (nginx log growth on the NFS
   share, tmrwww02 whole-stack compose error) are in the history file under "Other known gaps".
 
