@@ -81,6 +81,7 @@ from app.cot.pipeline import run_cot_pipeline
 from app.cot.sse import FINISH_TO_STOP, extract_cache_tokens, to_anthropic_response
 from app.monitoring.helpers import record_outcome
 from app.providers import claude_oauth as _claude_oauth_module
+from app.providers import ollama_usage
 from app.providers.claude_oauth import PLATFORM_BASE_URL as PLATFORM_BASE_URL
 from app.routing.retry import acompletion_with_retry
 
@@ -292,7 +293,7 @@ async def _stream_anthropic(
 
             yield sse_prelude_anthropic(compliance_disclosure)
         response = await acompletion_with_retry(
-            model=model, messages=messages, stream=True, **extra
+            model=model, messages=messages, stream=True, **ollama_usage.stream_kwargs(model, extra)
         )
         index = 0
         text_started = False
@@ -319,12 +320,6 @@ async def _stream_anthropic(
         ).encode()
 
         async for chunk in response:
-            if not chunk.choices:
-                continue
-            choice = chunk.choices[0]
-            delta = choice.delta
-            if choice.finish_reason:
-                finish_reason = choice.finish_reason
             if hasattr(chunk, "usage") and chunk.usage:
                 input_tokens = getattr(chunk.usage, "prompt_tokens", input_tokens)
                 output_tokens = getattr(chunk.usage, "completion_tokens", output_tokens)
@@ -333,6 +328,13 @@ async def _stream_anthropic(
                     cache_creation = c_create
                 if c_read:
                     cache_read = c_read
+
+            if not chunk.choices:
+                continue
+            choice = chunk.choices[0]
+            delta = choice.delta
+            if choice.finish_reason:
+                finish_reason = choice.finish_reason
 
             # Tool call streaming
             tool_calls = getattr(delta, "tool_calls", None) or []

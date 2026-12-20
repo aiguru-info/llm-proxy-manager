@@ -5,6 +5,9 @@ with the application. The default provider configuration and access rules
 are unchanged. Keep the previous application image with its matching
 dependencies for rollback.
 
+New native Ollama streams contribute to key and provider totals even when
+the client omits usage reporting. Earlier records are unchanged.
+
 # Gateway status (2026-12-19)
 
 Grok bridge 1.3.6 distinguishes a message from a sibling button label. A timeout log includes the last completed observation and counts of completed and failed reads. If all reads failed, the log cannot identify the last visible message.

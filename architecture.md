@@ -9,6 +9,11 @@ receive a complete inference URL. The installed adapter resolves model
 metadata at `/api/show` under the original server prefix. The dependency
 contract test exercises both base and inference URLs without network access.
 
+For native `ollama/` streams the provider adapter requests final usage even
+when the Chat Completions caller omits it. The stream handlers collect counts
+before filtering events. Messages translates the counts into its closing
+delta. Chat Completions passes the usage event through only on request.
+
 ## External status checks
 
 A successful status check supplies an incident signal for one polling interval.
