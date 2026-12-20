@@ -1671,14 +1671,15 @@ Comprehensive QA pass covering the v4.4.20→.23 release arc plus broader regres
   - Routing: the shared `CopyButton` gained a default `aria-label="Copy to clipboard"`. Users: Edit/Delete row buttons gained `aria-label={`Edit/Delete ${username}`}`. SettingsPage static switches gained `ariaLabel` via the `boolField` helper.
   - ✅ **FULLY CLOSED v4.4.26** — final Playwright a11y audit: **all 9 pages a11y-OK** (dashboard, metrics, providers, api-keys, activity, settings, cluster, routing, users). Zero remaining no-accessible-name / input-no-label findings.
 
-### BUG-083 — `Query(hours, le=720)` accepts negative values silently — 🟡 **OPEN (LOW)**
+### BUG-083 | Metrics allowed negative hours | Closed in v4.4.24
 
-- **Severity:** low · **Category:** input validation
-- **Area:** `app/api/monitoring.py:204` (`metrics_summary`) and any other endpoint using the same `hours: int = Query(24, le=720)` pattern.
-- **Repro:** `GET /api/monitoring/metrics?hours=-1` returns 200 with `providers: []`. Internally `created_at >= datetime('now', '-' || -1 || ' hours')` resolves to "anything created after now+1h" = empty set.
-- **Fix:** `hours: int = Query(24, ge=1, le=720)`.
-- **Tests:** existing input-validation tests cover the upper bound; add lower bound + zero cases.
-- **Status:** OPEN, low-severity hardening.
+The summary, per-provider and per-node metrics routes accept an inclusive range of
+1 to 720 hours. The previous upper bound alone allowed empty, misleading reports
+for zero or negative hours.
+
+Regression coverage in [test_monitoring_hours.py](tests/integration/test_monitoring_hours.py)
+checks both endpoints of the range and verifies that negative, zero and excessive
+values return HTTP 422 identifying the hours parameter.
 
 ### F-INFRA-001 — Unit-test conftest hits live production at session-finish — ⚠ **NOTED (test infra)**
 
