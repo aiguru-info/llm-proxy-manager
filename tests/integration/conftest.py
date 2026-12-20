@@ -2,6 +2,7 @@
 Integration-test conftest — fixtures that manipulate live proxy state.
 """
 
+import os
 import time
 
 import pytest
@@ -129,6 +130,32 @@ def only_mock_routing(admin_session, all_non_mock_providers, mock_server):
     for pid in tripped:
         admin_session.post(f"{BASE_URL}/cluster/circuit-breaker/{pid}/reset")
     time.sleep(0.3)
+
+
+@pytest.fixture
+def native_tool_mock(admin_session, mock_server):
+    """Let planning run even when the proxy adds tools to a request."""
+    if os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1":
+        pytest.skip("Capability overrides require the ephemeral mock")
+    from dataclasses import asdict
+
+    from app.routing.capability_inference import infer_capability_profile
+
+    provider_id = mock_server["id"]
+    url = f"{BASE_URL}/api/providers/{provider_id}/model-capabilities"
+    response = admin_session.get(url)
+    response.raise_for_status()
+    original = next(
+        (c for c in response.json() if c["model_id"] == "mock-gpt"),
+        asdict(infer_capability_profile(provider_id, "compatible", "mock-gpt", 99)),
+    )
+    endpoint = f"{url}/mock-gpt"
+    try:
+        admin_session.put(endpoint, json={**original, "native_tools": True}).raise_for_status()
+        yield
+    finally:
+        # A new mock may have no saved profile. Restore its inferred defaults.
+        admin_session.put(endpoint, json=original).raise_for_status()
 
 
 @pytest.fixture

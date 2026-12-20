@@ -1,6 +1,6 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.77. Residency control requires explicit opt-in.
+This review builds on 5.22.78. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
@@ -14,6 +14,8 @@ Grok bridge 1.3.5 requires the dedicated chat submit button and a single visible
 Grok bridge 1.3.4 adds a final observation to the local timeout log. For example, `no_reply` means the last detected sequence ended with a user message, and `ambiguous` means more than one new user message appeared. The last observation alone cannot establish whether the provider processed the request. Check chat history before retrying. No new endpoint or access permission is required.
 
 The Grok bridge 1.3.3 candidate lets a signed-in administrator create a chat by sending one short greeting from an empty composer. It requires a new conversation URL on the expected site. An occupied browser or draft prevents creation. A timeout can mean a chat already exists. Check history before trying again. The editor still requires an explicit save. The browser may need a fresh login, and changes to the website can prevent confirmation.
+
+The 5.22.78 candidate batches profile queries in provider selection. It uses the existing tables and indexes. It requires no migration.
 
 The 5.22.77 gateway marks automatic Grok checks so bridge 1.3.1 can defer them while the browser is busy. Both upgrades are required for deferral. Earlier versions keep their previous behavior. A deferred check waits for the next scheduled sweep and leaves routing unchanged.
 
@@ -244,8 +246,8 @@ there.
   from `create_all` plus in-place `ALTER TABLE` in `init_db()`.
 - **Usage-reset advisor cannot redeem.** It alerts only; the redemption request has not been
   captured (see the section below).
-- Triage lists: `tests/known_integration_failures.txt` (3 entries) and
-  `tests/known_ui_failures.txt` (7 entries), each with recorded reasons.
+- The ephemeral integration job has no test deselections. The dashboard job still
+  excludes one live cache check, documented in `tests/known_ui_failures.txt`.
 - Older gap notes that were not re-verified for this rewrite (nginx log growth on the NFS
   share, tmrwww02 whole-stack compose error) are in the history file under "Other known gaps".
 
