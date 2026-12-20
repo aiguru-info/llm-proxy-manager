@@ -20,8 +20,7 @@ Milestones with measurable acceptance criteria. Reconciles with `docs/remediatio
 
 ## M2 — Verified foundation
 **Goal:** a test suite you can trust; no doc drift.
-- [ ] Drive `tests/known_failures.txt` to zero; promote the full unit suite to a **gating** CI check.
-      **Accept:** CI red on any new unit failure; `known_failures.txt` empty.
+- [x] The unit exclusion list is empty and a failure in the full unit suite blocks CI.
 - [ ] Commit the 9 uncommitted test files; remove version-drift in `architecture.md`.
 - [ ] Consolidate duplicate docs (`bug-log.md`, `refactor-log.md` at root vs `docs/`) to one canonical
       each (mirror the `docs/architecture.md`-pointer pattern).

@@ -8,6 +8,8 @@ Grok bridge 1.3.4 adds a final observation to the local timeout log. For example
 
 The Grok bridge 1.3.3 candidate lets a signed-in administrator create a chat by sending one short greeting from an empty composer. It requires a new conversation URL on the expected site. An occupied browser or draft prevents creation. A timeout can mean a chat already exists. Check history before trying again. The editor still requires an explicit save. The browser may need a fresh login, and changes to the website can prevent confirmation.
 
+The 5.22.78 candidate batches profile queries in provider selection. It uses the existing tables and indexes. It requires no migration.
+
 The 5.22.77 gateway marks automatic Grok checks so bridge 1.3.1 can defer them while the browser is busy. Both upgrades are required for deferral. Earlier versions keep their previous behavior. A deferred check waits for the next scheduled sweep and leaves routing unchanged.
 
 The 5.22.77 candidate asks the Grok browser for a fresh short answer on each scheduled or manual check. A mismatched response leaves the provider unconfirmed. Extra prose or formatting can fail the check even when a model answered. No reply body is included in a mismatch error. A valid first trial after a prolonged pause allows the next ordinary check to confirm recovery. The gateway cannot repair a missing browser reply or establish why the browser returned unexpected text.
@@ -237,8 +239,8 @@ there.
   from `create_all` plus in-place `ALTER TABLE` in `init_db()`.
 - **Usage-reset advisor cannot redeem.** It alerts only; the redemption request has not been
   captured (see the section below).
-- Triage lists: `tests/known_integration_failures.txt` (3 entries) and
-  `tests/known_ui_failures.txt` (7 entries), each with recorded reasons.
+- The ephemeral integration job has no test deselections. The dashboard job still
+  excludes one live cache check, documented in `tests/known_ui_failures.txt`.
 - Older gap notes that were not re-verified for this rewrite (nginx log growth on the NFS
   share, tmrwww02 whole-stack compose error) are in the history file under "Other known gaps".
 
