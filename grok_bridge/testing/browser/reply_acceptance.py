@@ -21,6 +21,12 @@ async def run():
         cid = "a" * 32
         await page.goto("https://grok.com/c/" + cid)
         for case in (
+            "controls",
+            "control_only",
+            "extra_body",
+            "extra_text",
+            "hidden_body",
+            "old_controls",
             "other_form",
             "two_editors",
             "two_sends",
@@ -51,8 +57,10 @@ async def run():
                 const editor = document.querySelector('#edit');
                 if (kind === 'occupied') editor.innerText = 'draft';
                 if (kind === 'repeat') main.firstElementChild.innerText = 'current';
+                if (kind === 'old_controls')
+                    main.firstElementChild.innerHTML = '<p>current</p><button>Edit</button>';
                 window.sends = 0;
-                const send = document.querySelector('button');
+                const send = document.querySelector('[data-testid="chat-submit"]');
                 window.otherClicks = 0;
                 if (kind === 'other_form') {
                     const other = document.createElement('button');
@@ -66,7 +74,7 @@ async def run():
                 send.onclick = () => {
                     window.sends++;
                     if (kind === 'switch') history.pushState({}, '', '/c/' + 'b'.repeat(32));
-                    if (['sliding','repeat'].includes(kind)) main.replaceChildren();
+                    if (['sliding','repeat','old_controls'].includes(kind)) main.replaceChildren();
                     function add(type, value) {
                         const el = document.createElement('div');
                         el.dataset.testid = type + '-message';
@@ -78,6 +86,17 @@ async def run():
                     if (kind === 'rerender') main.innerHTML = main.innerHTML;
                     if (kind !== 'missing')
                         add('user', kind === 'wrong' ? 'different' : editor.innerText);
+                    const row = main.lastElementChild;
+                    if (kind === 'controls' || kind === 'old_controls')
+                        row.innerHTML = '<p>current</p><button>Edit</button>';
+                    if (kind === 'control_only')
+                        row.innerHTML = '<button>current</button>';
+                    if (kind === 'extra_body')
+                        row.innerHTML = '<p>current</p><p>extra</p><button>Edit</button>';
+                    if (kind === 'extra_text')
+                        row.innerHTML = '<p>current</p>extra<button>Edit</button>';
+                    if (kind === 'hidden_body')
+                        row.innerHTML = '<p hidden>current</p><button>Edit</button>';
                     if (kind === 'no_reply') return;
                     const el = add('assistant','answer');
                     if (kind === 'multiple') add('assistant','extra');
@@ -91,7 +110,7 @@ async def run():
             blocked = case in ("occupied", "two_editors", "two_sends", "generic_only")
             assert await page.evaluate("window.otherClicks") == 0
             assert await page.evaluate("window.sends") == (0 if blocked else 1)
-            if case in ("sliding", "normal", "other_form"):
+            if case in ("sliding", "normal", "other_form", "controls"):
                 assert status == 200 and json.loads(raw)["result"]["token"] == "answer"
             else:
                 assert status == 599 and "answer" not in raw and "prior" not in raw

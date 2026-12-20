@@ -319,3 +319,13 @@ def test_redirect_cannot_receive_a_prompt(bridge):
     editor.click.assert_not_awaited()
     editor.press_sequentially.assert_not_awaited()
     page.evaluate_handle.assert_not_called()
+
+
+def test_final_read_error_keeps_last_safe_observation(bridge, monkeypatch, caplog):
+    samples = [[False, "private text", True, "different_user_text"]] * 5
+    samples.append(RuntimeError("private browser failure"))
+    (status, detail), _ = _simulate(bridge, monkeypatch, samples, 50)
+    assert status == 599
+    assert "observation=read_failed" in caplog.text
+    assert "last_read=different_user_text reads=5 failures=1" in caplog.text
+    assert "private" not in detail + caplog.text

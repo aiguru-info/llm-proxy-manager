@@ -1,5 +1,7 @@
 # Gateway status (2026-12-19)
 
+Grok bridge 1.3.6 distinguishes a message from a sibling button label. A timeout log includes the last completed observation and counts of completed and failed reads. If all reads failed, the log cannot identify the last visible message.
+
 Grok bridge 1.3.5 requires the dedicated chat submit button and a single visible editor. If the chat changes or the controls are ambiguous, check the browser for an unsent draft before trying again. The bridge never clicks a generic submit button as a fallback.
 
 Grok bridge 1.3.4 adds a final observation to the local timeout log. For example, `no_reply` means the last detected sequence ended with a user message, and `ambiguous` means more than one new user message appeared. The last observation alone cannot establish whether the provider processed the request. Check chat history before retrying. No new endpoint or access permission is required.

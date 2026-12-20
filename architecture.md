@@ -424,6 +424,12 @@ the reply tracker. The bridge checks the target conversation before typing
 and submission. Ambiguous controls stop the operation. A change of chat
 path during polling invalidates the reply.
 
+A user row containing buttons must have exactly one separate visible message
+body. The tracker compares that entire body with the submitted text. The
+same rule detects repeated earlier prompts. A timeout records counts of
+completed and failed polls and the last completed observation, so a failed
+final poll does not hide previous results.
+
 The bridge records the last observation on timeout using a fixed set of
 categories. Rejected observations return no page text. The category stays in
 the bridge log. Callers receive only the timeout phase. A page redraw can
