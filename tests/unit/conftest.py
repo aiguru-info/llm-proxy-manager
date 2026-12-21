@@ -18,6 +18,10 @@ import pytest
 _default_test_db = os.path.join(tempfile.gettempdir(), "llmproxy-unit-test.db")
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_default_test_db}")
 
+# LiteLLM loads its cost table at import time. Always use the version shipped
+# in the wheel for unit tests, including on runners with working DNS.
+os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+
 # v5.22.32 — import the REAL litellm here, for the same
 # collection-order reason as DATABASE_URL above.
 #

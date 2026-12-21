@@ -31,6 +31,8 @@ async def dispatch_stream(
     StreamingResponse = handler.StreamingResponse
     _cfg_settings = handler._cfg_settings
     _stream_openai = handler._stream_openai
+    options = body.get("stream_options")
+    want_usage = isinstance(options, dict) and options.get("include_usage") is True
     buffer_sse_until_content = handler.buffer_sse_until_content
     clamp_thinking_budget = handler.clamp_thinking_budget
     http_status_for_stream_error = handler.http_status_for_stream_error
@@ -91,6 +93,7 @@ async def dispatch_stream(
                     cache_decision=cache_decision,
                     compliance_disclosure=_compliance_disclosure,
                     accept_compliance_events=_compliance_wants_sse_prelude,
+                    include_usage=want_usage,
                 )
 
             def _backup():
@@ -116,6 +119,7 @@ async def dispatch_stream(
                     cache_decision=None,
                     compliance_disclosure=_compliance_disclosure,
                     accept_compliance_events=_compliance_wants_sse_prelude,
+                    include_usage=want_usage,
                 )
 
             racer, winner = await race_streams(_primary, _backup, wait_ms)
@@ -200,6 +204,7 @@ async def dispatch_stream(
             cache_decision=_cd,
             compliance_disclosure=_compliance_disclosure,
             accept_compliance_events=_compliance_wants_sse_prelude,
+            include_usage=want_usage,
         )
 
     from app.routing.aliases import is_logical_alias as _is_logical_alias

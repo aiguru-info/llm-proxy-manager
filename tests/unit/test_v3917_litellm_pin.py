@@ -1,55 +1,17 @@
-"""v3.9.17 — litellm pin widened to allow 1.84.x (P4 evaluation).
-
-The v1.84.0 release shipped breaking changes — but the P4 evaluation
-(2026-05-15) found every one of them is a LiteLLM **Proxy-server**
-feature:
-  - master-key propagation (proxy)
-  - request-control-field stripping (proxy)
-  - caller-tags behavior (proxy)
-  - pass-through-endpoint auth default (proxy)
-  - clientside-credential handling / BYOK (proxy)
-  - onboarding flow (proxy)
-  - CLI SSO login (proxy CLI)
-
-We use litellm strictly as a **Python library**: ``acompletion`` /
-``completion`` calls, exception classes, streaming-chunk parsing,
-tool-call shapes. Upstream notes explicitly state those interfaces
-are unchanged in 1.84.0. Empirical: the full 1907-test unit suite
-passes against litellm 1.84.0 with zero failures.
-
-These guards lock the pin shape so a future contributor doesn't
-accidentally re-tighten it OR widen it past the next deliberate-eval
-ceiling.
-"""
+"""Keep LiteLLM upgrades deliberate and verify the installed library contract."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 
-def test_pin_floor_is_1_85_2():
-    """v4.4.30 (2026-05-29): bumped floor past 1.85.0 to address 3
-    critical CVEs in the 1.83.0–<1.85.0 range (SSTI in /completions,
-    RCE via eval, OIDC auth bypass via cache key collision).
-    1.85.2 is the latest 1.85.x at the time of the bump."""
-    req = Path("requirements.txt").read_text()
-    # Look at the pin line specifically (not comments, which may
-    # legitimately reference the OLD ceiling for context).
-    pin_lines = [
-        line
-        for line in req.splitlines()
-        if line.strip().startswith("litellm") and not line.strip().startswith("#")
-    ]
-    assert pin_lines, "no litellm pin found"
-    pin = pin_lines[0]
-    assert pin == "litellm>=1.85.2,<1.87.0", f"expected canonical v4.4.30 pin; got {pin!r}"
+def test_litellm_release_matches_qualified_version():
+    from importlib.metadata import version
 
-
-def test_pin_keeps_ceiling_for_next_major():
-    """Ceiling stays bounded so a >=1.87 release triggers deliberate
-    evaluation rather than floating unbounded into a new minor."""
-    req = Path("requirements.txt").read_text()
-    assert "<1.87.0" in req
+    expected = "1.108.33"
+    lines = Path("requirements.txt").read_text().splitlines()
+    assert [line for line in lines if line.startswith("litellm")] == [f"litellm=={expected}"]
+    assert version("litellm") == expected
 
 
 def test_pin_rationale_documented():
