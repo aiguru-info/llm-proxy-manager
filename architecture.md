@@ -14,6 +14,11 @@ when the Chat Completions caller omits it. The stream handlers collect counts
 before filtering events. Messages translates the counts into its closing
 delta. Chat Completions passes the usage event through only on request.
 
+The optional Linux AMD probe reads a single configured DRM card. It subtracts
+used VRAM from total VRAM before rounding down to MiB. The admission controller
+consumes the same local GPU slot as the NVIDIA probes. A remote server or a
+failed reading leaves capacity unknown and prevents a cold-load admission.
+
 ## External status checks
 
 A successful status check supplies an incident signal for one polling interval.

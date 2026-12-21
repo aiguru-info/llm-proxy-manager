@@ -744,6 +744,7 @@ class Settings(BaseSettings):
     local_accel_max_swaps_per_hour: int = Field(6, ge=1, alias="LOCAL_ACCEL_MAX_SWAPS_PER_HOUR")
     local_accel_backend: str = Field("ollama", alias="LOCAL_ACCEL_BACKEND")
     local_accel_ollama_url: str = Field("http://127.0.0.1:11434", alias="LOCAL_ACCEL_OLLAMA_URL")
+    local_accel_amd_card: int | None = Field(None, ge=0, alias="LOCAL_ACCEL_AMD_CARD")
     local_accel_vram_total_mb: int = Field(0, alias="LOCAL_ACCEL_VRAM_TOTAL_MB")
     local_accel_probe_cache_sec: float = Field(2.0, alias="LOCAL_ACCEL_PROBE_CACHE_SEC")
     local_accel_probe_interval_sec: int = Field(5, alias="LOCAL_ACCEL_PROBE_INTERVAL_SEC")

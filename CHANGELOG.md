@@ -13,6 +13,8 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 - New requests can resume after an interrupted model load once Ollama confirms exclusive residency. Cancelled and expired requests stay closed. Messages with an empty tool list can queue as plain text.
 
+- Optional Linux AMD telemetry reads the selected card's VRAM for a colocated Ollama server. Missing readings leave cold-load capacity unknown.
+
 ### Gateway 5.22.80 (unreleased)
 
 - Update LiteLLM to 1.108.33. Ollama model lookups during cost logging now use
