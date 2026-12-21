@@ -2,23 +2,17 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
 pydantic-settings>=2.3.0
-# v3.9.17: pin widened to allow 1.84.x. The v1.84.0 "breaking changes"
-# were evaluated (v3.9.17 P4 eval) and are ALL LiteLLM Proxy-server
-# features — master-key propagation, pass-through-endpoint auth,
-# clientside-credential handling, onboarding flow, CLI SSO. We use
-# litellm strictly as a Python library (acompletion / exception
-# classes / streaming-chunk parsing / tool calls); the upstream notes
-# explicitly state those interfaces are unchanged. Empirical check:
-# 1907/1907 unit tests pass on 1.84.0. Ceiling stays at <1.85.0 so a
-# future major bump gets the same deliberate evaluation.
-litellm>=1.85.2,<1.87.0
+# Pin the gateway library to the release tested with Ollama metadata.
+# LiteLLM 1.86.7 appended /api/show to the full generation URL during
+# cost logging. Verify prefixed endpoints and all wire formats before
+# changing this pin. Keep pyproject.toml in sync.
+# Keep support for local streams ending in [DONE] without a finish_reason.
+litellm==1.108.33
 # v4.4.30 (2026-05-29) — bumped from <1.85.0 to address 3 critical CVEs
 # in the 1.83.0–<1.85.0 range: GHSA-46cm-pfwv-cgf8 (SSTI in /completions),
 # GHSA-gppg-gqw8-wh9g (RCE via unsafe eval), GHSA-jjhc-v7c2-5hh6 (auth
 # bypass via OIDC cache key collision — we don't use litellm's OIDC,
-# but coverage is cleaner with the fixed version). Pin floor at 1.85.2
-# (the latest 1.85.x at the time of the bump) and ceiling at <1.87.0
-# for safety.
+# but the minimum safe version at that review was 1.85.2).
 # v5.22.27 — MUST be the [asyncio] extra, not bare sqlalchemy.
 #
 # app/models/database.py imports sqlalchemy.ext.asyncio at module scope, and
