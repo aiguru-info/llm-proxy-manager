@@ -1,9 +1,19 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.79. Residency control requires explicit opt-in.
+This review builds on 5.22.80. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
+
+# Gateway 5.22.80 candidate
+
+The Ollama metadata fix uses LiteLLM 1.108.33. Upgrade the Python dependencies
+with the application. The default provider configuration and access rules
+are unchanged. Keep the previous application image with its matching
+dependencies for rollback.
+
+New native Ollama streams contribute to key and provider totals even when
+the client omits usage reporting. Earlier records are unchanged.
 
 # Gateway status (2026-12-19)
 
