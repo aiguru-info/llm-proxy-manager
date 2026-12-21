@@ -25,6 +25,7 @@ from app.api.webhook import post_webhook
 from app.cache.middleware import maybe_store
 from app.cot.pipeline import run_cot_pipeline
 from app.monitoring.helpers import record_outcome
+from app.providers import ollama_usage
 from app.routing.retry import acompletion_with_retry
 
 
@@ -184,6 +185,7 @@ async def _stream_openai(
     # key on the FIRST ``data:`` frame (opt-in via Accept-Compliance-Events).
     compliance_disclosure: dict | None = None,
     accept_compliance_events: bool = False,
+    include_usage: bool = False,
 ) -> AsyncIterator[bytes]:
     in_tok = out_tok = 0
     ttft_ms: float = 0.0
@@ -209,7 +211,7 @@ async def _stream_openai(
     last_finish: str | None = None
     try:
         response = await acompletion_with_retry(
-            model=model, messages=messages, stream=True, **extra
+            model=model, messages=messages, stream=True, **ollama_usage.stream_kwargs(model, extra)
         )
         async for chunk in response:
             if first_chunk:
@@ -218,6 +220,9 @@ async def _stream_openai(
             if hasattr(chunk, "usage") and chunk.usage:
                 in_tok = getattr(chunk.usage, "prompt_tokens", in_tok)
                 out_tok = getattr(chunk.usage, "completion_tokens", out_tok)
+                chunk = ollama_usage.client_chunk(model, chunk, include_usage)
+                if chunk is None:
+                    continue
             try:
                 choice0 = chunk.choices[0] if chunk.choices else None
                 if choice0 and getattr(choice0, "finish_reason", None):

@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### Gateway 5.22.80 (unreleased)
+
+- Update LiteLLM to 1.108.33. Ollama model lookups during cost logging now use
+  the server's `/api/show` path and retain any configured URL prefix.
+- Count native Ollama streams in key and provider totals. Chat Completions
+  callers can request the usage event with `stream_options.include_usage`.
+  Messages also reads counts from a final event with no choices.
+
 ### Grok bridge 1.3.6 (unreleased)
 
 - Compare the submitted user message with its full visible body when a separate button adds text to the same row. Reject ambiguous bodies. Keep the last completed observation and read counts when the final poll fails.
