@@ -160,9 +160,9 @@ async def test_warm_requirement_rechecked_without_admission(monkeypatch, managem
 @pytest.mark.parametrize(
     ("base", "environment", "expected", "kind"),
     [
-        (None, None, "http://127.0.0.1:11434", "local-gpu-0"),
+        (None, None, "http://127.0.0.1:11434", "local"),
         (None, "http://other:11434", "http://other:11434", "remote"),
-        ("http://localhost:11434/", "http://other:11434", "http://127.0.0.1:11434", "local-gpu-0"),
+        ("http://localhost:11434/", "http://other:11434", "http://127.0.0.1:11434", "local"),
     ],
 )
 async def test_ollama_dispatch_and_guards_use_same_endpoint(
@@ -192,7 +192,7 @@ async def test_ollama_dispatch_and_guards_use_same_endpoint(
 
     async def dispatch(scope, receive, send):
         await admission.admit_route(p, "ollama/example", None, "test")
-        assert admission.local_requests_in_flight() == int(kind == "local-gpu-0")
+        assert admission.local_requests_in_flight() == int(kind == "local")
 
     await admission.AcceleratorRequestScope(dispatch)(
         {"type": "http", "path": "/v1/messages"}, None, None

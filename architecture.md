@@ -981,3 +981,12 @@ See [candidate evidence, limits and recovery](docs/whisper-4.3.1-security.md).
 ## Account change delivery
 
 The Users page checks the pending peer count on edit, reset, removal, bulk removal and account restoration. A warning describes the last unconfirmed write. Dismissal does not trigger delivery. A disconnected peer may still accept an old session until it receives a newer account record through signed replication.
+
+### Local device hints
+
+The configured Ollama endpoint can report local residency independently
+of GPU availability. The router advertises a named GPU only for a
+loopback backend with one observed GPU and a single matching resident
+model reporting positive VRAM use. A required device is checked again
+before dispatch. This is evidence of placement at observation time.
+It does not guarantee full offload or predict future placement.
