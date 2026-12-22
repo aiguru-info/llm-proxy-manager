@@ -3,10 +3,12 @@
 import hashlib
 import logging
 import secrets
+import sqlite3
 from dataclasses import dataclass
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
@@ -109,6 +111,27 @@ async def check_key_budget(db: AsyncSession, key: ApiKey) -> BudgetStatus:
 
 
 async def verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord:
+    try:
+        return await _verify_api_key(db, raw_key)
+    except OperationalError as exc:
+        # Extended SQLite result codes retain the primary code in the low byte.
+        code = getattr(exc.orig, "sqlite_errorcode", 0)
+        if not isinstance(exc.orig, sqlite3.OperationalError) or code & 0xFF not in (
+            sqlite3.SQLITE_BUSY,
+            sqlite3.SQLITE_LOCKED,
+        ):
+            raise
+        # Never dispatch without the budget and request-count transaction.
+        # An internal retry would also charge in-memory rate limits twice.
+        await db.rollback()
+        raise HTTPException(
+            503,
+            "API key verification temporarily unavailable",
+            headers={"Retry-After": "1"},
+        ) from None
+
+
+async def _verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord:
     if not raw_key:
         raise HTTPException(401, "Missing API key")
     key_hash = _hash_key(raw_key)
@@ -143,7 +166,7 @@ async def verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord:
     if key.rate_limit_rpm is not None:
         _check_rate_limit(key.id, key.rate_limit_rpm)
 
-    # Update usage stats (fire-and-forget, non-blocking)
+    # Commit the request counter and any budget resets before dispatch.
     await db.execute(
         update(ApiKey)
         .where(ApiKey.id == key.id)
