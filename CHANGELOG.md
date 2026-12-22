@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### Gateway 5.22.81 (unreleased)
+
+- When SQLite is busy or locked during API key verification, the gateway
+  returns HTTP 503 with `Retry-After: 1` before dispatching the request.
+  Other database errors retain their existing handling.
+
 ### Gateway 5.22.80 (unreleased)
 
 - Update LiteLLM to 1.108.33. Ollama model lookups during cost logging now use

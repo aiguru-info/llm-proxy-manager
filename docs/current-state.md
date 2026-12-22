@@ -1,3 +1,10 @@
+# Gateway 5.22.81 candidate
+
+A temporary SQLite lock during API key verification returns a retryable
+503. Clients should honor the retry delay and use bounded retries. The
+response does not guarantee that the competing writer will release its lock
+within a second. Investigate persistent contention separately.
+
 # Gateway 5.22.80 candidate
 
 The Ollama metadata fix uses LiteLLM 1.108.33. Upgrade the Python dependencies
