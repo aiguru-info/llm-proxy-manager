@@ -1,6 +1,7 @@
 """Exercise maintained Grok release functions against an owned, isolated Docker stack."""
 
 import argparse
+import ast
 import datetime
 import hashlib
 import importlib.util
@@ -62,7 +63,20 @@ def validate_attempt_root(root):
     ), "Use a direct child of the legacy test root or a named NAS lifecycle attempt"
 
 
+def require_supported_operator(source):
+    """Refuse the old two-service harness before any host or filesystem mutation."""
+    operator = Path(source) / "grok_bridge/deployment/release.py"
+    tree = ast.parse(operator.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "NETWORK_RELEASE_SCHEMA":
+            raise RuntimeError(
+                "Legacy two-service rehearsal cannot validate the network release operator; "
+                "a reviewed network-aware retention-preserving rehearsal is required"
+            )
+
+
 def run(root, source):
+    require_supported_operator(source)
     assert os.geteuid() == 0
     assert b"capacity_guard.py" in Path(f"/proc/{os.getppid()}/cmdline").read_bytes()
     validate_attempt_root(root)

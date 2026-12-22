@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 import rehearse_release as lifecycle
 import release as r
+import test_network_transaction as network_fixture
 import yaml
 
 
@@ -295,6 +296,11 @@ def approval():
         "grok_release_gate_satisfied": True,
         "browser_acceptance_passed": True,
         "private_recovery_passed": True,
+        "network_plan_reviewed": True,
+        "network_recovery_acceptance_passed": True,
+        "network_outsider_denial_passed": True,
+        "multi_network_nginx_validation_passed": True,
+        "operator_deployment_approved": True,
         "source_commit": "a" * 40,
         "gate_evidence_reference": "synthetic-test-evidence",
     }
@@ -308,6 +314,77 @@ def test_gateway_waiver_cannot_imply_grok_gate():
         r.gate(evidence)
 
 
+ORIGINAL_ID = "1" * 64
+CANDIDATE_ID = "2" * 64
+ROLLBACK_ID = "3" * 64
+NGINX_ID = network_fixture.checksum("nginx")
+DEFAULT_ID = network_fixture.checksum("original-network")
+
+
+class ReleaseNetworkHost(network_fixture.FakeHost):
+    """Use the real journal with synthetic adapters; verify on-disk intent."""
+
+    def __init__(self, owner, folder):
+        super().__init__()
+        self.owner, self.folder = owner, folder
+        self.enabled = False
+        self.allowed_bridge = None
+        self.allowed_consumers = None
+
+    def container(self, name):
+        if name == r.SERVICE:
+            current = self.owner.current
+            assert current is not None and current["State"]["Running"]
+            return {
+                "name": name,
+                "id": current["Id"],
+                "config_sha256": network_fixture.checksum("original-grok-config"),
+                "default_route_sha256": network_fixture.checksum("original-grok-route"),
+                "networks": {
+                    r.network_policy.DEFAULT_NAME: {
+                        "id": DEFAULT_ID,
+                        "attachment_sha256": network_fixture.checksum("original-grok-endpoint"),
+                        "aliases": [name],
+                        "gw_priority": 0,
+                    }
+                },
+            }
+        result = super().container(name)
+        if self.allowed_consumers:
+            assert result["id"] == self.allowed_consumers[name]
+        return result
+
+    def _intent(self):
+        assert self.enabled
+        disk = json.loads((self.folder / "state.private.json").read_text())
+        assert disk["network_intent"]
+        self.journal = [disk["network_transaction"]]
+
+    def create_network(self, *args):
+        self._intent()
+        self.owner.calls.append(("network-create",))
+        return super().create_network(*args)
+
+    def connect(self, *args):
+        self._intent()
+        self.owner.calls.append(("network-connect", args[2]))
+        return super().connect(*args)
+
+    def disconnect(self, *args):
+        self._intent()
+        assert self.owner.current["Image"] == r.ORIGINAL
+        assert self.owner.current["State"]["Running"]
+        self.owner.calls.append(("network-disconnect", args[1]))
+        return super().disconnect(*args)
+
+    def network(self, name):
+        value = super().network(name)
+        if value and r.SERVICE in value["members"].values():
+            cid = next(cid for cid, role in value["members"].items() if role == r.SERVICE)
+            assert cid == self.allowed_bridge
+        return value
+
+
 class FakeHost:
     def __init__(self, old, candidate_data):
         self.old = copy.deepcopy(old)
@@ -317,9 +394,21 @@ class FakeHost:
         self.stop_error = False
         self.up_timeout = False
         self.up_disappears = False
+        self.network_host = None
+
+    def network_adapter(self, state=None, *, mutate=False):
+        adapter = self.network_host
+        adapter.enabled = mutate
+        if state is not None:
+            journal = state["network_transaction"]
+            adapter.allowed_bridge = journal["bridge_id"]
+            adapter.allowed_consumers = {
+                name: record["id"] for name, record in journal["consumers"].items()
+            }
+        return adapter
 
     def inspect(self, name):
-        return self.current if name != "nginx" else {"Id": "nginx-original"}
+        return self.current if name != "nginx" else {"Id": NGINX_ID}
 
     def optional_service(self):
         return self.current
@@ -335,10 +424,10 @@ class FakeHost:
         assert image in (r.ORIGINAL, r.CANDIDATE)
 
     def others(self):
-        return {"/nginx": ["nginx-original", "running"]}
+        return {"/nginx": [NGINX_ID, "running"]}
 
     def exclusive_volume(self, source, owner):
-        assert owner == "original-id"
+        assert owner == ORIGINAL_ID
 
     def stop(self, cid, allow_unclean=False):
         self.calls.append(("stop", cid, allow_unclean))
@@ -363,14 +452,21 @@ class FakeHost:
         assert "--no-deps" in command and "--no-build" in command
         assert command[-1] == r.SERVICE and "down" not in command
         self.current = copy.deepcopy(self.old)
+        if self.network_host.network_value:
+            self.network_host.network_value["members"].pop(CANDIDATE_ID, None)
         if Path(path).name == "original-resolved.json":
-            self.current["Id"] = "rollback-id"
+            self.current["Id"] = ROLLBACK_ID
         else:
             if self.up_disappears:
                 self.current = None
                 raise TimeoutError("original removed; candidate create not completed")
-            self.current["Id"] = "candidate-id"
+            self.current["Id"] = CANDIDATE_ID
             self.current["Image"] = r.CANDIDATE
+            self.current["HostConfig"]["NetworkMode"] = r.network_policy.NETWORK_NAME
+            self.current["NetworkSettings"]["Networks"] = {
+                r.network_policy.NETWORK_NAME: {"NetworkID": self.network_host.network_value["id"]}
+            }
+            self.network_host.network_value["members"][CANDIDATE_ID] = r.SERVICE
             self.current["Mounts"][0].update(Source=self.candidate_data, Type="bind")
             self.current["Config"]["Env"] += [
                 k + "=" + v for k, v in r.ENV_ADDITIONS.items() if k != "BRIDGE_PUBLIC_PATH"
@@ -383,13 +479,19 @@ class FakeHost:
 def transaction(tmp_path, monkeypatch):
     data = tmp_path / "candidate-data"
     old = {
-        "Id": "original-id",
+        "Id": ORIGINAL_ID,
         "Image": r.ORIGINAL,
         "State": {"Running": True},
         "RestartCount": 0,
-        "HostConfig": {},
-        "NetworkSettings": {"Networks": {"canonical": {}}},
-        "Config": {"Env": ["BRIDGE_TOKEN=synthetic", "BRIDGE_PUBLIC_PATH=/grok-bridge"]},
+        "HostConfig": {"NetworkMode": r.network_policy.DEFAULT_NAME},
+        "NetworkSettings": {"Networks": {r.network_policy.DEFAULT_NAME: {"NetworkID": DEFAULT_ID}}},
+        "Config": {
+            "Env": ["BRIDGE_TOKEN=synthetic", "BRIDGE_PUBLIC_PATH=/grok-bridge"],
+            "Labels": {
+                "com.docker.compose.project": "docker",
+                "com.docker.compose.service": r.SERVICE,
+            },
+        },
         "Mounts": [
             {
                 "Destination": "/data",
@@ -407,7 +509,7 @@ def transaction(tmp_path, monkeypatch):
         (tmp_path / (key + ".after")).write_bytes(b"after " + key.encode())
         files[key] = str(path)
     (tmp_path / "original-inspect.json").write_text(json.dumps(old))
-    (tmp_path / "nginx-inspect.json").write_text(json.dumps({"Id": "nginx-original"}))
+    (tmp_path / "nginx-inspect.json").write_text(json.dumps({"Id": NGINX_ID}))
     (tmp_path / "original-resolved.json").write_text(json.dumps({"image": r.ORIGINAL}))
     state = {
         "phase": "prepared_not_deployed",
@@ -418,7 +520,7 @@ def transaction(tmp_path, monkeypatch):
         "files": files,
         "inputs": {},
         "artifacts": {},
-        "others": {"/nginx": ["nginx-original", "running"]},
+        "others": {"/nginx": [NGINX_ID, "running"]},
         "stop_intent": False,
         "cutover_intent": False,
         "deployed": False,
@@ -427,6 +529,8 @@ def transaction(tmp_path, monkeypatch):
         p.name: r.file_digest(p) for p in tmp_path.iterdir() if not p.name.endswith(".live")
     }
     host = FakeHost(old, data)
+    host.network_host = ReleaseNetworkHost(host, tmp_path)
+    r.prepare_network(tmp_path, state, host)
 
     def snapshot(folder, s, h):
         assert s["stop_intent"] and not h.current["State"]["Running"]
@@ -464,8 +568,8 @@ def test_stop_timeout_reconciles_and_restarts_exact_original(transaction):
     with pytest.raises(TimeoutError):
         r.deploy(folder, state, host, approval())
     assert state["stop_intent"] and not state["cutover_intent"]
-    assert ("recover-original", "original-id") in host.calls
-    assert host.current["State"]["Running"] and host.current["Id"] == "original-id"
+    assert ("recover-original", ORIGINAL_ID) in host.calls
+    assert host.current["State"]["Running"] and host.current["Id"] == ORIGINAL_ID
     assert state["phase"] == "pre_cutover_failed_original_restarted"
 
 
@@ -478,7 +582,7 @@ def test_snapshot_failure_always_recovers_original(transaction, monkeypatch):
     )
     with pytest.raises(OSError):
         r.deploy(folder, state, host, approval())
-    assert host.current["State"]["Running"] and host.current["Id"] == "original-id"
+    assert host.current["State"]["Running"] and host.current["Id"] == ORIGINAL_ID
     assert not state["cutover_intent"]
 
 
@@ -501,7 +605,7 @@ def test_ambiguous_compose_reconciles_owned_candidate_then_rolls_back(transactio
     host.up_timeout = True
     with pytest.raises(TimeoutError):
         r.deploy(folder, state, host, approval())
-    assert state["candidate_id"] == "candidate-id" and state["phase"] == "rolled_back"
+    assert state["candidate_id"] == CANDIDATE_ID and state["phase"] == "rolled_back"
     assert host.current["Image"] == r.ORIGINAL
 
 
@@ -542,7 +646,7 @@ def test_all_managed_environment_is_preserved_but_image_defaults_can_change(
 ):
     _, state, host = transaction
     live = copy.deepcopy(host.old)
-    live["Id"] = "candidate-id"
+    live["Id"] = CANDIDATE_ID
     live["Image"] = r.CANDIDATE
     live["Mounts"][0].update(Source=state["candidate_data"], Type="bind")
     live["Config"]["Env"] = ["BRIDGE_TOKEN=synthetic", "PATH=/new/image/default"] + [
@@ -561,7 +665,7 @@ def test_explicit_rollback_can_recover_interrupted_pre_cutover_stop(transaction)
     state["phase"] = "quiescing_original"
     host.current["State"]["Running"] = False
     r.rollback(folder, state, host)
-    assert host.current["Id"] == "original-id" and host.current["State"]["Running"]
+    assert host.current["Id"] == ORIGINAL_ID and host.current["State"]["Running"]
     assert not any(call[0] == "up" for call in host.calls)
 
 
@@ -642,7 +746,8 @@ def test_frozen_compose_values_prevent_second_secret_interpolation():
 
 
 def test_new_release_default_is_requested_nas_location():
-    assert r.BACKUPS.as_posix() == "/mnt/s/backups/codex-security-20261109/grok-releases"
+    assert r.BACKUPS.as_posix() == "/mnt/s/backups/codex-private-security-20261109/grok-releases"
+    assert r.LEGACY_NAS_BACKUPS.as_posix() == "/mnt/s/backups/codex-security-20261109/grok-releases"
     assert r.LEGACY_BACKUPS.as_posix() == "/var/backups/codex-grok-releases"
 
 
@@ -667,6 +772,16 @@ def test_legacy_rollback_path_still_allowed_without_relocating(tmp_path, monkeyp
     monkeypatch.setattr(r, "LEGACY_BACKUPS", tmp_path / "retained-local")
     r.validate_release_path(r.LEGACY_BACKUPS / "retained-generation", "rollback")
     assert not r.LEGACY_BACKUPS.exists()
+
+
+@pytest.mark.parametrize("mode", ["prepare", "deploy"])
+def test_old_nas_private_release_path_is_rollback_only(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(r, "BACKUPS", tmp_path / "private-nas")
+    monkeypatch.setattr(r, "LEGACY_NAS_BACKUPS", tmp_path / "old-checkpoint-tree")
+    with pytest.raises(r.Refused, match="rollback-only"):
+        r.validate_release_path(r.LEGACY_NAS_BACKUPS / "retained-generation", mode)
+    r.validate_release_path(r.LEGACY_NAS_BACKUPS / "retained-generation", "rollback")
+    assert not r.LEGACY_NAS_BACKUPS.exists()
 
 
 def test_unmounted_nas_fails_closed(monkeypatch):
@@ -724,6 +839,333 @@ def test_lifecycle_refuses_existing_attempt_data(tmp_path, monkeypatch):
     with pytest.raises(AssertionError, match="never reuse"):
         lifecycle.validate_attempt_root(path)
     assert (path / "keep.txt").read_text() == "prior evidence"
+
+
+def network_compose_fixture():
+    raw = (
+        COMPOSE.replace(
+            b"services:\n",
+            b"services:\n  nginx:\n    image: nginx:synthetic\n"
+            b"  llm-proxy2:\n    image: gateway:synthetic\n",
+            1,
+        )
+        + b"networks:\n  default:\n"
+    )
+    resolved = yaml.safe_load(raw)
+    for service in resolved["services"].values():
+        service["networks"] = {"default": None}
+    resolved["networks"] = {"default": {"name": "docker_default", "ipam": {}}}
+    return raw, resolved
+
+
+def test_combined_renderer_has_only_reviewed_image_data_environment_network_delta():
+    raw, before = network_compose_fixture()
+    result = r.render_network_compose(raw, before, "/private/candidate-data")
+    after = yaml.safe_load(result)
+    # Model only the exact Compose defaults established by read-only acceptance.
+    for service in after["services"].values():
+        service.setdefault("networks", {"default": None})
+    after["networks"]["default"] = copy.deepcopy(before["networks"]["default"])
+    new = after["networks"]["grok_security"]
+    new.pop("internal")
+    new["ipam"] = {}
+    r.assert_network_resolved_scope(before, after, "/private/candidate-data")
+    assert after["services"]["other"] == before["services"]["other"]
+    assert b"unrelated:tag # concurrent owner" in result
+    assert set(after["services"][r.SERVICE]["networks"]) == {"grok_security"}
+    after["services"]["other"]["image"] = "unreviewed"
+    with pytest.raises(r.Refused, match="scope"):
+        r.assert_network_resolved_scope(before, after, "/private/candidate-data")
+
+
+def test_combined_renderer_rejects_duplicates_before_service_yaml_rewrite():
+    raw, before = network_compose_fixture()
+    raw = raw.replace(
+        b"    restart: unless-stopped", b"    restart: no\n    restart: unless-stopped"
+    )
+    with pytest.raises(r.network_compose.ComposeNetworkError, match="Ambiguous"):
+        r.render_network_compose(raw, before, "/private/candidate-data")
+
+
+@pytest.mark.parametrize("kind", ["extra-network", "old-ipam", "false-zero", "new-ipam"])
+def test_combined_scope_refuses_unreviewed_network_defaults(kind):
+    _, before = network_compose_fixture()
+    after, _ = r.network_policy.plan_networks(before)
+    after["services"][r.SERVICE] = r.candidate_service(after["services"][r.SERVICE], "/candidate")
+    if kind == "extra-network":
+        after["services"][r.SERVICE]["networks"]["default"] = None
+    elif kind == "old-ipam":
+        after["networks"]["default"]["internal"] = False
+    elif kind == "false-zero":
+        after["networks"]["grok_security"]["internal"] = 0
+    else:
+        after["networks"]["grok_security"]["ipam"] = {"driver": "default"}
+    with pytest.raises(r.Refused):
+        r.assert_network_resolved_scope(before, after, "/candidate")
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "network_plan_reviewed",
+        "network_recovery_acceptance_passed",
+        "network_outsider_denial_passed",
+        "multi_network_nginx_validation_passed",
+        "operator_deployment_approved",
+    ],
+)
+def test_network_and_operator_acceptance_are_explicit_gates(transaction, field):
+    folder, state, host = transaction
+    evidence = approval()
+    evidence.pop(field)
+    with pytest.raises(r.Refused, match=field):
+        r.deploy(folder, state, host, evidence)
+    assert not host.calls
+
+
+def test_network_attach_and_durable_intents_precede_original_stop(transaction):
+    folder, state, host = transaction
+    r.deploy(folder, state, host, approval())
+    names = [call[0] for call in host.calls]
+    assert names.count("network-connect") == 2
+    assert max(i for i, name in enumerate(names) if name == "network-connect") < names.index("stop")
+    saved = r.load_state(folder)
+    assert saved["network_transaction"]["bridge_id"] == CANDIDATE_ID
+    assert saved["candidate_id"] == CANDIDATE_ID
+    assert saved["network_transaction"]["phase"] == "attached"
+
+
+def test_pre_stop_attach_failure_recovers_network_without_stopping_original(transaction):
+    folder, state, host = transaction
+    host.network_host.behavior["connect-llm-proxy2"] = "before"
+    with pytest.raises(r.network_transaction.TransactionError):
+        r.deploy(folder, state, host, approval())
+    assert not state["stop_intent"]
+    assert host.current["Id"] == ORIGINAL_ID and host.current["State"]["Running"]
+    assert not any(call[0] in {"stop", "up", "recover-original"} for call in host.calls)
+    assert state["phase"] == "pre_stop_failed_network_recovered"
+    assert state["network_transaction"]["phase"] == "rolled_back"
+    assert host.network_host.network_value["members"] == {}
+
+
+def test_new_controller_recovers_post_effect_attachment_crash_without_grok_stop(transaction):
+    folder, state, host = transaction
+    state["network_intent"] = True
+    r.save(folder, state)
+    host.network_host.behavior["connect-nginx"] = "crash"
+    with pytest.raises(network_fixture.Crash):
+        r.network_engine(folder, state, host, mutate=True).attach_consumers()
+    saved = r.load_state(folder)
+    assert saved["network_transaction"]["consumers"]["nginx"]["phase"] == "connecting"
+    host.network_host.behavior.clear()
+    r.rollback(folder, saved, host)
+    assert saved["phase"] == "network_only_rolled_back"
+    assert host.network_host.network_value["members"] == {}
+    assert not any(call[0] in {"stop", "up", "recover-original"} for call in host.calls)
+
+
+def test_new_controller_reconciles_create_intent_before_missing_id_checkpoint(transaction):
+    folder, state, host = transaction
+    state["network_intent"] = True
+    r.save(folder, state)
+    host.network_host.behavior["create"] = "crash"
+    with pytest.raises(network_fixture.Crash):
+        r.network_engine(folder, state, host, mutate=True).attach_consumers()
+    saved = r.load_state(folder)
+    assert saved["network_transaction"]["network"] == {
+        "phase": "creating",
+        "id": None,
+        "proof": None,
+    }
+    observed_id = host.network_host.network_value["id"]
+    host.network_host.behavior.clear()
+    r.rollback(folder, saved, host)
+    assert saved["phase"] == "network_only_rolled_back"
+    assert saved["network_transaction"]["network"]["id"] == observed_id
+    assert saved["network_transaction"]["network"]["proof"] == "creation_intent_reconciled"
+    assert host.network_host.network_value["members"] == {}
+    assert [call[0] for call in host.calls] == ["network-create"]
+
+
+def test_create_intent_recovery_refuses_foreign_replacement_network(transaction):
+    folder, state, host = transaction
+    state["network_intent"] = True
+    r.save(folder, state)
+    host.network_host.behavior["create"] = "crash"
+    with pytest.raises(network_fixture.Crash):
+        r.network_engine(folder, state, host, mutate=True).attach_consumers()
+    saved = r.load_state(folder)
+    host.network_host.network_value["id"] = "f" * 64
+    host.network_host.network_value["transaction_id"] = "f" * 32
+    before = copy.deepcopy(host.network_host.network_value)
+    with pytest.raises(r.network_transaction.TransactionError, match="ownership"):
+        r.rollback(folder, saved, host)
+    assert host.network_host.network_value == before
+    assert [call[0] for call in host.calls] == ["network-create"]
+    assert host.current["Id"] == ORIGINAL_ID and host.current["State"]["Running"]
+
+
+def test_drifted_consumer_route_refuses_automatic_detach_and_preserves_original(transaction):
+    folder, state, host = transaction
+    host.network_host.behavior["connect-nginx"] = "route-drift"
+    with pytest.raises(r.network_transaction.TransactionError, match="route drift"):
+        r.deploy(folder, state, host, approval())
+    assert host.current["Id"] == ORIGINAL_ID and host.current["State"]["Running"]
+    assert not any(call[0] in {"stop", "up", "network-disconnect"} for call in host.calls)
+    assert host.network_host.network_value["members"] == {NGINX_ID: "nginx"}
+
+
+def test_private_journal_cas_does_not_overwrite_concurrent_owner_edit(transaction):
+    folder, state, host = transaction
+    path = folder / "state.private.json"
+    path.write_text('{"concurrent":"retained"}')
+    with pytest.raises(r.Refused, match="journal CAS"):
+        r.deploy(folder, state, host, approval())
+    assert path.read_text() == '{"concurrent":"retained"}'
+    assert not host.network_host.actions and host.current["State"]["Running"]
+
+
+def test_failed_atomic_journal_replace_preserves_last_recovery_state(transaction, monkeypatch):
+    folder, state, host = transaction
+    path = folder / "state.private.json"
+    original = path.read_bytes()
+    monkeypatch.setattr(r.os, "replace", lambda *_: (_ for _ in ()).throw(OSError("synthetic")))
+    with pytest.raises(OSError):
+        r.deploy(folder, state, host, approval())
+    assert path.read_bytes() == original
+    assert r.load_state(folder)["phase"] == "prepared_not_deployed"
+    assert not host.network_host.actions and host.current["State"]["Running"]
+
+
+@pytest.mark.parametrize("operation", ["save", "load"])
+def test_private_journal_rejects_symlink_even_when_target_is_absent(
+    tmp_path, monkeypatch, operation
+):
+    monkeypatch.setattr(Path, "is_symlink", lambda _: True)
+    with pytest.raises(r.Refused, match="regular"):
+        if operation == "save":
+            r.save(tmp_path, {"phase": "prepared_not_deployed"})
+        else:
+            r.load_state(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_original_network_or_config_drift_refuses_before_attach(transaction):
+    folder, state, host = transaction
+    host.current["Config"]["Env"].append("CONCURRENT=preserve")
+    with pytest.raises(r.Refused, match="Original runtime changed"):
+        r.deploy(folder, state, host, approval())
+    assert not host.network_host.actions and not host.calls
+
+
+def test_legacy_preparation_cannot_silently_skip_network_gate(transaction):
+    folder, state, host = transaction
+    del state["network_contract"]
+    with pytest.raises(r.Refused, match="new transaction"):
+        r.deploy(folder, state, host, approval())
+    assert not host.network_host.actions
+
+
+@pytest.mark.parametrize("contract", [None, 2, True, "1"])
+def test_malformed_network_schema_never_falls_back_to_legacy_rollback(transaction, contract):
+    folder, state, host = transaction
+    if contract is None:
+        state.pop("network_contract")
+    else:
+        state["network_contract"] = contract
+    with pytest.raises(r.Refused, match="network preparation"):
+        r.rollback(folder, state, host)
+    assert not host.calls and not host.network_host.actions
+
+
+def test_genuine_legacy_journal_retains_original_rollback_path(transaction):
+    folder, state, host = transaction
+    for marker in (
+        "network_contract",
+        "network_transaction",
+        "network_intent",
+        "original_network_projection",
+    ):
+        state.pop(marker)
+    state["stop_intent"] = True
+    host.current["State"]["Running"] = False
+    r.rollback(folder, state, host)
+    assert state["phase"] == "rolled_back"
+    assert host.current["Image"] == r.ORIGINAL and host.current["State"]["Running"]
+    assert not host.network_host.actions
+
+
+def test_invalid_private_journal_json_has_sanitized_error(tmp_path):
+    secret = "synthetic-private-value-must-not-leak"
+    (tmp_path / "state.private.json").write_text('{"secret":"' + secret)
+    with pytest.raises(r.Refused, match="Invalid private journal JSON") as captured:
+        r.load_state(tmp_path)
+    assert secret not in str(captured.value)
+
+
+def test_config_conflict_after_cutover_retains_consumer_attachments(transaction):
+    folder, state, host = transaction
+    r.deploy(folder, state, host, approval())
+    Path(state["files"]["compose"]).write_bytes(b"preserve concurrent network plan")
+    with pytest.raises(r.Refused, match="configuration conflict"):
+        r.rollback(folder, state, host)
+    assert state["phase"] == "original_runtime_recovered_config_conflict"
+    assert host.current["Image"] == r.ORIGINAL
+    assert set(host.network_host.network_value["members"].values()) == {"nginx", "llm-proxy2"}
+    assert not any(call[0] == "network-disconnect" for call in host.calls)
+
+
+def test_rollback_reconciles_candidate_binding_interruption(transaction):
+    folder, state, host = transaction
+    r.deploy(folder, state, host, approval())
+    state["network_transaction"]["bridge_id"] = None
+    r.save(folder, state)
+    loaded = r.load_state(folder)
+    r.rollback(folder, loaded, host)
+    assert loaded["phase"] == "rolled_back"
+    assert loaded["network_transaction"]["bridge_id"] == CANDIDATE_ID
+    assert host.network_host.network_value["members"] == {}
+
+
+def test_rollback_id_is_durable_before_reload_failure(transaction, monkeypatch):
+    folder, state, host = transaction
+    r.deploy(folder, state, host, approval())
+    monkeypatch.setattr(host, "reload_nginx", lambda *_: (_ for _ in ()).throw(r.Refused("reload")))
+    with pytest.raises(r.Refused, match="reload"):
+        r.rollback(folder, state, host)
+    loaded = r.load_state(folder)
+    assert loaded["rollback_id"] == host.current["Id"] == ROLLBACK_ID
+    assert loaded["phase"] == "original_runtime_recovered"
+    monkeypatch.setattr(host, "reload_nginx", lambda *_: None)
+    r.rollback(folder, loaded, host)
+    assert loaded["phase"] == "rolled_back"
+
+
+def test_wrong_dedicated_network_never_authorizes_candidate_stop(transaction):
+    folder, state, host = transaction
+    r.deploy(folder, state, host, approval())
+    state["network_transaction"]["bridge_id"] = None
+    host.current["NetworkSettings"]["Networks"][r.network_policy.NETWORK_NAME]["NetworkID"] = (
+        "f" * 64
+    )
+    r.save(folder, state)
+    previous_stops = sum(call[0] == "stop" for call in host.calls)
+    with pytest.raises(r.Refused, match="Candidate network"):
+        r.rollback(folder, state, host)
+    assert sum(call[0] == "stop" for call in host.calls) == previous_stops
+
+
+def test_host_run_pins_local_docker_socket(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_run(args, **kwargs):
+        seen.append(args)
+        return SimpleNamespace(returncode=0, stdout=b"synthetic", stderr=b"")
+
+    monkeypatch.setattr(r.subprocess, "run", fake_run)
+    monkeypatch.setenv("DOCKER_HOST", "tcp://unreviewed.example:2375")
+    r.Host(tmp_path).run(["docker", "version"])
+    assert seen == [["/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "version"]]
 
 
 MOUNTS = """\
