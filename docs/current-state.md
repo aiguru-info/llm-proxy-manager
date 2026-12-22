@@ -1,5 +1,10 @@
 # Local accelerator development (5.23.0)
 
+A configured Ollama endpoint can serve local CPU requests. A named GPU
+request also needs a single observed device and positive model VRAM use
+on the same host. Recheck placement at dispatch. Use a generic local hint
+for cold loading or when placement is unknown.
+
 This review builds on 5.22.81. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
