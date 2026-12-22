@@ -1,9 +1,16 @@
 # Local accelerator development (5.23.0)
 
-This review builds on 5.22.80. Residency control requires explicit opt-in.
+This review builds on 5.22.81. Residency control requires explicit opt-in.
 Keep it off on shared or multi-worker backends. A native Windows CI check
 covers the probe and model binding. Physical accelerator validation remains
 outstanding. See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
+
+# Gateway 5.22.81 candidate
+
+A temporary SQLite lock during API key verification returns a retryable
+503. Clients should honor the retry delay and use bounded retries. The
+response does not guarantee that the competing writer will release its lock
+within a second. Investigate persistent contention separately.
 
 # Gateway 5.22.80 candidate
 

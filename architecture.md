@@ -2,6 +2,13 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## API key verification under SQLite contention
+
+The gateway commits the request count and any budget resets before dispatch.
+SQLite BUSY and LOCKED errors during verification roll the transaction back
+and return 503. The gateway does not repeat verification internally because
+an in-memory rate limit may already have counted the attempt.
+
 ## Ollama metadata
 
 The gateway supplies the provider base URL to LiteLLM. Its cost logger can
