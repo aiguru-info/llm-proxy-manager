@@ -15,6 +15,7 @@ from app.resources.errors import ResourceUnavailable, resource_unavailable
 from app.resources.hysteresis import swap_policy
 from app.resources.probe import HostSnapshot, collect_snapshot, reset_probe_cache
 from app.resources.residency import model_tag, residency
+from app.resources.routing import observed_accelerator
 
 
 @dataclass(frozen=True)
@@ -150,8 +151,13 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
     model = litellm_model.removeprefix("ollama/")
     dim = hint.get("residency") if hint else None
     requires_warm = bool(dim and dim.required and dim.value == "warm")
+    device = hint.get("accelerator") if hint else None
+    named = bool(device and device.required and device.value.startswith("local-gpu-"))
+    fresh = await collect_snapshot(force=True) if requires_warm or named else None
+    if named and (fresh is None or observed_accelerator(fresh, model) != device.value):
+        raise resource_unavailable("accelerator_busy", "Requested GPU placement is unconfirmed.")
     if requires_warm and not admission_enabled():
-        snap = await collect_snapshot(force=True)
+        snap = fresh
         if (
             not snap.ollama_ok
             or len(snap.ollama_models) != 1
@@ -185,7 +191,7 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
         estimated_ram_mb=sizes.ram_mb if sizes else None,
         estimated_vram_mb=sizes.vram_mb if sizes else None,
     )
-    snap = await collect_snapshot(force=True) if requires_warm else await collect_snapshot()
+    snap = fresh if fresh is not None else await collect_snapshot()
     decision = evaluate(req, snap)
     if not slot.active:
         raise resource_unavailable("accelerator_busy", "Local inference request ended.")
