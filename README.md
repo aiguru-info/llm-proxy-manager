@@ -67,19 +67,41 @@ volumes:
   gateway-logs:
 ```
 
-Native Windows accelerator testing uses Python 3.13. From the repository
-directory, install `requirements-dev.txt` and run
-`python -m uvicorn app.main:app --host 127.0.0.1 --port 3000`.
-The default SQLite file is `%USERPROFILE%/.llm-proxy/llmproxy.db`.
-Set `DATABASE_URL` to use another existing directory. Set
-`LOCAL_ACCEL_ENABLED=true` to enable read-only telemetry for the configured
-Ollama backend.
-
 The image provides its own non-root runtime account. Docker initializes fresh named
 volumes from the image directories. Restored volumes must be writable by the image's
 numeric UID/GID. The default data store is SQLite on the data volume. Standard proxy
 traffic uses the operator's configured upstream endpoints and requires no host login,
 host SSH keys, tunnel service or vendor CLI.
+
+## Native Windows startup
+
+1. Use Python 3.13 in a virtual environment. Install dependencies with
+   `python -m pip install -r requirements-dev.txt`. For the dashboard,
+   use Node.js 22 and run `npm ci` followed by `npm run build` in
+   `frontend`. The source checkout omits the built dashboard.
+2. Supply a stable, randomly generated `SECRET_KEY` through restricted
+   runtime configuration before first use. Store a recovery copy securely.
+   Keep its value out of the checkout and command history.
+3. Start Uvicorn from the repository root. The following PowerShell
+   example uses a trusted certificate for `localhost`. The two variables
+   contain the file paths for your certificate and its protected key.
+
+   ```powershell
+   python -m uvicorn app.main:app --host 127.0.0.1 --port 3000 --ssl-certfile $certPath --ssl-keyfile $keyPath
+   ```
+
+   Keep secure session cookies enabled. Startup creates
+   `%USERPROFILE%/.llm-proxy/llmproxy.db`. To use another directory,
+   create it first and set `DATABASE_URL` to the complete SQLite URL
+   in both terminals.
+4. Once `https://localhost:3000/health` is ready, use another terminal
+   with the same environment and directory. Run `python -m app.auth.bootstrap`
+   once. Enter a password of 12 to 72 UTF-8 bytes at the hidden prompt.
+   Sign in as `admin` at `https://localhost:3000/login`. For an existing
+   installation, keep the original settings and use account recovery.
+5. Local accelerator telemetry is off by default. To test read-only
+   telemetry for a configured Ollama backend, set `LOCAL_ACCEL_ENABLED=true`
+   before starting the server. Only administrators can read the inventory.
 
 ## TMR deployment
 
@@ -161,7 +183,7 @@ All settings can be edited live on the Settings page; environment variables are 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SECRET_KEY` | `change-me-in-production` | Session signing key |
+| `SECRET_KEY` | Development placeholder | Supply a stable private setting for sessions and saved key recovery. |
 | `DATABASE_URL` | `sqlite+aiosqlite:////app/data/llmproxy.db` | DB path |
 | `LOG_LEVEL` | `info` | Logging level |
 | `CIRCUIT_BREAKER_THRESHOLD` | `3` | Failures before opening circuit |
