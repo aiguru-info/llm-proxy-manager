@@ -449,6 +449,7 @@ async def init_db():
             # so DELETE propagates through cluster sync. Middleware +
             # admin listing filter ``deleted_at IS NULL``.
             "ALTER TABLE blocked_ips ADD COLUMN deleted_at DATETIME",
+            "ALTER TABLE blocked_ips ADD COLUMN review_context JSON",
             # v3.7.27 (#245) — Codex / ChatGPT Plus usage scrape.
             # Mirrors the Anthropic billing scrape: operator captures
             # the chatgpt.com analytics XHR endpoint from DevTools and

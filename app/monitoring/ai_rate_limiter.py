@@ -28,19 +28,21 @@ Defaults to **opt-in per node** (``ai_rate_limiter_enabled=False``)
 and **suggest-only** (``ai_rate_limiter_auto_apply=False``). Operator
 flips one node at a time to validate, then per-node enables auto-apply.
 
-The IP-blocking action is **deferred to v3.7.11** — we'd need new
-middleware infrastructure to enforce IP blocks, and the operator
-explicitly approved deferring that scope.
+A block review owns only the action it actually applied. Automatic
+reviews respect existing blocks and removals. An administrator can
+explicitly apply a recommendation after a removal.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 from datetime import UTC, datetime, timedelta
 
+from app.utils.block_reviews import review_context
 from app.utils.internal_messages import post_internal_messages
 
 logger = logging.getLogger(__name__)
@@ -411,64 +413,129 @@ async def review_one_key(db, api_key, window_min: int = DEFAULT_WINDOW_MIN) -> d
         floor = int(getattr(settings, "ai_rate_limiter_throttle_floor_rpm", 5))
     except Exception:
         auto_apply, floor = False, 5
+    applied = False
     if auto_apply and suggested != "none":
-        await _apply_suggestion(db, api_key, review, floor)
-    await db.commit()
+        applied = await _apply_suggestion(db, api_key, review, floor)
+    await _commit_review(db, block_changed=applied and suggested == "block_ip")
     return {
         "review_id": review.id,
         "api_key_id": api_key.id,
         "api_key_name": api_key.name,
         "verdict": verdict,
         "suggested_action": suggested,
-        "auto_applied": auto_apply and suggested != "none",
+        "auto_applied": applied,
         "reasoning": classification.get("reasoning", "")[:200],
         "stats_total_requests": stats.get("total_requests"),
         "stats_error_rate_pct": stats.get("error_rate_pct"),
     }
 
 
-async def _apply_suggestion(db, api_key, review, floor_rpm: int):
-    """Mutate api_key + record on review. Caller commits."""
-    review.applied_at = datetime.now(UTC)
-    review.applied_action = review.suggested_action
-    review.prior_rate_limit_rpm = api_key.rate_limit_rpm
+def _utc_stamp(stamp: datetime) -> datetime:
+    return stamp.astimezone(UTC).replace(tzinfo=None) if stamp.tzinfo else stamp
+
+
+def operator_changes_block(block, reason: str | None) -> bool:
+    """An explicit operator block takes precedence over a review, even without a reason."""
+    return bool(
+        block.deleted_at is not None
+        or (reason and reason != block.reason)
+        or (block.added_by or "").startswith("ai-rate-limiter (")
+    )
+
+
+def _review_owner(review) -> str:
+    """Use the peer identity of the review, never its node-local integer ID."""
+    identity = f"{review.api_key_id}:{_utc_stamp(review.captured_at).isoformat()}"
+    reference = hashlib.sha256(identity.encode()).hexdigest()[:20]
+    return f"ai-rate-limiter (action {reference})"
+
+
+async def _commit_review(db, *, block_changed: bool) -> None:
+    await db.commit()
+    if block_changed:
+        from app.middleware.ip_block import _clear_cache_for_tests
+
+        _clear_cache_for_tests()
+
+
+async def _apply_review_block(db, review, stamp: datetime, *, manual: bool) -> bool:
+    """An existing live block belongs to its current owner. Claim only an available IP."""
+    from sqlalchemy.dialects.sqlite import insert
+
+    from app.models.db import BlockedIp
+
+    if not review.suggested_block_ip or not review.captured_at:
+        return False
+    actor = _review_owner(review)
+    ip = review.suggested_block_ip
+    # Attempt the insert first. SQLite holds the write lock until commit,
+    # so an administrator's retry sees the same removal it replaces.
+    stmt = (
+        insert(BlockedIp)
+        .values(
+            ip=ip,
+            added_at=stamp,
+            added_by=actor,
+            reason="AI rate limiter",
+            review_context=review_context(actor),
+        )
+        .on_conflict_do_nothing(index_elements=[BlockedIp.ip])
+    )
+    if (await db.execute(stmt)).rowcount == 1:
+        return True
+    if not manual:
+        return False
+    previous = await db.get(BlockedIp, ip, populate_existing=True)
+    if not previous or not previous.deleted_at or _utc_stamp(previous.deleted_at) >= stamp:
+        return False
+    previous.review_context = review_context(actor, previous)
+    previous.added_at = stamp
+    previous.added_by = actor
+    previous.reason = "AI rate limiter"
+    previous.deleted_at = None
+    return True
+
+
+async def _revert_review_block(db, review) -> bool:
+    """Remove only the original decision, leaving a removal for the other peer."""
+    from sqlalchemy import update
+
+    from app.models.db import BlockedIp
+
+    if not review.suggested_block_ip or not review.captured_at or not review.applied_at:
+        return False
+    applied = _utc_stamp(review.applied_at)
+    result = await db.execute(
+        update(BlockedIp)
+        .where(
+            BlockedIp.ip == review.suggested_block_ip,
+            BlockedIp.deleted_at.is_(None),
+            BlockedIp.added_by == _review_owner(review),
+            BlockedIp.review_context.is_not(None),
+            BlockedIp.added_at == applied,
+        )
+        .values(deleted_at=max(applied, _utc_stamp(datetime.now(UTC))))
+    )
+    return result.rowcount == 1
+
+
+async def _apply_suggestion(db, api_key, review, floor_rpm: int, *, manual=False) -> bool:
+    """Record only a successful action. The caller commits before invalidating caches."""
+    prior = api_key.rate_limit_rpm
+    stamp = _utc_stamp(datetime.now(UTC))
     if review.suggested_action == "throttle_rpm":
         api_key.rate_limit_rpm = floor_rpm
     elif review.suggested_action == "disable":
         api_key.enabled = False
     elif review.suggested_action == "block_ip":
-        # v3.7.12 — insert into blocked_ips. Idempotent: if the IP is
-        # already blocked we don't create a duplicate row (sqlalchemy
-        # would raise on the PK violation otherwise).
-        from sqlalchemy import select
-
-        from app.models.db import BlockedIp
-
-        ip = review.suggested_block_ip
-        if ip:
-            rs = await db.execute(select(BlockedIp).where(BlockedIp.ip == ip))
-            if rs.scalar_one_or_none() is None:
-                db.add(
-                    BlockedIp(
-                        ip=ip,
-                        reason=f"AI rate limiter: {review.llm_reasoning or '(no reasoning)'}",
-                        added_by=f"ai-rate-limiter (review {review.id})",
-                    )
-                )
-            # Invalidate the middleware cache on this node
-            try:
-                from app.middleware.ip_block import _clear_cache_for_tests
-
-                _clear_cache_for_tests()
-            except Exception:
-                pass
-    logger.warning(
-        "ai_rate_limiter.applied verdict=%s key_id=%s prior_rpm=%s block_ip=%s",
-        review.llm_verdict,
-        api_key.id,
-        review.prior_rate_limit_rpm,
-        review.suggested_block_ip,
-    )
+        if not await _apply_review_block(db, review, stamp, manual=manual):
+            return False
+    else:
+        return False
+    review.applied_at = stamp
+    review.applied_action = review.suggested_action
+    review.prior_rate_limit_rpm = prior
+    return True
 
 
 async def _scan_all_once() -> int:

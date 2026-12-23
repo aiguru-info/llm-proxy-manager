@@ -2,6 +2,19 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## IP block ownership
+
+Each address has one current decision. A direct block or removal outranks
+a review that missed it. The nullable `blocked_ips.review_context` field
+tracks the review owner and the removal visible at approval time. The
+cluster sends that context with the decision. Review ownership uses the
+key and review time, since a peer can assign a different numeric ID.
+
+The receiver skips unchanged rows. It checks the first pending change
+again under the SQLite writer lock, then commits the block section before
+invalidating the local cache. Undo records a removal only for a matching
+review and application time. Direct edits clear review ownership.
+
 ## API key issuance
 
 The administrator API and integration tool call the same issuance guard

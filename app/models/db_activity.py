@@ -6,7 +6,7 @@ Split out from ``db.py`` in v4.4.11. Owns:
 - ``ActivityLog`` — request/event log.
 """
 
-from sqlalchemy import JSON, Column, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Column, DateTime, Integer, String, Text, update
 from sqlalchemy.sql import func
 
 from app.models.db_base import Base
@@ -36,6 +36,17 @@ class BlockedIp(Base):
     # don't block traffic. A periodic janitor (or manual op) can hard-
     # delete tombstoned rows older than N days.
     deleted_at = Column(DateTime, nullable=True, index=True)
+    # Review identity and the removal observed before a manual reapplication.
+    review_context = Column(JSON(none_as_null=True), nullable=True)
+
+
+async def reserve_block_writer(db) -> None:
+    """Serialize the next block lookup and edit until the caller commits.
+
+    SQLite ignores SELECT FOR UPDATE. A write matching zero rows takes the
+    writer slot without modifying data, including in an existing transaction.
+    """
+    await db.execute(update(BlockedIp).where(False).values(added_at=BlockedIp.added_at))
 
 
 class ActivityLog(Base):
