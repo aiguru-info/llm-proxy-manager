@@ -429,6 +429,12 @@ required.
 `GET /lmrh/registry/{name}` returns a single dimension's metadata, useful
 for verifying that a name is in fact registered before relying on it.
 
+Both discovery endpoints are public. A registered entry exposes its
+canonical name, kind, value type, description (`semantics`), examples
+and registration time. The registering application, key identifier and
+server are omitted. Clients SHOULD use synthetic examples and keep
+sensitive information out of all public fields.
+
 # The LLM-Hint-Set Response Header
 
 The `LLM-Hint-Set` response header is an optional diagnostic that echoes the

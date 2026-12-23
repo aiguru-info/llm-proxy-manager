@@ -1,3 +1,13 @@
+# Public routing directory (5.23.39 candidate)
+
+Both registry reads omit `owner_app`, `owner_key_id` and
+`registered_by_node`. Clients using these fields should switch to the
+canonical name returned at registration. Descriptions and examples stay
+public. Review existing entries for private details before exposing a
+directory. Older peers or a rollback can still return attribution.
+Private proposal responses carry `Cache-Control: private, no-store`.
+Existing log entries and cached responses are unaffected.
+
 # Optional traffic review (5.23.38 candidate)
 
 Review and automatic actions both default to off. Check these settings

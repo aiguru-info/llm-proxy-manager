@@ -39,9 +39,10 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.auth.keys import resolve_api_key_dep
 from app.models.database import get_db
@@ -51,6 +52,7 @@ from app.routing.lmrh.types import BUILTIN_DIMENSIONS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/lmrh", tags=["lmrh"])
+_private = APIRouter(route_class=PrivateResponseRoute)
 
 _AUTH = resolve_api_key_dep()
 
@@ -88,13 +90,15 @@ def _builtin_dim_names() -> set[str]:
 
 class RegisterRequest(BaseModel):
     name: str = Field(..., description="Proposed dim name; lowercase, [a-z0-9_-]")
-    semantics: str = Field(..., description="One-paragraph plain-English meaning")
+    semantics: str = Field(..., description="Public description. Omit private information.")
     value_type: str | None = Field(
         None,
         description='"string", "int", "float", or "enum:a,b,c"',
     )
     kind: str = Field("advisory", description='"hard" | "soft" | "advisory"')
-    examples: list[str] = Field(default_factory=list)
+    examples: list[str] = Field(
+        default_factory=list, description="Public examples. Use only synthetic values."
+    )
     owner_app: str | None = Field(
         None,
         description="Free-form identifier for traceability (e.g. 'document-client')",
@@ -118,7 +122,7 @@ class ProposalRequest(BaseModel):
 # ── Endpoints ───────────────────────────────────────────────────────────────
 
 
-@router.post("/register", response_model=RegisterResponse)
+@_private.post("/register", response_model=RegisterResponse)
 async def register_dim(
     body: RegisterRequest,
     db: AsyncSession = Depends(get_db),
@@ -179,7 +183,7 @@ async def register_dim(
     )
 
 
-@router.post("/propose")
+@_private.post("/propose")
 async def propose_dim(
     body: ProposalRequest,
     db: AsyncSession = Depends(get_db),
@@ -200,48 +204,41 @@ async def propose_dim(
     db.add(p)
     await db.commit()
     await db.refresh(p)
-    logger.warning(
-        "lmrh.proposal_queued id=%d name=%r app=%r key=%s",
-        p.id,
-        p.proposed_name,
-        body.owner_app,
-        key_record.id,
-    )
+    logger.warning("lmrh.proposal_queued")
     return {"id": p.id, "status": "pending", "proposed_name": p.proposed_name}
+
+
+# Both discovery endpoints are anonymous. Keep attribution out of their queries.
+_PUBLIC_DIMS = select(
+    LmrhDim.name,
+    LmrhDim.kind,
+    LmrhDim.value_type,
+    LmrhDim.semantics,
+    LmrhDim.examples,
+    LmrhDim.registered_at,
+).where(LmrhDim.deleted_at.is_(None))
+
+
+def _public_dim(row: Row) -> dict:
+    return {
+        "name": row.name,
+        "kind": row.kind,
+        "value_type": row.value_type,
+        "semantics": row.semantics,
+        "examples": row.examples or [],
+        "registered_at": row.registered_at,
+    }
 
 
 @router.get("/registry")
 async def list_registry(db: AsyncSession = Depends(get_db)):
-    """Public discovery endpoint. Lists ALL dims (built-in + registered)
-    so clients can self-document without hitting the spec markdown."""
-    rows = (
-        (
-            await db.execute(
-                select(LmrhDim)
-                .where(LmrhDim.deleted_at.is_(None))
-                .order_by(LmrhDim.registered_at.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
+    """List public descriptions and examples for built-in and registered dimensions."""
+    rows = await db.execute(_PUBLIC_DIMS.order_by(LmrhDim.registered_at.asc()))
     builtins = [
         {"name": n, "kind": "builtin", "semantics": "Defined by the LMRH 1.0 spec — see /lmrh.md."}
         for n in BUILTIN_DIMENSIONS
     ]
-    registered = [
-        {
-            "name": d.name,
-            "kind": d.kind,
-            "owner_app": d.owner_app,
-            "value_type": d.value_type,
-            "semantics": d.semantics,
-            "examples": d.examples or [],
-            "registered_at": d.registered_at,
-        }
-        for d in rows
-        if d.name not in BUILTIN_DIMENSIONS
-    ]
+    registered = [_public_dim(d) for d in rows if d.name not in BUILTIN_DIMENSIONS]
     return {
         "version": "lmrh/1.1",
         "builtins": builtins,
@@ -262,24 +259,13 @@ async def get_dim(name: str, db: AsyncSession = Depends(get_db)):
             "kind": "builtin",
             "semantics": "See /lmrh.md for full normative semantics.",
         }
-    d = (
-        await db.execute(select(LmrhDim).where(LmrhDim.name == nm, LmrhDim.deleted_at.is_(None)))
-    ).scalar_one_or_none()
-    if d is None:
+    row = (await db.execute(_PUBLIC_DIMS.where(LmrhDim.name == nm))).one_or_none()
+    if row is None:
         raise HTTPException(404, f"Dim {nm!r} not registered.")
-    return {
-        "name": d.name,
-        "kind": d.kind,
-        "owner_app": d.owner_app,
-        "value_type": d.value_type,
-        "semantics": d.semantics,
-        "examples": d.examples or [],
-        "registered_at": d.registered_at,
-        "registered_by_node": d.registered_by_node,
-    }
+    return _public_dim(row)
 
 
-@router.get("/proposals")
+@_private.get("/proposals")
 async def list_proposals(
     db: AsyncSession = Depends(get_db),
     _: AdminUser = Depends(require_admin),
@@ -310,7 +296,7 @@ async def list_proposals(
     ]
 
 
-@router.delete("/registry/{name}")
+@_private.delete("/registry/{name}")
 async def delete_dim(
     name: str,
     db: AsyncSession = Depends(get_db),
@@ -331,7 +317,7 @@ async def delete_dim(
     return {"deleted": nm}
 
 
-@router.delete("/proposals/{proposal_id}")
+@_private.delete("/proposals/{proposal_id}")
 async def delete_proposal(
     proposal_id: int,
     db: AsyncSession = Depends(get_db),
@@ -346,8 +332,11 @@ async def delete_proposal(
         raise HTTPException(404, f"Proposal {proposal_id!r} not found.")
     p.deleted_at = time.time()
     await db.commit()
-    logger.warning("lmrh.proposal_deleted id=%d name=%r", proposal_id, p.proposed_name)
+    logger.warning("lmrh.proposal_deleted")
     return {"deleted": proposal_id}
+
+
+router.include_router(_private)
 
 
 # ── Internal helpers ────────────────────────────────────────────────────────
