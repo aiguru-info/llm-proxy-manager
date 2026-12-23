@@ -18,10 +18,36 @@ class Ticket:
 class WaitingRoom:
     def __init__(self):
         self.tickets: deque[Ticket] = deque()
+        self._create_lock = asyncio.Lock()
 
     @property
     def depth(self) -> int:
         return len(self.tickets)
+
+    def _expired(self):
+        return resource_unavailable(
+            "queue_timeout", "Local accelerator wait expired.", queue_depth=self.depth
+        )
+
+    def check_deadline(self, deadline: float) -> None:
+        # An already-set event or unlocked lock can complete without yielding
+        # to the loop's scheduled timeout callback.
+        if asyncio.get_running_loop().time() >= deadline:
+            raise self._expired()
+
+    @asynccontextmanager
+    async def creating(self, deadline: float):
+        """Bound lock contention without cancelling a database commit in progress."""
+        try:
+            async with asyncio.timeout_at(deadline):
+                await self._create_lock.acquire()
+        except TimeoutError:
+            raise self._expired() from None
+        try:
+            self.check_deadline(deadline)
+            yield
+        finally:
+            self._create_lock.release()
 
     def reserve(self, limit: int) -> Ticket:
         if self.depth >= limit:
@@ -46,11 +72,11 @@ class WaitingRoom:
         try:
             async with asyncio.timeout_at(deadline):
                 await ticket.ready.wait()
+                self.check_deadline(deadline)
                 yield
+                self.check_deadline(deadline)
         except TimeoutError:
-            raise resource_unavailable(
-                "queue_timeout", "Local accelerator wait expired.", queue_depth=self.depth
-            ) from None
+            raise self._expired() from None
         finally:
             self.release(ticket)
 

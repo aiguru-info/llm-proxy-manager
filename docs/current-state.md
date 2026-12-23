@@ -1,3 +1,10 @@
+# Local queue time limits (5.23.14 candidate)
+
+The local wait limit includes saving the Run. A timeout while waiting to
+create a Run returns HTTP 503. If the gateway has already saved the Run,
+poll its result for `queue_timeout` and zero calls. Reusing the idempotency
+key retrieves that same result. This queue stays off by default.
+
 # Local accelerator observations (5.23.13 candidate)
 
 Use the administrator response's `ollama.models` for the backend inventory.

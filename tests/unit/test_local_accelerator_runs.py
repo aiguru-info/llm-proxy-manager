@@ -306,3 +306,73 @@ async def test_tool_request_cannot_silently_queue_as_plain_text(client, monkeypa
     )
     assert response.status_code == 503
     enqueue.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_slow_creation_cannot_restart_the_queue_deadline(client, monkeypatch):
+    from app.runs import worker
+
+    client, _, _ = client
+    emit = worker._emit
+
+    async def slow_insert(db, run_id, kind, payload):
+        if kind == "model_loading":
+            await asyncio.sleep(0.2)
+        await emit(db, run_id, kind, payload)
+
+    prepare = AsyncMock()
+    infer = AsyncMock(return_value=("late", 1, 1))
+    monkeypatch.setattr(worker, "_emit", slow_insert)
+    monkeypatch.setattr(local, "authorize", AsyncMock())
+    monkeypatch.setattr(local, "_prepare_model", prepare)
+    monkeypatch.setattr(local, "infer", infer)
+    response = await request(client, "delayed-insert", **{"X-LLMP-Timeout-Sec": "0.1"})
+    assert response.status_code == 202
+    rid = response.json()["run_id"]
+    if task := local._tasks.get(rid):
+        await asyncio.wait_for(task, 2)
+    state = (await client.get(response.json()["result"])).json()
+    assert state["status"] == "expired"
+    assert (state["error"]["kind"], state["model_calls"]) == ("queue_timeout", 0)
+    assert (await request(client, "delayed-insert")).json()["run_id"] == rid
+    assert local.waiting_room.depth == 0
+    prepare.assert_not_awaited()
+    infer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_timeout_after_dispatch_reservation_records_no_inference(client, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    client, _, _ = client
+    reserved = asyncio.Event()
+
+    @asynccontextmanager
+    async def session():
+        async with AsyncSessionLocal() as db:
+            commit = db.commit
+
+            async def delayed_ack():
+                await commit()
+                if not reserved.is_set():
+                    reserved.set()
+                    await asyncio.Future()
+
+            db.commit = delayed_ack
+            yield db
+
+    infer = AsyncMock()
+    monkeypatch.setattr(local, "AsyncSessionLocal", session)
+    monkeypatch.setattr(local, "authorize", AsyncMock())
+    monkeypatch.setattr(local, "_prepare_model", AsyncMock())
+    monkeypatch.setattr(local, "infer", infer)
+    response = await request(client, "late-ack", **{"X-LLMP-Timeout-Sec": "0.5"})
+    rid = response.json()["run_id"]
+    await asyncio.wait_for(reserved.wait(), 2)
+    if task := local._tasks.get(rid):
+        await asyncio.wait_for(task, 2)
+    state = (await client.get(response.json()["result"])).json()
+    assert (state["status"], state["error"]["kind"]) == ("expired", "queue_timeout")
+    assert state["model_calls"] == 0
+    assert local.waiting_room.depth == 0
+    infer.assert_not_awaited()

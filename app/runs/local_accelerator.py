@@ -26,7 +26,6 @@ from app.runs.ids import new_run_id
 
 LOCAL_STEP = "local_accelerator"
 _tasks: dict[str, asyncio.Task] = {}
-_create_lock = asyncio.Lock()
 
 
 def is_local_run(run):
@@ -38,6 +37,10 @@ async def _finish(run_id, status, *, result=None, error=None):
 
     now = time.time()
     values = dict(status=status, updated_at=now, completed_at=now, error_kind=error)
+    if error == "queue_timeout":
+        # The dispatch reservation may have committed before its acknowledgement
+        # timed out. An expired wait never entered inference.
+        values["model_calls"] = 0
     if result is not None:
         values.update(result_text=result[0], tokens_in=result[1], tokens_out=result[2])
     async with AsyncSessionLocal() as db:
@@ -85,10 +88,12 @@ async def _drive(run_id, pin, messages, max_tokens, hint, ticket, deadline):
                         if exc.code not in {"model_loading", "accelerator_busy", "queue_full"}:
                             raise
                         await asyncio.sleep(0.5)
+                waiting_room.check_deadline(deadline)
                 await _prepare_model(pin)
                 async with AsyncSessionLocal() as db:
                     # Reload all policy after any cold-load wait immediately before dispatch.
                     await authorize(db, pin, hint, messages, max_tokens)
+                    waiting_room.check_deadline(deadline)
                     changed = await db.execute(
                         update(Run)
                         .where(Run.id == run_id, Run.status == "queued", Run.model_calls == 0)
@@ -152,8 +157,9 @@ async def enqueue(db, pin: Pin, messages, max_tokens, hint, *, idempotency_key, 
 
     node = settings.cluster_node_id or "local"
     idem = _idem_id(node, pin.path, idempotency_key) if idempotency_key else None
-    async with _create_lock:
-        now = time.time()
+    deadline = asyncio.get_running_loop().time() + timeout
+    now = time.time()
+    async with waiting_room.creating(deadline):
         if idem:
             existing = await replay(db, pin.key_id, pin.path, idempotency_key)
             if existing:
@@ -162,6 +168,7 @@ async def enqueue(db, pin: Pin, messages, max_tokens, hint, *, idempotency_key, 
             if row:
                 await db.delete(row)
                 await db.flush()
+        waiting_room.check_deadline(deadline)
         ticket = waiting_room.reserve(settings.local_accel_queue_max)
         try:
             run_id = new_run_id()
@@ -191,7 +198,6 @@ async def enqueue(db, pin: Pin, messages, max_tokens, hint, *, idempotency_key, 
                 )
             await _emit(db, run_id, "model_loading", {"progress_pct": None, "eta_sec": eta})
             await db.commit()
-            deadline = asyncio.get_running_loop().time() + timeout
             task = asyncio.create_task(
                 _drive(run_id, pin, messages, max_tokens, hint, ticket, deadline)
             )

@@ -59,3 +59,28 @@ async def test_head_cancel_and_failure_release_next():
         async with room.turn(second, asyncio.get_running_loop().time() + 30):
             raise ValueError("fixture")
     assert room.depth == 0
+
+
+@pytest.mark.asyncio
+async def test_already_ready_ticket_still_obeys_absolute_deadline():
+    room = WaitingRoom()
+    ticket = room.reserve(1)
+    with pytest.raises(ResourceUnavailable) as exc:
+        async with room.turn(ticket, asyncio.get_running_loop().time() - 1):
+            pytest.fail("Expired head started work")
+    assert (exc.value.code, room.depth) == ("queue_timeout", 0)
+
+
+@pytest.mark.asyncio
+async def test_creation_wait_is_bounded_and_keeps_the_original_owner():
+    room = WaitingRoom()
+    loop = asyncio.get_running_loop()
+    async with room.creating(loop.time() + 30):
+        for _ in range(2):
+            with pytest.raises(ResourceUnavailable) as exc:
+                async with room.creating(loop.time() + 0.01):
+                    pytest.fail("Blocked creator started work")
+            assert exc.value.code == "queue_timeout"
+            assert exc.value.headers()["Retry-After"] == "0"
+    async with room.creating(loop.time() + 30):
+        assert room.depth == 0
