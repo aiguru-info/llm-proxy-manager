@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.32 (unreleased)
+
+- Recover an ordinary Run saved just before its worker started. Respect
+  the deadline, current key access and node ownership. Skip workers
+  already active and keep local accelerator recovery separate.
+
 ### v5.23.31 (unreleased)
 
 - Recheck the owning API key and node before a Run sends work to a model,

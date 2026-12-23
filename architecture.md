@@ -125,6 +125,15 @@ that sets cache policy as headers go out, without reading the body.
 The public announcement has its own router. Unexpected integration
 failures use fixed diagnostic events and caller messages.
 
+## Run recovery
+
+The create endpoint commits the ordinary Run and its messages before
+scheduling work. At startup the owner scans queued, running and
+tool-waiting records. It reads only the ID, status and update time for
+the recovery event. The worker reloads the Run and checks its current
+deadline and permissions. The local accelerator queue has a separate
+restart path because its input is held in memory.
+
 ## Run worker permissions
 
 The worker joins its node's Run to the owning API key. It reads the

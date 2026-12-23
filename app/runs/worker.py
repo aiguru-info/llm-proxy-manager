@@ -865,17 +865,24 @@ async def _drive(run_id: str) -> None:
         wakeup.clear()
 
 
+def _active_worker(run_id: str) -> asyncio.Task | None:
+    task = _TASKS.get(run_id)
+    return task if task is not None and not task.done() else None
+
+
 def spawn(run_id: str) -> asyncio.Task:
     """Public API used by POST /v1/runs and the recovery sweep.
 
     Idempotent — if a worker already exists for this run, returns it."""
-    existing = _TASKS.get(run_id)
-    if existing is not None and not existing.done():
+    existing = _active_worker(run_id)
+    if existing is not None:
         return existing
     task = asyncio.create_task(_drive(run_id), name=f"run-worker:{run_id}")
     _TASKS[run_id] = task
 
-    def _cleanup(_t: asyncio.Task) -> None:
+    def _cleanup(finished: asyncio.Task) -> None:
+        if _TASKS.get(run_id) is not finished:
+            return
         _TASKS.pop(run_id, None)
         _WAKEUPS.pop(run_id, None)
         _rl_reset(run_id)
@@ -893,22 +900,28 @@ async def recover_orphans() -> int:
     timeline can render the boundary."""
     node_id = settings.cluster_node_id or "local"
     async with AsyncSessionLocal() as db:
-        from app.runs.local_accelerator import recover
+        from app.runs.local_accelerator import LOCAL_STEP, recover
 
+        # A create can commit before spawn. Only ordinary Runs have durable
+        # input. Local accelerator jobs need the original in-memory request.
         await recover(db, node_id)
         res = await db.execute(
-            select(Run).where(
+            select(Run.id, Run.status, Run.updated_at).where(
                 Run.owner_node_id == node_id,
-                Run.status.in_([RunStatus.RUNNING.value, RunStatus.REQUIRES_TOOL.value]),
+                Run.current_step.is_distinct_from(LOCAL_STEP),
+                Run.status.in_(
+                    [RunStatus.QUEUED.value, RunStatus.RUNNING.value, RunStatus.REQUIRES_TOOL.value]
+                ),
             )
         )
-        runs = list(res.scalars().all())
+        runs = [row for row in res if _active_worker(row.id) is None]
         for r in runs:
             await _emit(
                 db,
                 r.id,
                 "run_recovered",
                 {
+                    "via": "recovery_sweep",
                     "prior_status": r.status,
                     "recovered_from_node_id": node_id,
                     # We don't track the down-time precisely — best estimate is
