@@ -5,7 +5,7 @@ Endpoints:
 - ``GET/POST /api/debug/echo-client`` — sandbox echo (key.debug_echo_enabled
   gated).
 - ``GET /api/admin/cluster/compliance-ready`` — preflight before a policy
-  change. Returns per-peer health + state-consistency.
+  change. Reports observed peer health and whether policy was verified.
 - ``GET /api/admin/compliance-events`` — JSON or CSV stream.
 - ``GET /api/admin/compliance-policy-changes`` — recent policy-edit history.
 - ``GET /api/admin/policy-snapshot`` (v5.0.7) — canonical taxonomy +
@@ -33,6 +33,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.auth.keys import ApiKeyRecord, resolve_api_key_dep
 from app.compliance import (
@@ -45,12 +46,13 @@ from app.compliance import (
     emit_event as emit_event,
 )
 from app.compliance.policy import get_custom_companies
+from app.compliance.readiness import cluster_readiness
 from app.config import settings
 from app.config_runtime import get_setting
 from app.models.database import get_db
 from app.models.db import ApiKey, ComplianceEvent, CompliancePolicyChange
 
-router = APIRouter(tags=["compliance"])
+router = APIRouter(tags=["compliance"], route_class=PrivateResponseRoute)
 
 # CSV columns required by spec §3.2 (exact order).
 _CSV_COLUMNS = [
@@ -114,68 +116,22 @@ async def debug_echo(
 
 
 @router.get("/api/admin/cluster/compliance-ready")
-async def cluster_compliance_ready(_: AdminUser = Depends(require_admin)):
-    """Decision 32 — preflight before any compliance policy change. The
-    admin UI calls this and refuses to ship the edit if not all peers are
-    healthy + state-consistent.
-
-    Returns conservative defaults (``ready_for_policy_change=False``) on
-    any internal exception so an unexpected failure never tricks the UI
-    into thinking the cluster is ready."""
-    try:
-        from app.cluster.manager import peers as cluster_peers
-        from app.config import settings
-
-        peer_dicts = []
-        all_healthy = True
-        hashes: set[str] = set()
-        for peer in list(cluster_peers.values()):
-            healthy = peer.status == "healthy"
-            if not healthy:
-                all_healthy = False
-            # No state-hash endpoint yet — surface NULL; downstream cluster
-            # consistency check folds to True when only one node reports.
-            peer_dicts.append(
-                {
-                    "name": peer.name,
-                    "healthy": healthy,
-                    "last_sync_at": (
-                        datetime.utcfromtimestamp(peer.last_heartbeat).isoformat() + "Z"
-                        if peer.last_heartbeat
-                        else None
-                    ),
-                    "current_state_hash": None,
-                }
-            )
-        cluster_size = 1 + len(peer_dicts)  # self + peers
-        quorum_size = max(0, cluster_size - 1)
-        consistent = len(hashes) <= 1
-        return {
-            "ready_for_policy_change": bool(all_healthy and consistent),
-            "cluster_size": cluster_size,
-            "peers": peer_dicts,
-            "quorum_size": quorum_size,
-            "current_compliance_state_consistent": consistent,
-            # No global in-flight counter today — surface conservative 0s.
-            # When v5.0.0 adds the active-request tracker these flip to real numbers.
-            "active_streams_cluster_wide": 0,
-            "active_requests_cluster_wide": 0,
-            "oldest_active_request_started_at": None,
-            "cluster_enabled": bool(getattr(settings, "cluster_enabled", False)),
-        }
-    except Exception as exc:
-        # Fail-closed for safety: tell the UI we're NOT ready.
-        return {
-            "ready_for_policy_change": False,
-            "cluster_size": 1,
-            "peers": [],
-            "quorum_size": 0,
-            "current_compliance_state_consistent": False,
-            "active_streams_cluster_wide": 0,
-            "active_requests_cluster_wide": 0,
-            "oldest_active_request_started_at": None,
-            "error": str(exc),
-        }
+async def cluster_compliance_ready(request: Request, _: AdminUser = Depends(require_admin)):
+    """Report available evidence for the administrator preflight."""
+    # Older tabs cannot render null counters and keep stale data on HTTP
+    # errors. A null JSON response clears the previous badge safely. These
+    # browser hints negotiate the representation only, never authorization.
+    headers = request.headers
+    browser = headers.get("sec-fetch-dest") == "empty" or (
+        headers.get("referer", "").partition("?")[0].rstrip("/").endswith("/admin/compliance")
+    )
+    if (
+        browser
+        and request.query_params.get("view") != "dashboard-v2"
+        and "application/json" not in headers.get("accept", "").lower()
+    ):
+        return None
+    return cluster_readiness()
 
 
 # ── Audit query (JSON + CSV) ─────────────────────────────────────────

@@ -12,6 +12,7 @@ import types
 from unittest.mock import patch
 
 import pytest
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # Stub litellm before any app import (mirrors test_v5_router_compliance_pre_filter.py).
@@ -142,11 +143,42 @@ async def test_debug_echo_no_match_when_ua_clean():
 # ── /api/admin/cluster/compliance-ready ──────────────────────────────
 
 
+def preflight_request(query=b"", headers=()):
+    return Request({"type": "http", "headers": list(headers), "query_string": query})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers,query,legacy",
+    [
+        ([(b"sec-fetch-dest", b"empty")], b"", True),
+        (
+            [(b"referer", b"https://example.invalid/llm-proxy2/admin/compliance?filter=all")],
+            b"",
+            True,
+        ),
+        ([(b"sec-fetch-dest", b"empty")], b"view=dashboard-v2", False),
+        ([(b"sec-fetch-dest", b"empty"), (b"accept", b"application/json")], b"", False),
+        ([(b"accept", b"*/*")], b"", False),
+        ([], b"view=dashboard-v2", False),
+    ],
+)
+async def test_preflight_clears_old_dashboard_only(headers, query, legacy):
+    request = preflight_request(query, headers)
+    result = await cluster_compliance_ready(request, _=types.SimpleNamespace(role="admin"))
+    if legacy:
+        assert result is None
+    else:
+        assert result["active_requests_cluster_wide"] is None
+        assert result["active_streams_cluster_wide"] is None
+        assert result["policy_verification"] in {"standalone", "unverified"}
+
+
 @pytest.mark.asyncio
 async def test_cluster_compliance_ready_shape():
     fake_admin = types.SimpleNamespace(user_id="u", username="admin", role="admin")
     with patch("app.cluster.manager.peers", {}):
-        result = await cluster_compliance_ready(_=fake_admin)
+        result = await cluster_compliance_ready(preflight_request(), _=fake_admin)
     assert "ready_for_policy_change" in result
     assert "cluster_size" in result
     assert "peers" in result
@@ -307,3 +339,59 @@ async def test_me_compliance_returns_effective_blocklist(monkeypatch, disclaimer
     assert result["allowed_paths"] == ["/v1/chat/completions"]
     assert result["recent_451_count_24h"] == 1
     assert result["compliance_disclaimer_url"] == disclaimer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "enabled, health, standalone",
+    [
+        (False, None, True),
+        (False, "healthy", False),
+        (True, None, False),
+        (True, "healthy", False),
+        (True, "unreachable", False),
+    ],
+)
+async def test_readiness_requires_evidence(enabled, health, standalone, monkeypatch):
+    from app.cluster.manager import PeerNode
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "cluster_enabled", enabled)
+    peers = {}
+    if health:
+        peers["peer"] = PeerNode(
+            id="peer", name="fixture", url="http://127.0.0.1:3010", status=health, last_heartbeat=1
+        )
+    with patch("app.cluster.manager.peers", peers):
+        result = await cluster_compliance_ready(
+            preflight_request(), _=types.SimpleNamespace(role="admin")
+        )
+    assert result["policy_verification"] == ("standalone" if standalone else "unverified")
+    assert result["ready_for_policy_change"] is standalone
+    assert result["current_compliance_state_consistent"] is (True if standalone else None)
+    assert result["active_streams_cluster_wide"] is None
+    assert result["active_requests_cluster_wide"] is None
+    assert result["oldest_active_request_started_at"] is None
+    if health:
+        peer = result["peers"][0]
+        assert peer["status"] == health
+        assert peer["healthy"] is (health == "healthy")
+        assert peer["last_heartbeat_at"] == "1970-01-01T00:00:01Z"
+        assert peer["last_sync_at"] is None
+        assert "url" not in peer
+
+
+@pytest.mark.asyncio
+async def test_readiness_failure_uses_a_fixed_diagnostic():
+    class Unavailable(dict):
+        def values(self):
+            raise RuntimeError("synthetic exception detail")
+
+    with patch("app.cluster.manager.peers", Unavailable()):
+        result = await cluster_compliance_ready(
+            preflight_request(), _=types.SimpleNamespace(role="admin")
+        )
+    assert result["ready_for_policy_change"] is False
+    assert result["error"] == "readiness_unavailable"
+    assert "synthetic exception detail" not in str(result)
+    assert result["active_requests_cluster_wide"] is None
