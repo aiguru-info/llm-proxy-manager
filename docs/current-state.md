@@ -12,6 +12,10 @@ outstanding. After a cancelled or expired load, the gateway can admit new
 requests when a fresh probe confirms only the requested model is resident.
 See the [accelerator design](5.23-local-accelerator-orchestration-backpressure-design.md).
 
+Linux operators testing a dedicated local Ollama process can select one
+AMDGPU card for read-only VRAM telemetry. The new setting defaults to unset.
+No physical AMD hardware has been qualified by the automated tests.
+
 # Gateway 5.22.81 candidate
 
 A temporary SQLite lock during API key verification returns a retryable

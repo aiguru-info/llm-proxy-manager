@@ -1,6 +1,6 @@
 """Read-only local accelerator telemetry.
 
-Collects VRAM (NVML, then nvidia-smi), host RAM, and Ollama ``GET /api/ps``.
+Collects VRAM (NVML, nvidia-smi or a selected Linux AMD card), host RAM, and Ollama ``GET /api/ps``.
 Every source is fail-soft: a missing binary, a refused connection, or an
 import error degrades the snapshot and is recorded on ``degraded`` — the
 caller never sees an exception.
@@ -23,6 +23,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -43,7 +44,7 @@ class GpuSnapshot:
     vram_total_mb: int | None = None
     vram_used_mb: int | None = None
     vram_free_mb: int | None = None
-    source: str = "none"  # nvml | nvidia-smi | configured | none
+    source: str = "none"  # nvml | nvidia-smi | amdgpu | configured | none
 
 
 @dataclass
@@ -209,7 +210,47 @@ def _probe_nvidia_smi() -> list[GpuSnapshot]:
     return out
 
 
+_DRM_ROOT = Path("/sys/class/drm")
+
+
+def _probe_amd_card(card: int) -> GpuSnapshot | None:
+    """Use the selected Linux card only for a colocated Ollama server."""
+    if sys.platform != "linux":
+        return None
+    try:
+        endpoint = urlsplit(_ollama_url())
+        if endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {
+            "127.0.0.1",
+            "::1",
+            "localhost",
+        }:
+            return None
+        device = _DRM_ROOT / f"card{card}" / "device"
+        if (device / "vendor").read_text(encoding="ascii").strip() != "0x1002":
+            return None
+        total = int((device / "mem_info_vram_total").read_text(encoding="ascii"))
+        used = int((device / "mem_info_vram_used").read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return None
+    if total <= 0 or not 0 <= used <= total:
+        return None
+    return GpuSnapshot(
+        accelerator_id="local-gpu-0",
+        name=f"AMD card{card}",
+        vram_total_mb=_bytes_to_mb(total),
+        vram_used_mb=_bytes_to_mb(used),
+        # Subtract before rounding so admission never gains a fractional MiB.
+        vram_free_mb=_bytes_to_mb(total - used),
+        source="amdgpu",
+    )
+
+
 def _probe_gpus() -> tuple[list[GpuSnapshot], list[str]]:
+    if settings.local_accel_amd_card is not None:
+        gpu = _probe_amd_card(settings.local_accel_amd_card)
+        # Selecting another device or falling back to a configured total
+        # could admit a cold load against the wrong pool of memory.
+        return ([gpu], []) if gpu else ([], ["vram_unavailable"])
     degraded: list[str] = []
     gpus = _probe_nvml()
     if gpus:
@@ -388,7 +429,7 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
     """Return a cached (or freshly collected) host snapshot.
 
     When ``LOCAL_ACCEL_ENABLED`` is false, returns an empty disabled
-    snapshot and does not touch NVML, nvidia-smi, or Ollama.
+    snapshot and does not read GPU telemetry or contact Ollama.
     """
     global _CACHE
     if not bool(getattr(settings, "local_accel_enabled", False)):
