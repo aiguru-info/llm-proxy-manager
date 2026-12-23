@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.4 (unreleased)
+
+- Return 503 for an unavailable metrics dashboard. Distinguish page and
+  monitoring responses in cache headers and prevent storage of scrape data.
+
 ### v5.23.3 (unreleased)
 
 - Count each API key verification once against the stricter of the named

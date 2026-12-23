@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Metrics page and monitoring
+
+The dashboard and Prometheus share the metrics route. HTML requests require
+the dashboard bundle. If it is missing, the handler returns 503. Other
+requests use the exporter. Both representations vary by Accept. Monitoring
+responses are private and cannot be stored by compliant caches. Content
+negotiation selects a representation. The ingress must restrict access to
+monitoring and the application port must stay private.
+
 ## API key rate limits
 
 Tier and key RPM settings share one per-key sliding window. The gateway

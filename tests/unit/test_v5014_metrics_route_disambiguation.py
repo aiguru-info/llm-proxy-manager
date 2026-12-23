@@ -76,6 +76,7 @@ async def test_metrics_browser_accept_serves_spa(tmp_path, monkeypatch):
         }
     )
     resp = await appmain.metrics(req)
+    assert resp.headers["vary"] == "Accept"
     assert isinstance(resp, FileResponse), (
         f"Browser Accept did not get SPA shell — got {type(resp).__name__}; "
         "operators typing /llm-proxy2/metrics will see Prometheus text."
@@ -128,3 +129,53 @@ async def test_metrics_no_accept_header_defaults_to_prometheus():
         f"No-Accept request fell through to SPA instead of Prometheus "
         f"(got {ctype!r}). Bare wget/httpie scrapers would break."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", ["directory", "index"])
+async def test_missing_dashboard_returns_unavailable(tmp_path, monkeypatch, missing):
+    from unittest.mock import AsyncMock
+
+    from fastapi import Request
+
+    from app import main as appmain
+
+    static_dir = tmp_path / "dist"
+    if missing == "index":
+        static_dir.mkdir()
+    monkeypatch.setattr(appmain, "_static_dir", str(static_dir))
+    exporter = AsyncMock()
+    monkeypatch.setattr(appmain, "metrics_response", exporter)
+
+    request = Request({"type": "http", "headers": [(b"accept", b"text/html,*/*;q=0.8")]})
+    response = await appmain.metrics(request)
+
+    exporter.assert_not_awaited()
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "accept" in response.headers["vary"].lower()
+    assert response.body == b'{"detail":"Dashboard unavailable"}'
+
+
+@pytest.mark.asyncio
+async def test_scrape_headers_preserve_other_variants(tmp_path, monkeypatch):
+    from fastapi import Request
+    from fastapi.responses import PlainTextResponse
+
+    from app import main as appmain
+
+    async def scrape():
+        return PlainTextResponse("fixture", headers={"Vary": "Accept-Encoding"})
+
+    monkeypatch.setattr(appmain, "_static_dir", str(tmp_path))
+    monkeypatch.setattr(appmain, "metrics_response", scrape)
+    request = Request({"type": "http", "headers": [(b"accept", b"text/plain")]})
+    response = await appmain.metrics(request)
+
+    assert response.status_code == 200
+    assert response.body == b"fixture"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert {name.strip().lower() for name in response.headers["vary"].split(",")} == {
+        "accept",
+        "accept-encoding",
+    }
