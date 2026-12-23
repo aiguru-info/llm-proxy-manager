@@ -1847,6 +1847,73 @@ class TestPolicyHistory:
         expect(page.get_by_text("No policy changes recorded yet.")).to_have_count(0)
 
 
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Personal policy checks need the disposable dashboard",
+)
+class TestPersonalPolicy:
+    def sign_in_user(self, page, admin_session):
+        import secrets
+        from urllib.parse import urlsplit
+
+        assert urlsplit(BASE_URL).hostname in ("127.0.0.1", "localhost")
+        credentials = {
+            "username": "reader-" + uuid.uuid4().hex[:10],
+            "password": secrets.token_urlsafe(32),
+        }
+        response = admin_session.post(
+            f"{BASE_URL}/api/users", json={**credentials, "role": "user"}, timeout=9
+        )
+        assert response.status_code == 200
+        assert page.request.post(f"{BASE_URL}/api/auth/login", data=credentials).status == 200
+
+    def test_personal_policy_limits_ordinary_session(self, page, admin_session):
+        self.sign_in_user(page, admin_session)
+        route = f"{BASE_URL}/api/me/compliance"
+        denied = page.request.get(route)
+        assert denied.status == 403
+        assert denied.headers["cache-control"] == "private, no-store"
+        limited = page.request.get(route + "/summary")
+        assert limited.status == 200
+        assert limited.headers["cache-control"] == "private, no-store"
+        assert set(limited.json()) == {
+            "view",
+            "system_blocked_companies",
+            "compliance_disclaimer_url",
+            "policy_active_at",
+        }
+        page.goto(f"{BASE_URL}/compliance")
+        expect(page.get_by_text("System restrictions", exact=True)).to_be_visible()
+        expect(page.get_by_text("Last policy change", exact=True)).to_have_count(0)
+        expect(page.get_by_text("Operator view", exact=False)).to_have_count(0)
+        expect(page.get_by_text("451 Unavailable For Legal Reasons", exact=True)).to_have_count(0)
+
+    def test_personal_policy_handles_unexpected_summary(self, page, admin_session):
+        self.sign_in_user(page, admin_session)
+        page.route(
+            re.compile(r"/api/me/compliance(?:/summary)?$"),
+            lambda route: route.fulfill(
+                json={
+                    "view": "system",
+                    "system_blocked_companies": [],
+                    "effective_blocked_companies": [],
+                    "fleet_recent_451_count_24h": 1,
+                    "fleet_recent_substitutions_24h": 2,
+                    "last_policy_change": {
+                        "changed_at": "2026-01-01T00:00:00Z",
+                        "scope": "per_key",
+                        "reason": "Internal fixture",
+                    },
+                    "keys_with_per_key_policy": 3,
+                    "viewer_username": "fixture",
+                }
+            ),
+        )
+        page.goto(f"{BASE_URL}/compliance")
+        expect(page.get_by_text("Compliance summary unavailable.", exact=True)).to_be_visible()
+        expect(page.get_by_text("Internal fixture", exact=True)).to_have_count(0)
+
+
 # ── F2 coverage: BUG-033 — Keyboard accessibility ─────────────────────────────
 
 

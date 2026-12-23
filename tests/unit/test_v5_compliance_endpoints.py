@@ -506,3 +506,142 @@ async def test_readiness_failure_uses_a_fixed_diagnostic():
     assert result["error"] == "readiness_unavailable"
     assert "synthetic exception detail" not in str(result)
     assert result["active_requests_cluster_wide"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scope,target,day",
+    [
+        ("per_provider", "mine", None),
+        ("per_key", "other", None),
+        ("system", None, 1),
+        ("api_key", "mine", 1),
+        ("per_key", "mine", 1),
+    ],
+)
+async def test_personal_policy_only_returns_relevant_time(scope, target, day):
+    from datetime import datetime
+
+    from app.auth.keys import generate_api_key
+    from app.models.db import CompliancePolicyChange
+
+    sessions = await _fresh_db()
+    raw, digest = generate_api_key()
+    invalidate_blocklist_cache(None)
+    try:
+        async with sessions() as db:
+            db.add(ApiKey(id="mine", name="Training", key_hash=digest, key_prefix=raw[:8]))
+            for n, (kind, identifier) in enumerate(
+                [(scope, target), ("per_provider", "mine"), ("per_key", "other")], 1
+            ):
+                db.add(
+                    CompliancePolicyChange(
+                        policy_change_id=f"edit-{n}",
+                        scope=kind,
+                        target_id=identifier,
+                        changed_at=datetime(2026, 1, n),
+                        changed_by_user_id="operator",
+                        before_state="{}",
+                        after_state=(
+                            '{"compliance_system_blocked_companies":[]}'
+                            if kind == "system"
+                            else '{"blocked_companies":null}'
+                        ),
+                        reason="Internal fixture",
+                        applied_to_peers="[]",
+                        cluster_sync_status="local_only",
+                    )
+                )
+            await db.commit()
+            result = await me_compliance(types.SimpleNamespace(headers={"x-api-key": raw}), db=db)
+            assert result["view"] == "per_key"
+            assert result["api_key_id"] == "mine"
+            assert result["last_policy_change"] == (
+                {"changed_at": "2026-01-01T00:00:00Z"} if day else None
+            )
+            assert "fleet_recent_451_count_24h" not in result
+    finally:
+        invalidate_blocklist_cache(None)
+        await sessions.kw["bind"].dispose()
+
+
+@pytest.mark.asyncio
+async def test_personal_policy_requires_admin_before_querying_history():
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    db = AsyncMock()
+    user = types.SimpleNamespace(role="user", username="viewer")
+    with patch("app.auth.admin.require_any_user", return_value=user):
+        with pytest.raises(HTTPException) as exc:
+            await me_compliance(types.SimpleNamespace(headers={}), db=db)
+    assert exc.value.status_code == 403
+    db.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_personal_policy_orders_delayed_changes_and_ignores_unrelated_actions():
+    import json
+    from datetime import datetime
+
+    from app.api.compliance import admin_compliance_policy_changes
+    from app.auth.keys import generate_api_key
+    from app.cluster.sync_handlers import _apply_compliance_policy_changes
+
+    sessions = await _fresh_db()
+    raw, digest = generate_api_key()
+    admin = types.SimpleNamespace(role="admin", username="operator")
+
+    def change(day, scope, target, payload):
+        return {
+            "policy_change_id": f"change-{day}",
+            "scope": scope,
+            "target_id": target,
+            "changed_at": datetime(2026, 1, day).isoformat(),
+            "before_state": "{}",
+            "after_state": json.dumps(payload),
+            "reason": "Fixture",
+            "applied_to_peers": "[]",
+            "cluster_sync_status": "local_only",
+        }
+
+    async def personal_time(db):
+        result = await me_compliance(types.SimpleNamespace(headers={"x-api-key": raw}), db=db)
+        return result["last_policy_change"]
+
+    invalidate_blocklist_cache(None)
+    try:
+        async with sessions() as db:
+            db.add(ApiKey(id="mine", name="Training", key_hash=digest, key_prefix=raw[:8]))
+            await db.commit()
+            edits = [
+                change(4, "api_key", "mine", {"mcp_tools_allow": None}),
+                change(3, "per_key", "mine", {"allowed_paths": None}),
+                change(2, "system", None, {"compliance_system_blocked_companies": []}),
+            ]
+            assert await _apply_compliance_policy_changes(db, edits) == 3
+            assert await _apply_compliance_policy_changes(db, edits) == 0
+            filtered = await admin_compliance_policy_changes(
+                api_key_id="mine", limit=1, db=db, _=admin
+            )
+            assert filtered["changes"][0]["policy_change_id"] == "change-4"
+            with patch("app.auth.admin.require_any_user", return_value=admin):
+                overview = await me_compliance(types.SimpleNamespace(headers={}), db=db)
+            assert overview["last_policy_change"]["changed_at"] == "2026-01-04T00:00:00Z"
+            assert await personal_time(db) == {"changed_at": "2026-01-04T00:00:00Z"}
+            other = [
+                change(5, "system", None, {"activity_log_rows_in_window": 0}),
+                change(6, "system", None, {"activity_logging": False}),
+                change(7, "per_key", "mine", {"mcp_suggestion": {"suggested_tool": "example"}}),
+                change(8, "system", None, {"nested": {"compliance_system_blocked_companies": []}}),
+                change(9, "per_key", "mine", ["blocked_companies"]),
+            ]
+            assert await _apply_compliance_policy_changes(db, other) == 5
+            assert await personal_time(db) == {"changed_at": "2026-01-04T00:00:00Z"}
+            removal = change(10, "system", None, {"compliance_custom_companies": []})
+            assert await _apply_compliance_policy_changes(db, [removal]) == 1
+            assert await personal_time(db) == {"changed_at": "2026-01-10T00:00:00Z"}
+    finally:
+        invalidate_blocklist_cache(None)
+        await sessions.kw["bind"].dispose()

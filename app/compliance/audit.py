@@ -118,6 +118,50 @@ def policy_history_order():
     return stamp.desc(), CompliancePolicyChange.id.desc()
 
 
+_SYSTEM_POLICY_FIELDS = {"compliance_system_blocked_companies", "compliance_custom_companies"}
+_KEY_POLICY_FIELDS = {
+    "allowed_companies",
+    "allowed_models",
+    "allowed_paths",
+    "blocked_companies",
+    "blocked_models",
+    "mcp_tools_allow",
+    "mcp_tools_deny",
+    "mcp_schema_token_budget",
+}
+
+
+async def last_key_policy_at(db, key_id: str) -> datetime | None:
+    """Find the latest relevant change, including a policy being cleared.
+
+    System scope also covers maintenance. Key scope includes unapplied
+    suggestions. Check top-level policy fields and skip unknown records.
+    Read in batches so a long history does not have to fit in memory.
+    """
+    change = CompliancePolicyChange
+    rows = await db.stream(
+        select(change.changed_at, change.scope, change.after_state)
+        .where(
+            (change.scope == "system")
+            | (change.scope.in_(("per_key", "api_key")) & (change.target_id == key_id))
+        )
+        .order_by(*policy_history_order())
+        .execution_options(yield_per=32)
+    )
+    try:
+        async for changed_at, scope, state in rows:
+            try:
+                fields = json.loads(state)
+            except (ValueError, TypeError, RecursionError):
+                continue
+            relevant = _SYSTEM_POLICY_FIELDS if scope == "system" else _KEY_POLICY_FIELDS
+            if isinstance(fields, dict) and not relevant.isdisjoint(fields):
+                return changed_at
+        return None
+    finally:
+        await rows.close()
+
+
 async def emit_policy_change(
     db,
     *,
@@ -230,6 +274,7 @@ __all__ = [
     "emit_event",
     "emit_policy_change",
     "policy_history_order",
+    "last_key_policy_at",
     "compute_daily_integrity_hash",
     "purge_expired_events",
 ]

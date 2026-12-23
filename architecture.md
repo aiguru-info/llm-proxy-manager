@@ -946,9 +946,14 @@ app/compliance/
 ### Public admin/user endpoints
 
 - `GET /api/me/compliance` — per-key transparency (effective blocklist, allowed_paths,
-  24h substitution + 451 counts, last policy change).
+  24h substitution and 451 counts, last key or system edit time). The
+  key path takes precedence over a dashboard cookie. Only an administrator
+  session without a key can read aggregate counts and full edit details.
+- `GET /api/me/compliance/summary` returns system restrictions and
+  disclaimer metadata to signed-in users without querying edit history,
+  key records or usage totals.
 - `GET /api/admin/cluster/compliance-ready` — preflight before flipping a policy
-  (per-peer health + state-consistency).
+  (peer health and unverified policy status when clustered).
 - `GET /api/admin/compliance-events` — JSON or 11-column CSV stream (audit team).
 - `GET /api/admin/compliance-policy-changes` — recent policy edits.
 - `GET /api/admin/compliance-audit-worker` — daily worker snapshot + last 30 chain rows.
