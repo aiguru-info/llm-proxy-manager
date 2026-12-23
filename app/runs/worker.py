@@ -222,6 +222,103 @@ async def cancel_once(db: AsyncSession, run: Run, *, from_worker: bool = False) 
     return claimed
 
 
+class ToolResultDenied(Exception):
+    """The credential no longer authorizes a pending tool reply."""
+
+
+async def submit_tool_result(
+    db: AsyncSession,
+    run: Run,
+    *,
+    raw_key: str | None,
+    tool_use_id: str,
+    output_text: str,
+    is_error: bool,
+    exec_ms: int | None,
+) -> Run | None:
+    """Claim the pending tool once, then commit the message and event together."""
+    from sqlalchemy import func, update
+
+    from app.auth.keys import stream_key_active
+    from app.runs import event_bus
+
+    if run.owner_node_id != (settings.cluster_node_id or "local"):
+        return None
+    scope = (
+        Run.id == run.id,
+        Run.api_key_id == run.api_key_id,
+        Run.owner_node_id == run.owner_node_id,
+    )
+    # Acquire the write lock before allocating either sequence number. A
+    # retry must not consume a later step that reused the same tool ID.
+    claimed = await db.scalar(
+        update(Run)
+        .where(
+            *scope,
+            Run.status == RunStatus.REQUIRES_TOOL.value,
+            Run.current_tool_use_id == tool_use_id,
+            Run.updated_at == run.updated_at,
+        )
+        .values(current_tool_use_id=None, current_tool_name=None, current_tool_input=None)
+        .returning(Run)
+        .execution_options(populate_existing=True, synchronize_session=False)
+    )
+    if claimed is None:
+        return await db.scalar(
+            select(Run)
+            .where(*scope, Run.status == RunStatus.CANCELLED.value)
+            .execution_options(populate_existing=True)
+        )
+
+    rid = claimed.id
+    if not await stream_key_active(db, claimed.api_key_id, raw_key, f"/v1/runs/{rid}/tool_result"):
+        await db.rollback()
+        raise ToolResultDenied
+
+    now = _now()
+    transition = advance(_ctx_from_row(claimed), EventKind.TOOL_RESULT, now)
+    claimed.status = transition.status.value
+    claimed.updated_at = now
+    if transition.status is RunStatus.EXPIRED:
+        claimed.completed_at = now
+        kind = "expired"
+        payload = {
+            "deadline_ts": claimed.deadline_ts,
+            "total_ms": int((now - claimed.created_at) * 1000),
+        }
+    else:
+        last = await db.scalar(select(func.max(RunMessage.seq)).where(RunMessage.run_id == rid))
+        block = {
+            "type": "tool_result",
+            "tool_use_id": tool_use_id,
+            "content": output_text,
+            "is_error": is_error,
+        }
+        db.add(
+            RunMessage(
+                run_id=rid,
+                seq=(last or 0) + 1,
+                role="user",
+                content=[block],
+                tokens=0,
+                created_at=now,
+            )
+        )
+        claimed.tool_calls = (claimed.tool_calls or 0) + 1
+        kind = "tool_use_received"
+        payload = {"tool_use_id": tool_use_id, "exec_ms": exec_ms}
+
+    last = await db.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == rid))
+    seq = (last or 0) + 1
+    db.add(RunEvent(run_id=rid, seq=seq, kind=kind, payload=payload, ts=now))
+    await db.commit()
+    event_bus.publish(rid, seq=seq, kind=kind, payload=payload, ts=now)
+    wake(rid)
+    if not transition.status.terminal:
+        spawn(rid)
+    return claimed
+
+
 async def _load_messages(db: AsyncSession, run_id: str) -> list[dict]:
     res = await db.execute(
         select(RunMessage).where(RunMessage.run_id == run_id).order_by(RunMessage.seq.asc())

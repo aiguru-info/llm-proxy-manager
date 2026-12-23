@@ -225,6 +225,16 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run tool replies
+
+The owner claims the pending step with a conditional update before
+allocating message and event sequence numbers. A reply is scoped to the
+Run, key, owner, update time and pending tool. A changed credential or
+path permission rolls back the claim. The worker receives the wakeup
+and listeners receive the event after commit. If the deadline has passed
+at that point in the transaction, the gateway records expiration without
+saving the output or starting another worker.
+
 ## Run cancellation
 
 The owner process uses a conditional update scoped to the Run, API key

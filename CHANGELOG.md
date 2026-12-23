@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.47 (unreleased)
+
+- A pending Run tool now accepts one reply. Concurrent retries return
+  a conflict. Late replies preserve cancellation and ownership changes.
+  An expired job discards the output and closes its event stream.
+
 ### v5.23.46 (unreleased)
 
 - Administrators can opt in to aggregate model load, unload and queue

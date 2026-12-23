@@ -1,3 +1,13 @@
+# Run tool replies (5.23.47 candidate)
+
+If a tool reply times out, check the Run on its current owner before
+retrying. The matching pending step accepts one reply. A changed step or
+owner returns 409. A cancelled job returns 410. An expired job returns
+its expired state and discards the output. The gateway rechecks the
+credential and the reply path before committing. No schema change is
+required. Earlier gateways can still resume a cancelled job on a late
+reply.
+
 # Local accelerator durations (5.23.46 candidate)
 
 The administrator metrics endpoint has a separate timing switch for

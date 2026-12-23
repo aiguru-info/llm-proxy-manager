@@ -69,7 +69,7 @@ async def job(monkeypatch):
     call = AsyncMock(return_value=answer)
     monkeypatch.setattr(retry.litellm, "acompletion", call)
     try:
-        yield SimpleNamespace(rid=rid, key=key_id, call=call, answer=answer)
+        yield SimpleNamespace(rid=rid, key=key_id, call=call, answer=answer, raw=raw)
     finally:
         async with AsyncSessionLocal() as db:
             for model in (RunEvent, RunMessage):
@@ -349,3 +349,159 @@ async def test_failed_cancel_does_not_end_a_live_stream(job, monkeypatch):
         assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == job.rid))
     assert await status(job) == "running"
     assert event_bus.get(job.rid) is None
+
+
+@pytest.fixture
+async def pending(job, monkeypatch):
+    from app.runs import event_bus
+
+    await change(
+        update(Run)
+        .where(Run.id == job.rid)
+        .values(
+            status="requires_tool",
+            current_tool_use_id="pending",
+            current_tool_name="example",
+            current_tool_input={"ok": True},
+        )
+    )
+    job.wakes = []
+    job.starts = []
+    monkeypatch.setattr(worker, "wake", job.wakes.append)
+    monkeypatch.setattr(worker, "spawn", job.starts.append)
+    monkeypatch.setattr(event_bus, "_CHANNELS", {})
+    yield job
+
+
+async def send_result(db, run, job):
+    return await worker.submit_tool_result(
+        db,
+        run,
+        raw_key=job.raw,
+        tool_use_id="pending",
+        output_text="reply",
+        is_error=True,
+        exec_ms=25,
+    )
+
+
+async def test_one_result_per_pending_tool(pending):
+    from app.runs import event_bus
+
+    rid = pending.rid
+    ready = asyncio.Barrier(4)
+
+    async def caller():
+        async with AsyncSessionLocal() as db:
+            run = await db.get(Run, rid)
+            await ready.wait()
+            return await send_result(db, run, pending)
+
+    channel = event_bus.get_or_create(rid)
+    listener = await channel.subscribe()
+    try:
+        replies = await asyncio.wait_for(asyncio.gather(*(caller() for _ in range(4))), 10)
+        assert replies.count(None) == 3
+        accepted = next(r for r in replies if r is not None)
+        assert accepted.status == "running" and accepted.tool_calls == 1
+        assert accepted.current_tool_use_id is accepted.current_tool_name is None
+        assert accepted.current_tool_input is None
+        assert pending.wakes == pending.starts == [rid]
+        live = listener.get_nowait()
+        assert listener.empty() and not channel.closed
+        async with AsyncSessionLocal() as db:
+            event = (await db.scalars(select(RunEvent).where(RunEvent.run_id == rid))).one()
+            assert (event.kind, event.seq) == (live.kind, live.seq) == ("tool_use_received", 1)
+            assert event.payload == live.payload == {"tool_use_id": "pending", "exec_ms": 25}
+            query = select(RunMessage).where(RunMessage.run_id == rid, RunMessage.seq > 1)
+            message = (await db.scalars(query)).one()
+            assert (message.seq, message.role) == (2, "user")
+            assert message.content == [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "pending",
+                    "content": "reply",
+                    "is_error": True,
+                }
+            ]
+    finally:
+        channel.unsubscribe(listener)
+
+
+@pytest.mark.parametrize(
+    "change_to",
+    [
+        {"status": "cancelled"},
+        {"status": "completed"},
+        {"current_tool_use_id": "later"},
+        {"owner_node_id": "other"},
+        {"api_key_id": "different"},
+        {"updated_at": 11},
+    ],
+)
+async def test_result_cannot_replace_newer_state(pending, change_to):
+    async with AsyncSessionLocal() as db:
+        stale = await db.get(Run, pending.rid)
+        await change(update(Run).where(Run.id == pending.rid).values(**change_to))
+        result = await send_result(db, stale, pending)
+        if change_to.get("status") == "cancelled":
+            assert result.status == "cancelled"
+        else:
+            assert result is None
+    assert pending.wakes == pending.starts == []
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Run, pending.rid)
+        assert all(getattr(row, field) == value for field, value in change_to.items())
+        assert row.tool_calls == 0
+        assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == pending.rid))
+
+
+@pytest.mark.parametrize("reason", ["disabled", "deleted", "rotated", "path"])
+async def test_result_rechecks_key_in_write_transaction(pending, reason):
+    values = {
+        "disabled": {"enabled": False},
+        "deleted": {"deleted_at": datetime.now(UTC)},
+        "rotated": {"key_hash": generate_api_key()[1]},
+        "path": {"allowed_paths": ["/v1/runs"]},
+    }
+    async with AsyncSessionLocal() as db:
+        stale = await db.get(Run, pending.rid)
+        await change(update(ApiKey).where(ApiKey.id == pending.key).values(**values[reason]))
+        with pytest.raises(worker.ToolResultDenied):
+            await send_result(db, stale, pending)
+        row = await db.get(Run, pending.rid)
+        assert row.current_tool_use_id == "pending" and row.status == "requires_tool"
+        assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == pending.rid))
+    assert pending.wakes == pending.starts == []
+
+
+async def test_late_result_expires_without_recording_output_or_restarting(pending):
+    from app.runs import event_bus
+
+    rid = pending.rid
+    await change(update(Run).where(Run.id == rid).values(deadline_ts=time.time() - 1))
+    async with AsyncSessionLocal() as db:
+        row = await send_result(db, await db.get(Run, rid), pending)
+        assert row.status == "expired" and row.completed_at and row.tool_calls == 0
+        assert not await db.scalar(
+            select(RunMessage).where(RunMessage.run_id == rid, RunMessage.seq > 1)
+        )
+        event = (await db.scalars(select(RunEvent).where(RunEvent.run_id == rid))).one()
+        assert event.kind == "expired" and event_bus.get(rid).closed
+    assert pending.wakes == [rid] and pending.starts == []
+
+
+async def test_tool_write_failure_does_not_publish_or_resume(pending, monkeypatch):
+    from app.runs import event_bus
+
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Run, pending.rid)
+        monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("commit failed")))
+        with pytest.raises(RuntimeError, match="commit failed"):
+            await send_result(db, row, pending)
+        await db.rollback()
+        row = await db.get(Run, pending.rid)
+        assert row.current_tool_use_id == "pending" and row.tool_calls == 0
+        assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == pending.rid))
+    assert pending.wakes == pending.starts == []
+    assert event_bus.get(pending.rid) is None
