@@ -214,6 +214,7 @@ async def test_explicit_only_even_when_no_other_candidate(gateway, monkeypatch):
         ("messages", "stream"),
         ("messages", "stream_no_tools"),
         ("responses", "answer"),
+        ("responses", "stream"),
     ],
 )
 async def test_local_chat_wire(gateway, monkeypatch, endpoint, outcome):
@@ -244,7 +245,10 @@ async def test_local_chat_wire(gateway, monkeypatch, endpoint, outcome):
         if json.loads(request.content).get("stream"):
             if outcome == "empty_stream":
                 message["content"] = ""
-            reply.update(object="chat.completion.chunk", choices=[{"index": 0, "delta": message}])
+            reply.update(
+                object="chat.completion.chunk",
+                choices=[{"index": 0, "delta": message, "finish_reason": "stop"}],
+            )
             return httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
@@ -261,7 +265,12 @@ async def test_local_chat_wire(gateway, monkeypatch, endpoint, outcome):
     monkeypatch.setattr(httpx.AsyncClient, "_transport_for_url", lambda self, url: transport)
     monkeypatch.setattr(client, "_transport_for_url", lambda url: client._transport)
     if endpoint == "responses":
-        body = {"model": MODEL, "input": "Say OK", "max_output_tokens": 10}
+        body = {
+            "model": MODEL,
+            "input": "Say OK",
+            "max_output_tokens": 10,
+            "stream": outcome == "stream",
+        }
     else:
         body = {
             "model": MODEL,
@@ -292,7 +301,11 @@ async def test_local_chat_wire(gateway, monkeypatch, endpoint, outcome):
     assert response.status_code == 200, response.text
     assert response.headers["x-provider"] == local.name
     if outcome in ("stream", "stream_no_tools"):
-        terminal = "message_stop" if endpoint == "messages" else "[DONE]"
+        terminal = {
+            "messages": "message_stop",
+            "responses": "response.completed",
+            "chat/completions": "[DONE]",
+        }[endpoint]
         assert "OK" in response.text and terminal in response.text
     elif endpoint == "responses":
         assert response.json()["output"][0]["content"][0]["text"] == "OK"

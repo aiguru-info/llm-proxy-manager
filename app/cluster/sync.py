@@ -233,13 +233,16 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     # ownership changes via /v1/runs/<id>/adopt that endpoint handles
     # the spawn explicitly.
     from app.models.db import Run
+    from app.runs.local_accelerator import LOCAL_STEP, is_local_run
 
     for r_data in payload.get("runs", []):
         rid = r_data.get("id")
-        if not rid:
+        if not rid or r_data.get("current_step") == LOCAL_STEP:
             continue
         result = await db.execute(select(Run).where(Run.id == rid))
         existing = result.scalar_one_or_none()
+        if existing is not None and is_local_run(existing):
+            continue
         incoming_ts = float(r_data.get("updated_at") or 0)
         if existing is not None:
             if (existing.updated_at or 0) >= incoming_ts:

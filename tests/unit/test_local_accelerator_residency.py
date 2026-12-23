@@ -80,6 +80,8 @@ async def test_failed_eviction_never_starts_load():
             await manager.set_desired("large", client)
         assert len(commands) == 1
         assert manager.status(["small"], True)["state"] == "error"
+        manager.confirm_interrupted_load(["large"])
+        assert manager.transition == "error"
         assert not manager.lock.locked()
 
 

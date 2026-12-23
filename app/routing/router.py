@@ -43,6 +43,7 @@ from app.routing.lmrh import (
     build_capability_header,
     rank_candidates_with_scores,
 )
+from app.routing.local_egress import LocalEgress, local_egress
 
 logger = logging.getLogger(__name__)
 
@@ -412,6 +413,17 @@ async def select_provider(
     else:
         providers = [p for p in rows if p.enabled and not is_local_batch(p)]
 
+    restriction = local_egress.get()
+    if restriction:
+        providers = [p for p in providers if p.deleted_at is None and restriction.permits(p)]
+        if not providers:
+            if restriction is LocalEgress.SELF_HOSTED:
+                from app.compliance import ComplianceNoLocalProviderError
+
+                raise ComplianceNoLocalProviderError()
+            if restriction is LocalEgress.ACCELERATOR:
+                raise RuntimeError("No provider is bound to the requested local accelerator")
+            raise RuntimeError("No eligible provider for the requested local batch model")
     if not providers:
         raise RuntimeError("No providers configured")
 
@@ -1063,7 +1075,12 @@ async def select_provider(
     # key or task=reasoning hint, with cot_enabled) was computed for the
     # capability gate above. CoT-E engages only when the CHOSEN provider also
     # lacks native reasoning.
-    cot_engaged = needs_reasoning and not best_profile.native_reasoning and not local_matches
+    cot_engaged = (
+        needs_reasoning
+        and not best_profile.native_reasoning
+        and not local_matches
+        and not restriction
+    )
 
     # v3.0.36: when the family filter empty-fell-back, the chosen provider
     # is from a different family than the caller asked for. Substitute the

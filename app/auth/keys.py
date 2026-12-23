@@ -94,6 +94,22 @@ def generate_api_key() -> tuple[str, str]:
     return raw, _hash_key(raw)
 
 
+async def check_key_budget(db: AsyncSession, key: ApiKey) -> BudgetStatus:
+    # v3.0.0-r5+ (hub-team smoke bug #2): treat NEGATIVE caps as unlimited.
+    # ``spending_cap_usd=-1`` is the conventional sentinel for "no cap"; we
+    # were comparing arithmetically and rejecting the first request with
+    # "cap of $-1.0 reached" 429. v3.0.1: preserve zero as a hard block —
+    # ``spending_cap_usd=0`` means $0 budget which the existing test
+    # contract treats as immediately blocked.
+    if key.spending_cap_usd is not None and key.spending_cap_usd >= 0:
+        global_cost = (key.total_cost_usd or 0.0) + get_peer_total_cost(key.id)
+        if global_cost >= key.spending_cap_usd:
+            raise HTTPException(429, f"API key spending cap of ${key.spending_cap_usd:.4f} reached")
+
+    # Wave 1 #5 — tiered budget caps (hourly burst + daily soft/hard)
+    return await check_budget_pre_request(db, key)
+
+
 async def verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord:
     try:
         return await _verify_api_key(db, raw_key)
@@ -134,19 +150,7 @@ async def _verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord
     if not key:
         raise HTTPException(401, "Invalid or disabled API key")
 
-    # v3.0.0-r5+ (hub-team smoke bug #2): treat NEGATIVE caps as unlimited.
-    # ``spending_cap_usd=-1`` is the conventional sentinel for "no cap"; we
-    # were comparing arithmetically and rejecting the first request with
-    # "cap of $-1.0 reached" 429. v3.0.1: preserve zero as a hard block —
-    # ``spending_cap_usd=0`` means $0 budget which the existing test
-    # contract treats as immediately blocked.
-    if key.spending_cap_usd is not None and key.spending_cap_usd >= 0:
-        global_cost = (key.total_cost_usd or 0.0) + get_peer_total_cost(key.id)
-        if global_cost >= key.spending_cap_usd:
-            raise HTTPException(429, f"API key spending cap of ${key.spending_cap_usd:.4f} reached")
-
-    # Wave 1 #5 — tiered budget caps (hourly burst + daily soft/hard)
-    budget_status = await check_budget_pre_request(db, key)
+    budget_status = await check_key_budget(db, key)
 
     # Wave 6: named tier applies first, then a per-key rate_limit_rpm override
     # can tighten it further. Both checks run — most restrictive wins.

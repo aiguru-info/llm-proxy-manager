@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.providers.local_batch import is_local_batch
+from app.routing.local_egress import local_egress
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ async def build_hint_with_auto_task(llm_hint: str | None, messages_list: list[di
     hint = parse_hint(llm_hint)
     auto_task: str | None = None
 
-    if not settings.task_auto_detect_enabled:
+    if local_egress.get() or not settings.task_auto_detect_enabled:
         return hint, auto_task
     if hint is not None and hint.get("task"):
         return hint, auto_task
@@ -533,6 +534,9 @@ async def maybe_serve_from_cache(
     from app.cache.middleware import CacheDecision, decide_cacheable, maybe_check
 
     # An embedding lookup can send the local prompt to a second provider.
+    if local_egress.get():
+        resp_headers["X-Cache-Status"] = "bypass"
+        return CacheDecision(False, "local_egress"), None
     if is_local_batch(getattr(route, "provider", None)):
         resp_headers["X-Cache-Status"] = "bypass"
         return CacheDecision(False, "local_batch"), None
@@ -619,7 +623,7 @@ async def maybe_engage_cot(
 
     Mutates ``resp_headers`` only on engaged path.
     """
-    if not route.cot_engaged:
+    if local_egress.get() or not route.cot_engaged:
         return None
     if not stream:
         raise HTTPException(422, "CoT-E requires stream=true")

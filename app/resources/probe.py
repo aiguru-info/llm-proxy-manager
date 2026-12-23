@@ -357,11 +357,12 @@ async def _probe_ollama_ps(base_url: str) -> tuple[list[OllamaResident], list[st
     if not isinstance(data, dict) or not isinstance(data.get("models"), list):
         return [], ["ollama_invalid_snapshot"], False
     for m in data["models"]:
+        # Dropping a malformed row could make a shared backend look exclusive.
         if not isinstance(m, dict):
-            continue
-        name = str(m.get("name") or m.get("model") or "")
-        if not name:
-            continue
+            return [], ["ollama_invalid_snapshot"], False
+        name = m.get("name", m.get("model"))
+        if not isinstance(name, str) or not name.strip():
+            return [], ["ollama_invalid_snapshot"], False
         size = m.get("size")
         size_vram = m.get("size_vram")
         models.append(
@@ -423,6 +424,10 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
         snap.ollama_ok = False
         snap.degraded.append("residency_changed")
         return snap
+    if snap.ollama_ok:
+        from app.resources.residency import residency
+
+        residency.confirm_interrupted_load([model.name for model in snap.ollama_models])
     _CACHE = (now, snap)
     _publish_metrics(snap)
     return snap

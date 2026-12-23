@@ -12,6 +12,10 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 - Optional admission checks distinguish caller limits (429) from insufficient host capacity (503). Residency hints, dwell time and affinity protect active models.
 
+- Opted-in asynchronous requests can wait for local capacity in a bounded queue. Poll the returned Run on the accepting node. Local-only requests constrain secondary inference as well as the primary dispatch.
+
+- New requests can resume after an interrupted model load once Ollama confirms exclusive residency. Cancelled and expired requests stay closed. Messages with an empty tool list can queue as plain text.
+
 ### Gateway 5.22.81 (unreleased)
 
 - When SQLite is busy or locked during API key verification, the gateway
