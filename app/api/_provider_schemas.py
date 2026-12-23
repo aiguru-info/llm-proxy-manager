@@ -49,6 +49,8 @@ class ProviderCreate(ProviderFieldGuards, BaseModel):
     def _check_local_batch(self):
         if not isinstance(self.extra_config.get("local_batch", False), bool):
             raise ValueError("local_batch must be a boolean")
+        if self.extra_config.get("local_batch_single_slot") and not is_local_batch(self):
+            raise ValueError("local_batch_single_slot requires a local batch provider")
         if is_local_batch(self):
             validate_local_batch(self)
             if is_auto_model(self.default_model) or is_logical_alias(self.default_model):

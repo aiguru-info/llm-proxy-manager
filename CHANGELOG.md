@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.7 (unreleased)
+
+- Add an optional single-request limit for local batch providers. Overlapping
+  requests receive a retry time before they reach a busy backend.
+
 ### v5.23.6 (unreleased)
 
 - Enforce each named tier's concurrent request limit per API key and gateway

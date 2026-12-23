@@ -21,6 +21,8 @@ def validate_local_batch(provider) -> None:
         raise ValueError("Local batch requires a model name and no upstream key")
     if (provider.timeout_sec or 0) < 600:
         raise ValueError("Local batch requires a timeout of at least 600 seconds")
+    if not isinstance(provider.extra_config.get("local_batch_single_slot", False), bool):
+        raise ValueError("local_batch_single_slot must be a boolean")
     context = provider.extra_config.get("context_length")
     if type(context) is not int or context <= 0:
         raise ValueError("Local batch requires a positive context_length")
