@@ -2,6 +2,13 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.41 (unreleased)
+
+- Save local system and API key policy edits together with their audit
+  records. Report peer delivery as unverified and keep automatic sync.
+- Show the affected key, fields, operator and delivery status in the
+  administrator history. Filter by key before limiting the results.
+
 ### v5.23.40 (unreleased)
 
 - Show unavailable activity counts in the administrator preflight.

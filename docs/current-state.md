@@ -1,3 +1,19 @@
+# Local policy transactions (5.23.41 candidate)
+
+A failed audit insertion rolls back the setting or key edit, including
+creation of a restricted key. A multi-setting save commits all audit
+rows together. Verify a change on each gateway before relying on it.
+A clustered audit entry says `unverified` at write time. A standalone
+entry says `local_only`. Earlier rows remain unchanged. If a client loses
+the response after a commit, check the saved record before retrying.
+
+The administrator history reports evidence at edit time. The key filter
+covers company and tool policies. An older peer can ignore the filter,
+so the dashboard hides unrelated rows in older responses. To see older
+changes beyond the returned page, use the updated API. History sorts by
+recorded time, then local insertion order for ties. A synchronized whole
+second and its local representation count as the same instant.
+
 # Policy preflight (5.23.40 candidate)
 
 The administrator preflight reports observed peer heartbeats. It cannot

@@ -45,6 +45,7 @@ from app.compliance import (
 from app.compliance import (
     emit_event as emit_event,
 )
+from app.compliance.audit import policy_history_order
 from app.compliance.policy import get_custom_companies
 from app.compliance.readiness import cluster_readiness
 from app.config import settings
@@ -273,13 +274,19 @@ def _policy_change_to_dict(row: CompliancePolicyChange) -> dict:
 @router.get("/api/admin/compliance-policy-changes")
 async def admin_compliance_policy_changes(
     limit: int = 100,
+    api_key_id: str | None = None,
     db: AsyncSession = Depends(get_db),
     _: AdminUser = Depends(require_admin),
 ):
     limit = max(1, min(int(limit or 100), 1000))
-    rs = await db.execute(
-        select(CompliancePolicyChange).order_by(CompliancePolicyChange.id.desc()).limit(limit)
-    )
+    query = select(CompliancePolicyChange)
+    if api_key_id is not None:
+        # Company policies and tool policies use different key scopes.
+        query = query.where(
+            CompliancePolicyChange.scope.in_(("per_key", "api_key")),
+            CompliancePolicyChange.target_id == api_key_id,
+        )
+    rs = await db.execute(query.order_by(*policy_history_order()).limit(limit))
     return {"changes": [_policy_change_to_dict(r) for r in rs.scalars().all()]}
 
 

@@ -7,8 +7,7 @@ Three functions:
   memory filter, path-not-allowed, grandfathered-in-flight).
 - ``emit_policy_change`` — writes one ``CompliancePolicyChange`` row.
   Called from settings_api.py + apikeys.py when an admin edits compliance
-  policy. Records the cluster fan-out outcome (which peers acked, which
-  were pending at quorum).
+  policy. Stages the record in the same transaction as the policy edit.
 - ``compute_daily_integrity_hash`` — writes one ``ComplianceAuditChain``
   row for a closed day. The hash chains forward (sha256 of prior day's
   hash + sorted event content). Run by the daily worker.
@@ -23,12 +22,12 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func as func
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, select
 
+from app.config import settings
 from app.models.db import (
     ComplianceAuditChain,
     ComplianceEvent,
@@ -111,6 +110,14 @@ async def emit_event(
     return row
 
 
+def policy_history_order():
+    """Order equal instants by insertion, regardless of their SQLite representation."""
+    # Whole-second defaults omit .000000, while peer imports include it.
+    # Keep nonzero fractions intact, including sub-millisecond differences.
+    stamp = func.replace(cast(CompliancePolicyChange.changed_at, String), ".000000", "")
+    return stamp.desc(), CompliancePolicyChange.id.desc()
+
+
 async def emit_policy_change(
     db,
     *,
@@ -120,38 +127,28 @@ async def emit_policy_change(
     after: dict[str, Any],
     reason: str,
     changed_by_user_id: str | None,
-    applied_to_peers: list[dict[str, Any]],
-    pending_peers: list[dict[str, Any]],
-    commit: bool = False,
 ) -> str:
-    """Write one compliance_policy_changes row.
+    """Stage the audit row. The caller commits it together with the edit.
 
-    Returns the generated ``policy_change_id`` so callers can include it
-    in their response.
-
-    ``reason`` is required (decision 6). The handler that invokes this
-    must have already validated that the operator supplied a non-empty
-    reason.
+    The normal sync runs after the local commit. At this point we have
+    no evidence that a receiver has applied any of the changed fields.
     """
     pcid = generate_policy_change_id()
-    status = "fully-acked" if not pending_peers else f"quorum-reached-{len(pending_peers)}-pending"
     row = CompliancePolicyChange(
         policy_change_id=pcid,
+        changed_at=datetime.now(UTC).replace(tzinfo=None),
         changed_by_user_id=changed_by_user_id,
         scope=scope,
         target_id=target_id,
         before_state=json.dumps(before, default=str),
         after_state=json.dumps(after, default=str),
         reason=reason,
-        applied_to_peers=json.dumps(applied_to_peers, default=str),
-        pending_peers=json.dumps(pending_peers, default=str) if pending_peers else None,
-        cluster_sync_status=status,
+        applied_to_peers="[]",
+        pending_peers=None,
+        cluster_sync_status="unverified" if settings.cluster_enabled else "local_only",
     )
     db.add(row)
-    if commit:
-        await db.commit()
-    else:
-        await db.flush()
+    await db.flush()
     return pcid
 
 
@@ -232,6 +229,7 @@ __all__ = [
     "generate_policy_change_id",
     "emit_event",
     "emit_policy_change",
+    "policy_history_order",
     "compute_daily_integrity_hash",
     "purge_expired_events",
 ]

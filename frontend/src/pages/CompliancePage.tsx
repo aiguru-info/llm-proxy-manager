@@ -14,7 +14,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import { useAuth } from '@/context/AuthContext'
 import { formatTimeForUser } from '@/utils/time'
 import { KNOWN_COMPANIES } from '@/types'
-import type { ComplianceEventType } from '@/types'
+import type { ComplianceEventType, CompliancePolicyChange } from '@/types'
 
 const EVENT_TYPES: { id: ComplianceEventType; label: string; variant: 'warning' | 'danger' | 'info' | 'muted' }[] = [
   { id: 'model_substitution',       label: 'model_substitution',       variant: 'warning' },
@@ -28,6 +28,50 @@ const EVENT_TYPES: { id: ComplianceEventType; label: string; variant: 'warning' 
 function truncate(s: string | null | undefined, n: number): string {
   if (!s) return '—'
   return s.length > n ? s.slice(0, n) + '…' : s
+}
+
+function recordedDelivery(change: CompliancePolicyChange): string {
+  switch (change.cluster_sync_status) {
+    case 'local-only':
+    case 'local_only':
+      return 'Local record only'
+    case 'unverified':
+      return 'Peer delivery unverified'
+    default:
+      // Earlier acknowledgments did not establish remote application.
+      return 'No verification recorded'
+  }
+}
+
+const POLICY_LABELS: Record<string, string> = {
+  blocked_companies: 'Blocked companies',
+  allowed_companies: 'Allowed companies',
+  blocked_models: 'Blocked models',
+  allowed_models: 'Allowed models',
+  allowed_paths: 'Allowed paths',
+  compliance_system_blocked_companies: 'Blocked companies',
+  compliance_custom_companies: 'Custom companies',
+  mcp_tools_allow: 'Allowed tools',
+  mcp_tools_deny: 'Denied tools',
+  mcp_schema_token_budget: 'Tool schema token budget',
+  activity_logging: 'Activity logging',
+  activity_log_rows_in_window: 'Activity log retention',
+  purge_intent: 'Audit retention',
+  enabled: 'Enabled',
+  deleted_at: 'Retirement',
+}
+
+function isKeyChange(change: CompliancePolicyChange): boolean {
+  return change.scope === 'per_key' || change.scope === 'api_key'
+}
+
+function changedFields(change: CompliancePolicyChange): string {
+  const before = change.before_state ?? {}
+  const after = change.after_state ?? {}
+  const labels = Object.entries(POLICY_LABELS)
+    .filter(([field]) => JSON.stringify(before[field]) !== JSON.stringify(after[field]))
+    .map(([, label]) => label)
+  return labels.join(', ') || 'Other policy fields'
 }
 
 export function CompliancePage() {
@@ -55,10 +99,17 @@ export function CompliancePage() {
     queryFn: () => complianceApi.events(filters),
   })
 
-  const { data: policyChanges } = useQuery({
+  const { data: policyChanges, isFetching: historyLoading, isError: historyFailed } = useQuery({
     queryKey: ['compliance-policy-changes', apiKeyId],
     queryFn: () => complianceApi.policyChanges(apiKeyId || null, 50),
+    retry: false,
+    staleTime: 0,
   })
+
+  // An older gateway returns every scope even when the key filter is set.
+  const visibleChanges = Array.isArray(policyChanges?.changes)
+    ? policyChanges.changes.filter(change => !apiKeyId || (isKeyChange(change) && change.target_id === apiKeyId))
+    : []
 
   const {
     data: readiness, isFetching: readinessLoading, isError: readinessFailed, refetch: refetchReadiness,
@@ -82,6 +133,13 @@ export function CompliancePage() {
     if (!id) return '—'
     const k = keys?.find(x => x.id === id)
     return k ? (k.name || k.key_prefix) : id.slice(0, 8) + '…'
+  }
+
+  function policyTarget(change: CompliancePolicyChange): string {
+    if (isKeyChange(change)) return keyName(change.target_id)
+    if (change.scope === 'system') return 'System'
+    if (change.scope === 'per_provider') return 'Provider'
+    return 'Other'
   }
 
   return (
@@ -345,35 +403,41 @@ export function CompliancePage() {
       <Card>
         <CardHeader><CardTitle>Recent policy changes</CardTitle></CardHeader>
         <CardContent>
-          {!policyChanges || policyChanges.changes.length === 0 ? (
-            <p className="text-sm text-gray-400">No policy changes recorded yet.</p>
+          {historyLoading ? (
+            <div className="flex justify-center py-4"><Spinner /></div>
+          ) : historyFailed || !Array.isArray(policyChanges?.changes) ? (
+            <p role="alert" className="text-sm text-gray-600 dark:text-gray-300">Could not load policy changes.</p>
+          ) : visibleChanges.length === 0 ? (
+            <p className="text-sm text-gray-600 dark:text-gray-300">
+              {apiKeyId ? 'No recent changes found for this key.' : 'No policy changes recorded yet.'}
+            </p>
           ) : (
-            <table className="w-full text-xs">
-              <thead className="text-left text-gray-400 uppercase tracking-wide">
-                <tr>
-                  <th className="py-1">When</th>
-                  <th className="py-1">API key</th>
-                  <th className="py-1">Field</th>
-                  <th className="py-1">By</th>
-                  <th className="py-1">Reason</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                {policyChanges.changes.map(c => (
-                  <tr key={c.id}>
-                    <td className="py-1.5 text-gray-600 dark:text-gray-400 whitespace-nowrap pr-3">
-                      {formatTimeForUser(c.changed_at, user)}
-                    </td>
-                    <td className="py-1.5 text-gray-700 dark:text-gray-300 pr-3">{keyName(c.api_key_id)}</td>
-                    <td className="py-1.5 font-mono text-gray-700 dark:text-gray-300 pr-3">{c.field}</td>
-                    <td className="py-1.5 text-gray-600 dark:text-gray-400 pr-3">{c.changed_by ?? 'unknown'}</td>
-                    <td className="py-1.5 text-gray-700 dark:text-gray-300 whitespace-pre-wrap">
-                      {c.reason ?? '—'}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="text-left text-gray-600 dark:text-gray-400 uppercase tracking-wide">
+                  <tr>
+                    <th className="py-1">When</th>
+                    <th className="py-1">Applies to</th>
+                    <th className="py-1">Changed fields</th>
+                    <th className="py-1">Delivery at edit time</th>
+                    <th className="py-1">User ID</th>
+                    <th className="py-1">Reason</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-700 text-gray-700 dark:text-gray-300">
+                  {visibleChanges.map(change => (
+                    <tr key={change.policy_change_id}>
+                      <td className="py-1.5 whitespace-nowrap pr-3">{formatTimeForUser(change.changed_at, user)}</td>
+                      <td className="py-1.5 pr-3">{policyTarget(change)}</td>
+                      <td className="py-1.5 pr-3">{changedFields(change)}</td>
+                      <td className="py-1.5 pr-3">{recordedDelivery(change)}</td>
+                      <td className="py-1.5 font-mono break-all pr-3">{change.changed_by_user_id ?? 'Unknown'}</td>
+                      <td className="py-1.5 whitespace-pre-wrap break-words">{change.reason ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>

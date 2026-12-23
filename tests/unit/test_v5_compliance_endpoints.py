@@ -140,6 +140,117 @@ async def test_debug_echo_no_match_when_ua_clean():
     assert result["matched_client_product"] is None
 
 
+# ── /api/admin/compliance-policy-changes ─────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key_id,limit,expected",
+    [
+        (None, 100, [5, 4, 3, 2, 1]),
+        ("one", 100, [2, 1]),
+        ("one", 1, [2]),
+        ("two", 100, [4]),
+        ("missing", 100, []),
+    ],
+)
+async def test_policy_history_filters_key_scopes_before_limit(key_id, limit, expected):
+    from app.api.compliance import admin_compliance_policy_changes
+    from app.models.db import CompliancePolicyChange
+
+    sessions = await _fresh_db()
+    try:
+        async with sessions() as db:
+            for n, (scope, target) in enumerate(
+                [
+                    ("per_key", "one"),
+                    ("api_key", "one"),
+                    ("system", None),
+                    ("per_key", "two"),
+                    ("per_provider", "one"),
+                ],
+                1,
+            ):
+                db.add(
+                    CompliancePolicyChange(
+                        policy_change_id=f"edit-{n}",
+                        scope=scope,
+                        target_id=target,
+                        before_state="{}",
+                        after_state="{}",
+                        reason="fixture",
+                        applied_to_peers="[]",
+                        cluster_sync_status="local_only",
+                    )
+                )
+            await db.commit()
+            result = await admin_compliance_policy_changes(
+                api_key_id=key_id, limit=limit, db=db, _=types.SimpleNamespace(role="admin")
+            )
+            assert [r["policy_change_id"] for r in result["changes"]] == [
+                f"edit-{i}" for i in expected
+            ]
+    finally:
+        await sessions.kw["bind"].dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("peer_first", [True, False])
+async def test_history_orders_equal_local_and_peer_timestamps_by_insertion(peer_first):
+    from sqlalchemy import text
+
+    from app.api.compliance import admin_compliance_policy_changes
+    from app.cluster.sync_handlers import _apply_compliance_policy_changes
+
+    def record(name, timestamp):
+        return dict(
+            policy_change_id=name,
+            changed_at=timestamp,
+            scope="per_key",
+            target_id="one",
+            before_state="{}",
+            after_state="{}",
+            reason="fixture",
+            applied_to_peers="[]",
+            cluster_sync_status="unverified",
+        )
+
+    sessions = await _fresh_db()
+    try:
+        async with sessions() as db:
+            # SQLite CURRENT_TIMESTAMP omits the fraction. SQLAlchemy adds it on sync.
+            peer = record("peer", "2026-01-02T01:02:03")
+            if peer_first:
+                await _apply_compliance_policy_changes(db, [peer])
+            await db.execute(
+                text(
+                    "INSERT INTO compliance_policy_changes "
+                    "(policy_change_id,changed_at,scope,target_id,before_state,after_state,"
+                    "reason,applied_to_peers,cluster_sync_status) VALUES "
+                    "(:policy_change_id,:changed_at,:scope,:target_id,:before_state,:after_state,"
+                    ":reason,:applied_to_peers,:cluster_sync_status)"
+                ),
+                record("local", "2026-01-02 01:02:03"),
+            )
+            await db.commit()
+            if not peer_first:
+                await _apply_compliance_policy_changes(db, [peer])
+            await _apply_compliance_policy_changes(
+                db,
+                [
+                    record("newer", "2026-01-02T01:02:03.000001"),
+                    record("delayed", "2026-01-02T01:02:02.999999"),
+                ],
+            )
+            result = await admin_compliance_policy_changes(
+                limit=3, api_key_id="one", db=db, _=types.SimpleNamespace(role="admin")
+            )
+            tied = ["local", "peer"] if peer_first else ["peer", "local"]
+            assert [r["policy_change_id"] for r in result["changes"]] == ["newer", *tied]
+    finally:
+        await sessions.kw["bind"].dispose()
+
+
 # ── /api/admin/cluster/compliance-ready ──────────────────────────────
 
 
