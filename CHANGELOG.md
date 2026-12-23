@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.49 (unreleased)
+
+- Run progress, recovery and local queue events reach listeners only
+  after commit. A rejected completion leaves the channel open for the
+  actual outcome. Timeout and failover events keep their original order.
+
 ### v5.23.48 (unreleased)
 
 - A Run worker checks the current step again before writing a transition.

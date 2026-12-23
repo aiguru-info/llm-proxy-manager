@@ -143,8 +143,11 @@ def _publish(event: RunEvent) -> None:
     )
 
 
-async def _emit(db: AsyncSession, run_id: str, kind: str, payload: dict) -> None:
-    _publish(await _stage_event(db, run_id, kind, payload))
+async def _commit_events(db: AsyncSession, *events: RunEvent) -> None:
+    """Broadcast the same batch that is now available for replay."""
+    await db.commit()
+    for event in events:
+        _publish(event)
 
 
 def _ctx_from_row(r: Run) -> RunCtx:
@@ -199,8 +202,7 @@ async def _claim_transition(db: AsyncSession, run: Run, transition) -> None:
 async def _commit_transition(db: AsyncSession, run: Run, kind: str, payload: dict) -> None:
     """Send the complete committed state without holding a database write lock."""
     event = await _stage_event(db, run.id, kind, payload)
-    await db.commit()
-    _publish(event)
+    await _commit_events(db, event)
     await _replicate_transition(run, terminal=RunStatus(run.status).terminal)
 
 
@@ -477,7 +479,7 @@ async def _call_model_once(
 
         # Emit model_call_start
         body_estimate_bytes = len(json.dumps({"messages": messages, "model": route.litellm_model}))
-        await _emit(
+        event = await _stage_event(
             db,
             run.id,
             "model_call_start",
@@ -489,7 +491,7 @@ async def _call_model_once(
                 "tokens_in_estimate": body_estimate_bytes // 4,  # rough char→token
             },
         )
-        await db.commit()  # flush event so SSE consumers see it before the call
+        await _commit_events(db, event)  # flush event so SSE consumers see it before the call
 
         from app.routing.aliases import effective_timeout_sec
 
@@ -541,7 +543,7 @@ async def _call_model_once(
             raise
         except (TimeoutError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.PoolTimeout) as e:
             latency = time.monotonic() - t0
-            await _emit(
+            timeout = await _stage_event(
                 db,
                 run.id,
                 "model_call_end",
@@ -556,7 +558,7 @@ async def _call_model_once(
                     "bytes_out": 0,
                 },
             )
-            await _emit(
+            event = await _stage_event(
                 db,
                 run.id,
                 "provider_failed",
@@ -566,14 +568,14 @@ async def _call_model_once(
                     "will_retry": True,
                 },
             )
-            await db.commit()
+            await _commit_events(db, timeout, event)
             excluded_provider_ids.add(route.provider.id)
             seed = route.provider.id
             last_exc = e
             continue
         except Exception as e:
             latency = time.monotonic() - t0
-            await _emit(
+            event = await _stage_event(
                 db,
                 run.id,
                 "model_call_end",
@@ -588,10 +590,10 @@ async def _call_model_once(
                     "bytes_out": 0,
                 },
             )
-            await db.commit()
+            await _commit_events(db, event)
             if is_billing_error(str(e)):
                 raise BillingHardStop(str(e)) from e
-            await _emit(
+            event = await _stage_event(
                 db,
                 run.id,
                 "provider_failed",
@@ -601,7 +603,7 @@ async def _call_model_once(
                     "will_retry": True,
                 },
             )
-            await db.commit()
+            await _commit_events(db, event)
             excluded_provider_ids.add(route.provider.id)
             seed = route.provider.id
             last_exc = e
@@ -620,7 +622,7 @@ async def _call_model_once(
             bytes_out = len(json.dumps(resp_dict)) if resp_dict else 0
         except Exception:
             bytes_out = 0
-        await _emit(
+        event = await _stage_event(
             db,
             run.id,
             "model_call_end",
@@ -637,7 +639,7 @@ async def _call_model_once(
         run.tokens_in = (run.tokens_in or 0) + in_tok
         run.tokens_out = (run.tokens_out or 0) + out_tok
         run.last_provider_id = route.provider.id
-        await db.commit()
+        await _commit_events(db, event)
         return resp, route.provider.id, route.litellm_model, latency
 
     if last_exc is not None:
@@ -795,8 +797,8 @@ async def _maybe_compact_run(db, run, run_id, messages):
         new_messages=compaction["new_messages"],
     )
     run.context_summarized_at_turn = run.model_calls or 0
-    await _emit(db, run.id, "context_compacted", compaction["event"])
-    await db.commit()
+    event = await _stage_event(db, run.id, "context_compacted", compaction["event"])
+    await _commit_events(db, event)
     # Reload after compaction so next call sees compacted message list
     return await _load_messages(db, run_id), True
 
@@ -809,8 +811,8 @@ async def _wait_for_rate_limit_slot(run):
 
         async def _emit_rl(payload):
             async with AsyncSessionLocal() as _rl_db:
-                await _emit(_rl_db, run.id, "rate_limited", payload)
-                await _rl_db.commit()
+                event = await _stage_event(_rl_db, run.id, "rate_limited", payload)
+                await _commit_events(_rl_db, event)
 
         await _rl.acquire(run.id, emit_callback=_emit_rl)
     except Exception as e:
@@ -1085,8 +1087,9 @@ async def recover_orphans() -> int:
             )
         )
         runs = [row for row in res if _active_worker(row.id) is None]
+        events = []
         for r in runs:
-            await _emit(
+            event = await _stage_event(
                 db,
                 r.id,
                 "run_recovered",
@@ -1100,7 +1103,8 @@ async def recover_orphans() -> int:
                     "downtime_ms": int((_now() - (r.updated_at or _now())) * 1000),
                 },
             )
-        await db.commit()
+            events.append(event)
+        await _commit_events(db, *events)
 
     for r in runs:
         spawn(r.id)
