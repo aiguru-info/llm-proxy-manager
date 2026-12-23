@@ -1,5 +1,6 @@
 """Request-scoped destination constraints shared by primary and secondary routing."""
 
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from enum import Enum
 
@@ -8,6 +9,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.models.db import Provider
 from app.providers.local_batch import is_local_batch
+from app.providers.local_transport import bind_direct_client, local_transport_ready
 from app.providers.ollama_endpoint import ollama_endpoint
 from app.resources.batch_capacity import batch_request
 from app.routing.aliases import (
@@ -29,7 +31,7 @@ class LocalEgress(Enum):
         base = (provider.base_url or "").rstrip("/")
         if provider.provider_type == "ollama" and settings.local_accel_enabled:
             base = ollama_endpoint(provider).rstrip("/")
-        if not base:
+        if not base or not local_transport_ready(provider, required=True):
             return False
         if self is LocalEgress.BATCH:
             return is_local_batch(provider)
@@ -77,11 +79,31 @@ async def resolve_local_egress(db, model, alias, hint):
     return None
 
 
+_clients: ContextVar[AsyncExitStack | None] = ContextVar("local_clients", default=None)
+
+
+def bind_request_client(model: str, kwargs: dict) -> str | None:
+    stack = _clients.get()
+    managed = (
+        settings.local_accel_enabled
+        and model.startswith("ollama/")
+        and kwargs.get("api_base") == settings.local_accel_ollama_url.rstrip("/")
+    )
+    if stack is not None and (managed or local_egress.get() is not None):
+        bind_direct_client(model, kwargs, stack)
+        if model.startswith("ollama/"):
+            return kwargs["api_base"]
+    return None
+
+
 async def local_egress_scope():
     """Scope secondary selection and callbacks through the final streaming byte."""
-    token = local_egress.set(None)
-    try:
-        with batch_request():
-            yield
-    finally:
-        local_egress.reset(token)
+    async with AsyncExitStack() as stack:
+        token = local_egress.set(None)
+        clients = _clients.set(stack)
+        try:
+            with batch_request():
+                yield
+        finally:
+            _clients.reset(clients)
+            local_egress.reset(token)

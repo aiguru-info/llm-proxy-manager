@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.config import settings
+from app.providers.local_transport import direct_local_url
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +402,8 @@ def _probe_ram() -> tuple[int | None, int | None, int | None, int | None, list[s
 
 
 async def _probe_ollama_ps(base_url: str) -> tuple[list[OllamaResident], list[str], bool]:
+    if not direct_local_url(base_url):
+        return [], ["ollama_proxy_not_excluded"], False
     url = base_url.rstrip("/") + "/api/ps"
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:

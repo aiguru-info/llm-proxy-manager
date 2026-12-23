@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from app.config import settings
+from app.providers.local_transport import direct_local_url
 from app.resources.probe import reset_probe_cache
 
 
@@ -126,6 +127,8 @@ async def set_local_residency(model: str | None) -> dict:
         raise PermissionError("Local residency control is disabled")
     from app.resources.admission import local_requests_in_flight
 
+    if not direct_local_url(settings.local_accel_ollama_url):
+        raise ResidencyError("Local model control requires a direct connection. Check NO_PROXY.")
     if local_requests_in_flight():
         raise ResidencyBusy("Active local inference must drain before changing residency")
     async with httpx.AsyncClient(

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.db import ModelCapability, Provider, ProviderMetric
 from app.providers.local_batch import is_local_batch
+from app.providers.local_transport import local_transport_ready
 from app.resources.admission import admit_route
 from app.resources.errors import resource_unavailable
 from app.resources.routing import describe_accelerators
@@ -442,6 +443,8 @@ async def select_provider(
             if restriction is LocalEgress.ACCELERATOR:
                 raise RuntimeError("No provider is bound to the requested local accelerator")
             raise RuntimeError("No eligible provider for the requested local batch model")
+    elif local_matches or settings.local_accel_enabled:
+        providers = [p for p in providers if local_transport_ready(p)]
     if not providers:
         raise RuntimeError("No providers configured")
 

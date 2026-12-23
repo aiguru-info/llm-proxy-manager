@@ -44,6 +44,7 @@ from app.models.database import AsyncSessionLocal
 from app.models.db import Provider, ProviderMetric
 from app.monitoring.helpers import record_outcome
 from app.providers.local_batch import is_local_batch
+from app.providers.local_transport import local_transport_ready, probe_completion
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +244,8 @@ _probing: set[str] = set()
 
 def _probe_allowed(provider: Provider) -> bool:
     if not provider.enabled or provider.deleted_at or is_local_batch(provider):
+        return False
+    if not local_transport_ready(provider):
         return False
     if not _probe_interval_sec() or _backoff_skip(provider.id):
         return False
@@ -592,7 +595,9 @@ async def _probe_one(provider: Provider) -> None:
 
         try:
             resp = await asyncio.wait_for(
-                litellm.acompletion(
+                probe_completion(
+                    litellm.acompletion,
+                    provider,
                     model=litellm_model,
                     messages=[{"role": "user", "content": prompt}],
                     **kwargs,

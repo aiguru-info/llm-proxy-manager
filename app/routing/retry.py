@@ -126,11 +126,16 @@ async def acompletion_with_retry(
 
         messages = normalize_messages_for_bridge(messages)
 
+    from app.providers.local_transport import restrict_metadata
+    from app.routing.local_egress import bind_request_client
+
+    native_base = bind_request_client(model, kwargs)
     deprecation_retry_done = False
     current_model = model
     for attempt in range(max_retries + 1):
         try:
-            return await litellm.acompletion(model=current_model, messages=messages, **kwargs)
+            with restrict_metadata(native_base):
+                return await litellm.acompletion(model=current_model, messages=messages, **kwargs)
         except NotFoundError as exc:
             # v3.0.14: catch model-deprecation 404s and auto-bump if the
             # registry knows the replacement. One retry per call — if the
