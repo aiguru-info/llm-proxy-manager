@@ -1,3 +1,13 @@
+# Local admission metrics (5.23.19 candidate)
+
+Collection defaults off. An operator who needs counts on a gateway
+already running local admission can enable
+`LOCAL_ACCEL_ADMISSION_METRICS_ENABLED` in restricted runtime settings.
+Read `GET /api/local/accelerators/metrics` with a current administrator
+session. A disabled feed returns 404 to an administrator. Keep operator
+credentials out of scrape URLs and shared collector configuration.
+The general `/metrics` response gains no new series.
+
 # Model discovery (5.23.18 candidate)
 
 Both model listing modes respect provider ownership. With LMRH v2

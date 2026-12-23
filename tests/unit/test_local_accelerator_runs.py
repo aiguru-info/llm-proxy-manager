@@ -76,6 +76,7 @@ async def client(monkeypatch):
 
     @app.exception_handler(ResourceUnavailable)
     async def refuse(_, exc):
+        admission.record_refusal(exc)
         return exc.to_response()
 
     async with httpx.AsyncClient(
@@ -133,7 +134,14 @@ async def test_known_switch_delay_refuses_before_queue(client, monkeypatch, limi
 
 
 @pytest.mark.asyncio
-async def test_defer_then_poll_replay_bounded_and_no_peer(client, monkeypatch):
+@pytest.mark.parametrize("counting", [False, True])
+async def test_defer_then_poll_replay_bounded_and_no_peer(client, monkeypatch, counting):
+    from collections import Counter
+
+    from app.observability import local_admission
+
+    monkeypatch.setattr(settings, "local_accel_admission_metrics_enabled", counting)
+    monkeypatch.setattr(local_admission, "_counts", Counter())
     client, kid, provider = client
     loaded = asyncio.Event()
     started = asyncio.Event()
@@ -169,6 +177,8 @@ async def test_defer_then_poll_replay_bounded_and_no_peer(client, monkeypatch):
     )
     assert (await request(client, "first")).json()["run_id"] == rid
     assert infer.await_count == 1 and auth.await_count == 2
+    expected = {("queued", "wait"): 1, ("reject", "queue_full"): 1} if counting else {}
+    assert local_admission._counts == expected
     async with AsyncSessionLocal() as db:
         assert (await db.get(ApiKey, kid)).total_tokens == 5
         assert not (await db.scalars(select(RunMessage).where(RunMessage.run_id == rid))).all()

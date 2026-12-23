@@ -2,6 +2,13 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.19 (unreleased)
+
+- Add optional administrator metrics for local accelerator admission.
+  Count direct reservations, new queue entries and resource refusals
+  once per decision. Report the current queue depth separately.
+  The general monitoring feed stays unchanged.
+
 ### v5.23.18 (unreleased)
 
 - Limit model discovery to shared providers and the caller's own routes.
