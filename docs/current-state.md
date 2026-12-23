@@ -1,3 +1,11 @@
+# Run worker permissions (5.23.31 candidate)
+
+A background Run checks that its key still permits `/v1/runs` before
+dispatch. Recovery uses the same check. A missing, disabled or retired
+key cancels the job. Removing access to the path also cancels it. A
+request already sent upstream can finish there. The gateway checks
+again before accepting a late answer.
+
 # Concurrent accelerator checks (5.23.30 candidate)
 
 When accelerator monitoring is enabled, simultaneous readers in one

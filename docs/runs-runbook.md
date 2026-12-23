@@ -41,6 +41,19 @@ Both editable from the Settings page (group: "Run runtime") — change applies
 to all in-flight runs immediately; previously-limited buckets re-evaluate on
 the next acquire.
 
+## Background access
+
+A Run belongs to an API key record. Keep the key enabled and allow
+`/v1/runs` while the job is active. The worker checks this permission
+when it starts, when it wakes and before each model attempt, including
+summaries and retries. Missing or retired keys and loss of access lead
+to a `cancelled` event. Restoring permission does not restart a cancelled
+job. A worker on the previous owner stops after a transfer.
+
+Cancellation cannot recall a request the provider already received.
+Check for any completed tool actions or upstream charges before creating
+a replacement job.
+
 ## Recovery
 
 **On proxy restart:** the lifespan hook scans `runs WHERE owner_node_id =

@@ -125,6 +125,16 @@ that sets cache policy as headers go out, without reading the body.
 The public announcement has its own router. Unexpected integration
 failures use fixed diagnostic events and caller messages.
 
+## Run worker permissions
+
+The worker joins its node's Run to the owning API key. It reads the
+current key status and allowed paths without storing the caller's token
+or counting another request. A model attempt checks the Run status,
+deadline, owner and permission again after waiting. The retry helper
+accepts this check separately from provider arguments. Summarization
+uses the same check. A changed Run returns to the worker loop to read
+its current state. The previous node leaves a transferred Run alone.
+
 ## Run responses
 
 The local queue sets the same policy on its acceptance and replay

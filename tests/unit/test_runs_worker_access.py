@@ -1,0 +1,220 @@
+"""A Run must still have an owner and permission when background work resumes."""
+
+import asyncio
+import time
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import delete, select, update
+
+from app.auth.keys import generate_api_key
+from app.config import settings
+from app.models.database import AsyncSessionLocal, init_db
+from app.models.db import ApiKey, Run, RunEvent, RunMessage
+from app.routing import retry
+from app.runs import compaction, worker
+from app.runs.ids import new_run_id
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+async def job(monkeypatch):
+    await init_db()
+    key_id = str(uuid4())
+    node = str(uuid4())
+    monkeypatch.setattr(settings, "cluster_node_id", node)
+    monkeypatch.setattr("app.runs.replication.replicate", AsyncMock())
+    monkeypatch.setattr(
+        "app.monitoring.llm_emergency_stop.is_llm_stopped_session_less",
+        AsyncMock(return_value=False),
+    )
+    rid = new_run_id()
+    now = time.time()
+    raw, digest = generate_api_key()
+    async with AsyncSessionLocal() as db:
+        db.add(ApiKey(id=key_id, name="worker", key_hash=digest, key_prefix=raw[:8]))
+        db.add(
+            Run(
+                id=rid,
+                api_key_id=key_id,
+                owner_node_id=node,
+                status="running",
+                deadline_ts=now + 60,
+                max_turns=3,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        db.add(
+            RunMessage(run_id=rid, seq=1, role="user", content="fixture", tokens=1, created_at=now)
+        )
+        await db.commit()
+
+    provider = SimpleNamespace(
+        id="fixture",
+        name="fixture",
+        provider_type="openai",
+        timeout_sec=5,
+        api_key=None,
+        base_url=None,
+    )
+    route = SimpleNamespace(provider=provider, litellm_model="openai/fixture", litellm_kwargs={})
+    monkeypatch.setattr(worker, "select_provider", AsyncMock(return_value=route))
+    msg = SimpleNamespace(content="done", tool_calls=[])
+    answer = SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+    call = AsyncMock(return_value=answer)
+    monkeypatch.setattr(retry.litellm, "acompletion", call)
+    try:
+        yield SimpleNamespace(rid=rid, key=key_id, call=call, answer=answer)
+    finally:
+        async with AsyncSessionLocal() as db:
+            for model in (RunEvent, RunMessage):
+                await db.execute(delete(model).where(model.run_id == rid))
+            await db.execute(delete(Run).where(Run.id == rid))
+            await db.execute(delete(ApiKey).where(ApiKey.id == key_id))
+            await db.commit()
+
+
+async def change(query):
+    async with AsyncSessionLocal() as db:
+        await db.execute(query)
+        await db.commit()
+
+
+async def status(job):
+    async with AsyncSessionLocal() as db:
+        return (await db.get(Run, job.rid)).status
+
+
+async def revoke(job):
+    await change(update(ApiKey).where(ApiKey.id == job.key).values(enabled=False))
+
+
+@pytest.mark.parametrize("reason", ["disabled", "missing", "retired", "path", "invalid"])
+async def test_recovery_checks_current_permission_before_any_work(job, monkeypatch, reason):
+    if reason == "missing":
+        await change(delete(ApiKey).where(ApiKey.id == job.key))
+    else:
+        changes = {
+            "disabled": {"enabled": False},
+            "retired": {"deleted_at": datetime.now(UTC)},
+            "path": {"allowed_paths": ["/v1/models"]},
+            "invalid": {"allowed_paths": "/v1/runs"},
+        }
+        await change(update(ApiKey).where(ApiKey.id == job.key).values(**changes[reason]))
+    summary = AsyncMock(return_value=None)
+    monkeypatch.setattr(compaction, "maybe_compact", summary)
+    assert await worker.recover_orphans() == 1
+    await asyncio.wait_for(worker._TASKS[job.rid], 5)
+    assert await status(job) == "cancelled"
+    summary.assert_not_awaited()
+    job.call.assert_not_awaited()
+    assert await worker.recover_orphans() == 0
+    async with AsyncSessionLocal() as db:
+        events = (await db.scalars(select(RunEvent.kind).where(RunEvent.run_id == job.rid))).all()
+        assert events == ["run_recovered", "cancelled"]
+
+
+async def test_authorized_worker_uses_same_key_without_charging_a_request(job):
+    await change(update(ApiKey).where(ApiKey.id == job.key).values(allowed_paths=["/v1/runs"]))
+    await worker._drive(job.rid)
+    assert await status(job) == "completed"
+    assert "before_attempt" not in job.call.await_args.kwargs
+    job.call.assert_awaited_once()
+    async with AsyncSessionLocal() as db:
+        assert (await db.get(ApiKey, job.key)).total_requests == 0
+
+
+@pytest.mark.parametrize("changed", ["disabled", "cancelled", "transferred"])
+async def test_waiting_does_not_preserve_permission(job, monkeypatch, changed):
+    async def after_wait(run):
+        target = update(Run).where(Run.id == run.id)
+        if changed == "disabled":
+            await revoke(job)
+        elif changed == "transferred":
+            await change(target.values(owner_node_id="other"))
+        else:
+            await change(target.values(status="cancelled"))
+
+    monkeypatch.setattr(worker, "_wait_for_rate_limit_slot", after_wait)
+    await asyncio.wait_for(worker._drive(job.rid), 5)
+    job.call.assert_not_awaited()
+    assert await status(job) == ("running" if changed == "transferred" else "cancelled")
+
+
+async def test_revoke_while_choosing_summary_model_prevents_both_calls(job, monkeypatch):
+    async def choose(*args):
+        await revoke(job)
+        return "openai/fixture", None
+
+    monkeypatch.setattr(compaction, "should_compact", lambda *args: True)
+    monkeypatch.setattr(compaction, "_split_for_compaction", lambda messages: ([], messages, []))
+    monkeypatch.setattr(compaction, "_pick_compaction_model", choose)
+    await worker._drive(job.rid)
+    job.call.assert_not_awaited()
+    assert await status(job) == "cancelled"
+
+
+async def test_revocation_before_rate_limit_retry_stops_provider_and_fallback(job, monkeypatch):
+    async def first_attempt(**kwargs):
+        await revoke(job)
+        raise retry.RateLimitError(message="busy", model="fixture", llm_provider="openai")
+
+    monkeypatch.setattr(retry, "_backoff", lambda *_: 0)
+    job.call.side_effect = first_attempt
+    await worker._drive(job.rid)
+    job.call.assert_awaited_once()
+    assert await status(job) == "cancelled"
+
+
+async def test_late_answer_does_not_reopen_cancelled_run(job):
+    async def answer(**kwargs):
+        await change(update(Run).where(Run.id == job.rid).values(status="cancelled"))
+        return job.answer
+
+    job.call.side_effect = answer
+    await worker._drive(job.rid)
+    assert await status(job) == "cancelled"
+    async with AsyncSessionLocal() as db:
+        assistant = select(RunMessage).where(
+            RunMessage.run_id == job.rid, RunMessage.role == "assistant"
+        )
+        assert not (await db.scalars(assistant)).all()
+
+
+async def test_cancelled_job_stays_cancelled_after_late_provider_failure(job):
+    async def fail(**kwargs):
+        await change(update(Run).where(Run.id == job.rid).values(status="cancelled"))
+        raise TimeoutError
+
+    job.call.side_effect = fail
+    await worker._drive(job.rid)
+    job.call.assert_awaited_once()
+    assert await status(job) == "cancelled"
+
+
+async def test_disabled_key_does_not_leave_a_worker_waiting_for_tools(job):
+    await change(update(Run).where(Run.id == job.rid).values(status="requires_tool"))
+    await revoke(job)
+    await asyncio.wait_for(worker._drive(job.rid), 2)
+    assert await status(job) == "cancelled"
+    job.call.assert_not_awaited()
+
+
+async def test_revocation_on_failover_prevents_the_next_provider(job, monkeypatch):
+    async def first(**kwargs):
+        await revoke(job)
+        raise TimeoutError
+
+    route = worker.select_provider.return_value
+    other = SimpleNamespace(**vars(route))
+    other.provider = SimpleNamespace(**{**vars(route.provider), "id": "other"})
+    monkeypatch.setattr(worker, "select_provider", AsyncMock(side_effect=[route, route, other]))
+    job.call.side_effect = first
+    await worker._drive(job.rid)
+    job.call.assert_awaited_once()
+    assert await status(job) == "cancelled"

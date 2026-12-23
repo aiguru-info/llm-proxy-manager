@@ -178,7 +178,7 @@ async def test_malformed_response_missing_choices_index():
 
 
 @pytest.mark.asyncio
-async def test_100_concurrent_runs_no_deadlock(monkeypatch):
+async def test_100_concurrent_runs_no_deadlock(monkeypatch, run_owner_keys):
     """Spawn 100 _drive() loops concurrently; each completes within ~5s.
     Asserts: no event-bus memory blowup (ring bounded), no rate_limit
     contention across runs (per-run buckets), no deadline drift."""
@@ -216,7 +216,7 @@ async def test_100_concurrent_runs_no_deadlock(monkeypatch):
             db.add(
                 Run(
                     id=rid,
-                    api_key_id=f"k{i % 10}",
+                    api_key_id=run_owner_keys[i % 10],
                     owner_node_id="local",
                     status=RunStatus.QUEUED.value,
                     deadline_ts=now + 30,
