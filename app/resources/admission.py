@@ -209,6 +209,24 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
             if _in_flight[key_id]
             else resource_unavailable("accelerator_busy", "Local accelerator is at capacity.")
         )
+    # A long cold load must pass the switch policy before becoming a queued Run.
+    # Preserve existing capacity refusals when a slot or the backend is busy.
+    if settings.local_accel_hysteresis_enabled and isinstance(decision, Admit):
+        now = time.monotonic()
+        key = (key_id, slot.conversation or b"") if api_key_id else None
+        resident = snap.ollama_models[0].name if snap.ollama_models else None
+        swap_policy.observe(resident, now)
+        effort = hint.get("effort") if hint else None
+        allow_cold = bool(
+            dim and dim.value == "cold-ok" and effort and effort.required and effort.value == "high"
+        )
+        delay = swap_policy.delay(model, key, now, allow_cold=allow_cold)
+        if delay:
+            raise resource_unavailable(
+                "thrash_guard", "Local model switch deferred.", retry_after_sec=delay
+            )
+        swap_policy.remember(model, key, now)
+
     if slot.prefers_async and settings.local_accel_async_enabled and not req.requires_warm:
         eta_ms = sizes.cold_load_ms if sizes else None
         cold = all(model_tag(row.name) != model_tag(model) for row in snap.ollama_models)
@@ -232,21 +250,6 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
     if isinstance(decision, ResourceUnavailable):
         raise decision
 
-    if settings.local_accel_hysteresis_enabled:
-        now = time.monotonic()
-        key = (key_id, slot.conversation or b"") if api_key_id else None
-        resident = snap.ollama_models[0].name if snap.ollama_models else None
-        swap_policy.observe(resident, now)
-        effort = hint.get("effort") if hint else None
-        allow_cold = bool(
-            dim and dim.value == "cold-ok" and effort and effort.required and effort.value == "high"
-        )
-        delay = swap_policy.delay(model, key, now, allow_cold=allow_cold)
-        if delay:
-            raise resource_unavailable(
-                "thrash_guard", "Local model switch deferred.", retry_after_sec=delay
-            )
-        swap_policy.remember(model, key, now)
     _reserve(slot, key_id, model)
     if not any(model_tag(row.name) == slot.model for row in snap.ollama_models):
         slot.cold_load = True

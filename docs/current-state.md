@@ -1,3 +1,16 @@
+# Warm model requests (5.23.5 candidate)
+
+With local accelerator telemetry enabled, a request that requires a warm
+model can return `503 residency_not_warm` during routing. Honor the
+`Retry-After` header. A retry may still find the model cold because this
+request never starts a load. Unknown residency, incompatible routing hints
+and quotes keep the existing routing error.
+
+If a switch delay is already known when an otherwise eligible long load
+requests asynchronous service, the gateway returns `503 thrash_guard`
+with a retry time. This refusal creates no Run. A request waiting for
+capacity can still encounter a new restriction when the worker rechecks it.
+
 # Metrics dashboard availability (5.23.4 candidate)
 
 The dashboard route returns 503 if the page is missing. Check the frontend

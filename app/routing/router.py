@@ -19,6 +19,7 @@ from app.config import settings
 from app.models.db import ModelCapability, Provider, ProviderMetric
 from app.providers.local_batch import is_local_batch
 from app.resources.admission import admit_route
+from app.resources.errors import resource_unavailable
 from app.resources.routing import describe_accelerators
 from app.routing.capability_inference import infer_capability_profile
 from app.routing.circuit_breaker import is_available
@@ -350,6 +351,23 @@ async def _key_metered_allowed(db: AsyncSession, key_id: str) -> bool:
         logger.warning("metered_allowed lookup failed for key %s: %s", key_id, exc)
         return True
     return val is not False
+
+
+def _cold_model_matches_other_requirements(
+    profiles: list[CapabilityProfile], hint: LMRHHint | None
+) -> bool:
+    """Diagnose a failed ranking without selecting or admitting a cold model."""
+    if hint is None:
+        return False
+    other = [
+        dim
+        for dim in hint.dimensions
+        if not (dim.key == "residency" and dim.value == "warm" and dim.required)
+    ]
+    if len(other) == len(hint.dimensions):
+        return False
+    cold = [p for p in profiles if p.accelerator == "local" and p.residency == "cold"]
+    return bool(rank_candidates_with_scores(cold, LMRHHint(raw="", dimensions=other)))
 
 
 async def select_provider(
@@ -850,6 +868,12 @@ async def select_provider(
     # LMRH ranking (with scores so we can identify the top tier for P2C)
     ranked_scored = rank_candidates_with_scores(profiles, hint)
     if not ranked_scored:
+        if (
+            not dry_run
+            and settings.local_accel_enabled
+            and _cold_model_matches_other_requirements(profiles, hint)
+        ):
+            raise resource_unavailable("residency_not_warm", "The requested model is not resident.")
         raise RuntimeError(
             "No providers satisfy the required routing constraints (LLM-Hint hard constraints)"
         )

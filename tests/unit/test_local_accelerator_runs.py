@@ -15,7 +15,8 @@ from app.models.database import AsyncSessionLocal, init_db
 from app.models.db import ApiKey, Provider, Run, RunEvent, RunMessage
 from app.resources import admission
 from app.resources.errors import ResourceUnavailable
-from app.resources.probe import GpuSnapshot, HostSnapshot
+from app.resources.hysteresis import SwapPolicy
+from app.resources.probe import GpuSnapshot, HostSnapshot, OllamaResident
 from app.runs import local_accelerator as local
 
 
@@ -97,6 +98,38 @@ def request(client, idem, **headers):
         },
         headers={"X-LLMP-Async": "allow", "Idempotency-Key": idem, **headers},
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", ["dwell", "budget"])
+async def test_known_switch_delay_refuses_before_queue(client, monkeypatch, limit):
+    client, kid, _ = client
+    policy = SwapPolicy()
+    monkeypatch.setattr(admission, "swap_policy", policy)
+    monkeypatch.setattr(settings, "local_accel_hysteresis_enabled", True)
+    monkeypatch.setattr(settings, "local_accel_dwell_sec", 90)
+    monkeypatch.setattr(settings, "local_accel_max_swaps_per_hour", 1)
+    admission.collect_snapshot.return_value.ollama_models = [OllamaResident("light")]
+    prepare = AsyncMock()
+    monkeypatch.setattr(local, "_prepare_model", prepare)
+    headers = {}
+    if limit == "budget":
+        policy.observe("fixture", time.monotonic() - 100)
+        policy.observe("light", time.monotonic())
+        headers["LLM-Hint"] = "residency=cold-ok, effort=high;require"
+    response = await request(client, "delayed", **headers)
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "thrash_guard"
+    retry = int(response.headers["Retry-After"])
+    if limit == "dwell":
+        assert 0 < retry <= 90
+    else:
+        assert 3500 < retry <= 3600
+    assert "location" not in response.headers
+    assert admission.local_requests_in_flight() == 0
+    prepare.assert_not_awaited()
+    async with AsyncSessionLocal() as db:
+        assert await db.scalar(select(Run.id).where(Run.api_key_id == kid)) is None
 
 
 @pytest.mark.asyncio

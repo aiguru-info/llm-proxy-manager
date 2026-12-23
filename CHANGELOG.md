@@ -2,6 +2,13 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.5 (unreleased)
+
+- Return `503 residency_not_warm` with a retry delay when a required warm
+  model is cold and the local provider meets the other routing hints.
+- Refuse a known switch delay with `503 thrash_guard` before accepting
+  a long cold load into the asynchronous queue.
+
 ### v5.23.4 (unreleased)
 
 - Return 503 for an unavailable metrics dashboard. Distinguish page and
