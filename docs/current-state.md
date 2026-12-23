@@ -1,3 +1,10 @@
+# Concurrent accelerator checks (5.23.30 candidate)
+
+When accelerator monitoring is enabled, simultaneous readers in one
+event loop can share a fresh check. The default two-second cache window
+starts when the check begins. Forced checks and changes to the loaded
+model still require new observations. The feature stays off by default.
+
 # First-use warning (5.23.29 candidate)
 
 The gateway checks `SECRET_KEY` before database initialization. Empty,
