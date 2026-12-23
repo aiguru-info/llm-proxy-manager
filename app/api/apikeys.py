@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.auth.key_encryption import decrypt_key, encrypt_key
 from app.auth.keys import generate_api_key
@@ -24,7 +25,7 @@ from app.models.database import get_db
 from app.models.db import ApiKey, ModelCapability, Provider
 from app.utils.timefmt import utc_iso
 
-router = APIRouter(prefix="/api/keys", tags=["api-keys"])
+router = APIRouter(prefix="/api/keys", tags=["api-keys"], route_class=PrivateResponseRoute)
 
 
 class KeyCreate(BaseModel):
@@ -306,7 +307,7 @@ async def create_key(
         )
         invalidate_blocklist_cache(key.id)
         await _push_compliance_sync()
-    # Return raw key ONCE — never stored, never retrievable again
+    # Key lists omit the credential. Administrators can reveal a saved copy.
     result = _serialize(key)
     result["raw_key"] = raw_key
     return result
@@ -452,13 +453,13 @@ async def reveal_key(
 ):
     """Return the decrypted raw key. Admin-only.
 
-    Returns 404 for legacy keys created before encryption-at-rest support.
+    Returns 404 if the saved copy is missing or cannot be read.
     """
     k = await _get_or_404(db, key_id)
     raw = decrypt_key(k.encrypted_key)
     if raw is None:
         raise HTTPException(
-            404, "Raw key not retrievable (legacy pre-encryption key — delete and recreate)"
+            404, "Key unavailable. Check the original recovery settings before replacing it."
         )
     return {"id": k.id, "raw_key": raw}
 

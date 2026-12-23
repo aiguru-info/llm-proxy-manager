@@ -104,11 +104,17 @@ the IPv4 loopback address, ignores environment proxies and rejects
 redirects. Callers keep their own timeouts, authorization and source
 headers. This choice is independent of the upstream provider transport.
 
+## Private response headers
+
+The Runs, key management and integration routes share a response class
+that sets cache policy as headers go out, without reading the body.
+The public announcement has its own router. Unexpected integration
+failures use fixed diagnostic events and caller messages.
+
 ## Run responses
 
-The Runs router sets cache policy on the outgoing response headers
-without reading the body. The local queue sets the same policy on its
-acceptance and replay receipts. During replay the handler reads one
+The local queue sets the same policy on its acceptance and replay
+receipts. During replay the handler reads one
 bounded page at a time. Each event uses a fresh credential and ownership
 check. The database session closes before the event is sent. Ending a
 live stream closes its subscription.
