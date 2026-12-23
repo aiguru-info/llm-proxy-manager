@@ -10,6 +10,7 @@ Verifies:
 
 from __future__ import annotations
 
+import secrets
 import sys
 import types
 from unittest.mock import patch
@@ -31,7 +32,13 @@ from app.api.apikeys import (  # noqa: E402
     create_key,
     update_key,
 )
+from app.config import settings  # noqa: E402
 from app.models.db import ApiKey, Base, CompliancePolicyChange  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def configured_gateway(monkeypatch):
+    monkeypatch.setattr(settings, "secret_key", secrets.token_urlsafe(48))
 
 
 async def _fresh_db():

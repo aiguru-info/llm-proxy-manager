@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.36 (unreleased)
+
+- Require a configured `SECRET_KEY` before creating, copying or issuing
+  API keys through chat. Keep existing keys and startup available. Give
+  setup and recovery guidance to administrators.
+
 ### v5.23.35 (unreleased)
 
 - Show current breaker defaults on the provider page. Include the minimum

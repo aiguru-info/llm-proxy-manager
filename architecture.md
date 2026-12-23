@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## API key issuance
+
+The administrator API and integration tool call the same issuance guard
+before generating credentials. It uses the startup configuration check
+and leaves the original setting untouched. Missing configuration blocks
+issuance, including copies. Authentication with existing keys, startup
+and ordinary integration chat remain available. Only an authenticated
+administrator receives runtime setup instructions in an API response.
+
 ## Breaker diagnostics
 
 The administrator endpoint GET /cluster/health includes the three active

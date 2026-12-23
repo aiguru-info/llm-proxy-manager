@@ -1,3 +1,11 @@
+# API key setup (5.23.36 candidate)
+
+Blank and development-default settings block new API keys with HTTP 503.
+Existing credentials and startup keep working. The administrator sees
+setup instructions. Integration callers can continue chatting after a
+refused key request. See [saved credentials](../README.md#protecting-saved-credentials)
+before changing an installation that already has data.
+
 # Breaker settings and retry times (5.23.35 candidate)
 
 The provider card and form use the current gateway defaults when a

@@ -41,6 +41,7 @@ from app.auth.rate_limit_state import (
 from app.auth.rate_limit_tiers import get_tier
 from app.budget.tracker import BudgetStatus, check_budget_pre_request
 from app.cluster.sync import get_peer_total_cost
+from app.config import settings
 from app.models.db import ApiKey, Run
 
 
@@ -111,8 +112,19 @@ async def stream_key_active(
     )
 
 
+class KeyIssuanceUnavailable(Exception):
+    """The gateway does not have a private setting for saved API keys."""
+
+
+def issue_api_key() -> tuple[str, str]:
+    """Check runtime configuration before generating a key for a caller."""
+    if not settings.key_issuance_configured:
+        raise KeyIssuanceUnavailable
+    return generate_api_key()
+
+
 def generate_api_key() -> tuple[str, str]:
-    """Returns (raw_key, key_hash). Raw key is shown once and never stored."""
+    """Generate a raw key and its digest. Use issue_api_key for new credentials."""
     raw = "llmp-" + secrets.token_urlsafe(32)
     return raw, _hash_key(raw)
 
