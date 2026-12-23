@@ -26,7 +26,8 @@ from app.auth.keys import ApiKeyRecord, presented_api_key, resolve_api_key_dep, 
 from app.auth.keys import verify_api_key as verify_api_key
 from app.config import settings
 from app.models.database import get_db
-from app.models.db import Run, RunEvent, RunIdempotency, RunMessage
+from app.models.db import Run, RunEvent, RunMessage
+from app.runs import idempotency
 from app.runs import worker as run_worker
 from app.runs.ids import new_run_id
 from app.runs.state import (
@@ -41,7 +42,6 @@ _AUTH = resolve_api_key_dep()
 logger = logging.getLogger(__name__)
 router = APIRouter(route_class=PrivateResponseRoute)
 
-_IDEMPOTENCY_TTL_SEC = 24 * 60 * 60  # Q1 lock-in
 _IDEMPOTENCY_KEY_MAX_LEN = 256  # locked with hub team
 _DEFAULT_TURNS_CEILING = 50  # Q6 lock-in
 _HARD_TURNS_CEILING = 200  # Q6 lock-in
@@ -195,56 +195,19 @@ async def create_run(
         _HARD_TURNS_CEILING,
     )
 
-    # Idempotency replay — R4: in-memory cache hot path, DB fallback
-    if idempotency_key is not None:
-        from app.runs import idempotency
-
-        cached_run_id = idempotency.get(key_record.id, idempotency_key)
-        if cached_run_id is not None:
-            run_res = await db.execute(select(Run).where(Run.id == cached_run_id))
-            run = run_res.scalar_one_or_none()
-            if run is not None:
-                return JSONResponse(
-                    {
-                        "run_id": run.id,
-                        "status": run.status,
-                        "idempotent": True,
-                    }
-                )
-            # Cache hit but DB row gone (eviction race / manual delete) —
-            # fall through to DB lookup which will also miss + create fresh.
-            idempotency.invalidate(key_record.id, idempotency_key)
-
-        res = await db.execute(
-            select(RunIdempotency).where(
-                RunIdempotency.api_key_id == key_record.id,
-                RunIdempotency.idempotency_key == idempotency_key,
-            )
-        )
-        existing = res.scalar_one_or_none()
-        if existing and (time.time() - existing.created_at) < _IDEMPOTENCY_TTL_SEC:
-            run_res = await db.execute(select(Run).where(Run.id == existing.run_id))
-            run = run_res.scalar_one_or_none()
-            if run is not None:
-                # Warm the cache for next time
-                idempotency.put(
-                    key_record.id,
-                    idempotency_key,
-                    run.id,
-                    existing.created_at,
-                )
-                return JSONResponse(
-                    {
-                        "run_id": run.id,
-                        "status": run.status,
-                        "idempotent": True,
-                    }
-                )
-
-    # Fresh run
     now = time.time()
+    run_id = new_run_id()
+    if idempotency_key is not None:
+        existing = await idempotency.claim_or_replay(
+            db, key_record.id, idempotency_key, run_id, now
+        )
+        if existing is not None:
+            return JSONResponse(
+                {"run_id": existing.id, "status": existing.status, "idempotent": True}
+            )
+
     run = Run(
-        id=new_run_id(),
+        id=run_id,
         api_key_id=key_record.id,
         owner_node_id=settings.cluster_node_id or "local",
         status=RunStatus.QUEUED.value,
@@ -293,20 +256,6 @@ async def create_run(
             )
         )
 
-    if idempotency_key is not None:
-        db.add(
-            RunIdempotency(
-                api_key_id=key_record.id,
-                idempotency_key=idempotency_key,
-                run_id=run.id,
-                created_at=now,
-            )
-        )
-        # Warm the in-process cache so the next duplicate-POST skips the DB
-        from app.runs import idempotency as idempotency_cache
-
-        idempotency_cache.put(key_record.id, idempotency_key, run.id, now)
-
     if was_clamped:
         await _emit_event(
             db,
@@ -321,7 +270,8 @@ async def create_run(
         )
 
     await db.commit()
-    # R2: spawn worker so the run actually progresses.
+    if idempotency_key is not None:
+        idempotency.put(key_record.id, idempotency_key, run.id, now)
     run_worker.spawn(run.id)
     return JSONResponse({"run_id": run.id, "status": run.status})
 

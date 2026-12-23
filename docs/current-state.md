@@ -1,3 +1,11 @@
+# Run creation retries (5.23.51 candidate)
+
+For retries of POST /v1/runs, use the same API key, idempotency_key
+and gateway. For 24 hours from the original creation time a retry returns
+the original Run and its current status. The request ID becomes reusable
+after 24 hours. The original Run remains available under its own ID.
+Different gateways with independent databases need consistent routing.
+
 # Run stream resume (5.23.50 candidate)
 
 A Run may finish while a caller is reading earlier events. The gateway
