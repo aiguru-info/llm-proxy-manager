@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.53 (unreleased)
+
+- Run errors use fixed descriptions in status, event streams, polling
+  and peer updates. Reads of older records apply the same display rules.
+
 ### v5.23.52 (unreleased)
 
 - Run workers release database connections before waiting for a rate

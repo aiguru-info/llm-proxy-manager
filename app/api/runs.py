@@ -33,7 +33,7 @@ from app.runs.ids import new_run_id
 from app.runs.state import (
     InvalidTransition as InvalidTransition,
 )
-from app.runs.state import RunStatus, clamp_max_turns
+from app.runs.state import RunStatus, clamp_max_turns, event_payload, run_error_message
 
 # v3.0.8 (item 5): single dependency for the 5 sites that previously
 # reproduced the x-api-key OR Bearer block. Closure captured at module
@@ -127,7 +127,11 @@ def _serialize_run(r: Run) -> dict:
         "deadline_ts": r.deadline_ts,
         "owner_node_id": r.owner_node_id,
         "result": r.result_text,
-        "error": (None if not r.error_kind else {"kind": r.error_kind, "message": r.error_message}),
+        "error": (
+            {"kind": r.error_kind, "message": run_error_message(r.error_kind, r.error_message)}
+            if r.error_kind
+            else None
+        ),
         "current_tool_use": None,
     }
     if r.status == RunStatus.REQUIRES_TOOL.value and r.current_tool_use_id:
@@ -394,6 +398,11 @@ async def post_tool_result(
 # pool-leak-audit: exempt-fixed-in-v5.21.7
 # See docstring below — Depends(get_db) intentionally removed; both
 # SSE and polling branches open their own short-lived sessions.
+def _sse_event(ev) -> bytes:
+    payload = json.dumps(event_payload(ev.kind, ev.payload), ensure_ascii=True)
+    return f"event: {ev.kind}\nid: {ev.seq}\ndata: {payload}\n\n".encode()
+
+
 @router.get("/v1/runs/{run_id}/events")
 async def get_events(
     run_id: str,
@@ -497,11 +506,7 @@ async def get_events(
                 for ev in page:
                     if not await authorized():
                         return
-                    yield (
-                        f"event: {ev.kind}\n"
-                        f"id: {ev.seq}\n"
-                        f"data: {json.dumps(ev.payload, ensure_ascii=True)}\n\n"
-                    ).encode()
+                    yield _sse_event(ev)
                     last_seen = ev.seq
                 if len(page) < _RING_BUFFER_SIZE:
                     break
@@ -528,11 +533,7 @@ async def get_events(
                     if ev.kind == "__keepalive__":
                         yield b": llmp-loading\n\n" if _local_loading else b": keepalive\n\n"
                         continue
-                    yield (
-                        f"event: {ev.kind}\n"
-                        f"id: {ev.seq}\n"
-                        f"data: {json.dumps(ev.payload, ensure_ascii=True)}\n\n"
-                    ).encode()
+                    yield _sse_event(ev)
 
         return StreamingResponse(
             gen(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
@@ -551,7 +552,12 @@ async def get_events(
             .limit(max(1, min(limit, _RING_BUFFER_SIZE)))
         )
         events = [
-            {"seq": ev.seq, "kind": ev.kind, "payload": ev.payload, "ts_ms": int(ev.ts * 1000)}
+            {
+                "seq": ev.seq,
+                "kind": ev.kind,
+                "payload": event_payload(ev.kind, ev.payload),
+                "ts_ms": int(ev.ts * 1000),
+            }
             for ev in ev_res.scalars().all()
         ]
     return JSONResponse({"events": events})

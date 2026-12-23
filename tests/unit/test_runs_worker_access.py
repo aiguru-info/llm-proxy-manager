@@ -711,3 +711,60 @@ async def test_rate_wait_releases_read_before_notice(job, monkeypatch, outcome):
         events = (await db.scalars(select(RunEvent.kind).where(RunEvent.run_id == job.rid))).all()
     assert events.count("rate_limited") == 1
     assert events.count("model_call_start") == int(outcome == "delayed")
+
+
+@pytest.mark.parametrize("failure", ["provider", "timeout", "billing", "route", "internal"])
+async def test_run_failure_details_stay_local(job, monkeypatch, failure):
+    from app.api.runs import _serialize_run, _sse_event
+    from app.runs.replication import _serialise_run
+
+    marker = str(uuid4())
+    if failure == "billing":
+        job.call.side_effect = RuntimeError(f"insufficient_quota {marker}")
+    elif failure == "timeout":
+        job.call.side_effect = TimeoutError(marker)
+    elif failure in ("route", "internal"):
+        err = RuntimeError(marker) if failure == "route" else ValueError(marker)
+        monkeypatch.setattr(worker, "select_provider", AsyncMock(side_effect=err))
+    else:
+        job.call.side_effect = RuntimeError(marker)
+    await worker._drive(job.rid)
+    async with AsyncSessionLocal() as db:
+        run = await db.get(Run, job.rid)
+        rows = (await db.scalars(select(RunEvent).where(RunEvent.run_id == job.rid))).all()
+    assert run.status == "failed"
+    assert run.error_message and marker not in run.error_message
+    assert marker not in repr(_serialize_run(run))
+    assert marker not in repr(_serialise_run(run))
+    assert any(e.kind == "failed" for e in rows)
+    for event in rows:
+        assert marker not in repr(event.payload)
+        assert marker.encode() not in _sse_event(event)
+
+
+async def test_legacy_diagnostics_filtered_without_editing_the_run(job):
+    from app.api.runs import _serialize_run, _sse_event
+    from app.runs.replication import _serialise_run
+    from app.runs.state import event_payload, run_error_message
+
+    marker = str(uuid4())
+    async with AsyncSessionLocal() as db:
+        run = await db.get(Run, job.rid)
+        run.error_kind = "internal"
+        run.error_message = marker
+        assert marker not in repr(_serialize_run(run))
+        assert marker not in repr(_serialise_run(run))
+        assert run.error_message == marker
+    for kind in ("model_call_end", "provider_failed", "failed"):
+        old = RunEvent(kind=kind, seq=1, payload={"error": marker, "will_retry": True})
+        assert marker.encode() not in _sse_event(old)
+        safe = event_payload(kind, old.payload)
+        assert safe["will_retry"] and marker not in safe["error"]
+        assert old.payload["error"] == marker
+    for value in ("ReadTimeout", marker):
+        data = {"status": "timeout", "error": value}
+        safe = event_payload("model_call_end", data)
+        assert safe["error"] == ("ReadTimeout" if value == "ReadTimeout" else "TimeoutError")
+    assert event_payload("failed", {"reason": "queue_timeout"}) == {"reason": "queue_timeout"}
+    assert run_error_message("tool_loop_exceeded", "max_turns=2 reached") == "max_turns=2 reached"
+    assert marker not in run_error_message("tool_loop_exceeded", f"max_turns=2 reached {marker}")

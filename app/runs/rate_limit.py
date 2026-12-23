@@ -136,8 +136,8 @@ async def acquire(
                         "limit_rpm": limit,
                     }
                 )
-            except Exception as e:
-                logger.info("runs.rate_limit.emit_skip run=%s err=%s", run_id, e)
+            except Exception:
+                logger.info("runs.rate_limit.emit_skip run=%s", run_id)
 
         await asyncio.sleep(wait)
 
