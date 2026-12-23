@@ -3,6 +3,16 @@
 Pointer + quality-gate summary. The full strategy and case detail live in the root **`test-plan.md`**
 and **`qa-notes.md`** — this file does not duplicate them.
 
+## Disposable integration process
+
+Install the gateway and its test dependencies in the active Python environment.
+The disposable gateway and its bootstrap command use isolated Python, a
+temporary working directory and a fresh application secret. They ignore
+deployment environment files, inherited proxy settings and user site packages.
+Their Python network checks allow loopback only. The readiness check rejects
+redirects. Use an isolated test network as well, especially for native tools
+and browser processes. Never provide operator credentials to the suite.
+
 ## Gateway health boundaries
 
 Verify the four public heartbeat fields with and without a session. Use
