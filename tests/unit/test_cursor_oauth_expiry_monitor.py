@@ -8,7 +8,7 @@ Pins:
 - ``_run_one_sweep`` backfills ``Provider.oauth_expires_at`` when NULL
   and produces a per-provider snapshot with days_left.
 - The warn flag fires when days_left <= threshold.
-- Non-cursor-oauth providers are ignored.
+- Providers without an applicable expiry are ignored.
 - Malformed/missing tokens don't break the sweep.
 """
 
@@ -17,11 +17,12 @@ import json
 import time
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.models.database import AsyncSessionLocal
-from app.models.db import Provider
+from app.models import database
+from app.models.db import ActivityLog, Base, Provider
+from app.monitoring import cursor_oauth_expiry_monitor as monitor
 from app.monitoring.cursor_oauth_expiry_monitor import (
     _days_until,
     _decode_jwt_exp,
@@ -29,26 +30,20 @@ from app.monitoring.cursor_oauth_expiry_monitor import (
     get_last_sweep,
 )
 
-pytestmark = pytest.mark.asyncio
 
-
-@pytest_asyncio.fixture(autouse=True)
-async def _cleanup_test_providers():
-    """Each test in this module manipulates the providers table; restore
-    it to the pre-test state on yield so neighboring tests (lmrh_v2,
-    etc.) see the fixtures they expect rather than a polluted table."""
-    async with AsyncSessionLocal() as db:
-        existing = (await db.execute(select(Provider))).scalars().all()
-        before_ids = {p.id for p in existing}
-    yield
-    async with AsyncSessionLocal() as db:
-        rs = await db.execute(select(Provider))
-        # Drop only the providers our tests added — never touch
-        # pre-existing rows from other fixtures.
-        for p in rs.scalars().all():
-            if p.id not in before_ids:
-                await db.delete(p)
-        await db.commit()
+@pytest.fixture
+async def sessions(monkeypatch):
+    """Keep the sweep, its warnings and its last result local to this test."""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(database, "AsyncSessionLocal", factory)
+        monkeypatch.setattr(monitor, "_LAST_SWEEP", get_last_sweep())
+        yield factory
+    finally:
+        await engine.dispose()
 
 
 def _make_jwt(payload: dict) -> str:
@@ -109,22 +104,11 @@ def test_days_until_negative_for_past():
 # ── _run_one_sweep ──────────────────────────────────────────────────
 
 
-async def _reset_providers():
-    """Drop only providers our tests own (ids starting with 'cur' or 'oai')
-    so we don't blow away the seed rows other tests' fixtures rely on."""
-    async with AsyncSessionLocal() as db:
-        rs = await db.execute(select(Provider))
-        for p in rs.scalars().all():
-            if p.id.startswith(("cur", "oai")):
-                await db.delete(p)
-        await db.commit()
-
-
-async def test_run_one_sweep_backfills_oauth_expires_at_when_null():
-    await _reset_providers()
+@pytest.mark.asyncio
+async def test_run_one_sweep_backfills_oauth_expires_at_when_null(sessions):
     exp_ts = time.time() + 86400 * 30  # 30 days out
     jwt = _make_jwt({"exp": int(exp_ts), "scope": "offline_access"})
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         db.add(
             Provider(
                 id="cur1",
@@ -145,17 +129,17 @@ async def test_run_one_sweep_backfills_oauth_expires_at_when_null():
     assert cur1["jwt_expires_at"] is not None
 
     # Persisted to the row
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         r = await db.execute(select(Provider).where(Provider.id == "cur1"))
         p = r.scalar_one()
         assert p.oauth_expires_at is not None
 
 
-async def test_run_one_sweep_warn_when_under_threshold():
-    await _reset_providers()
+@pytest.mark.asyncio
+async def test_run_one_sweep_warn_when_under_threshold(sessions):
     exp_ts = time.time() + 86400 * 7  # 7 days out
     jwt = _make_jwt({"exp": int(exp_ts)})
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         db.add(
             Provider(
                 id="cur1",
@@ -174,10 +158,17 @@ async def test_run_one_sweep_warn_when_under_threshold():
     assert cur1["warn"] is True
     assert cur1["days_left"] == pytest.approx(7, abs=0.5)
 
+    # A repeated sweep inside the warning window must not add a second alert.
+    await _run_one_sweep(warn_threshold_days=14)
+    async with sessions() as db:
+        warning = (await db.execute(select(ActivityLog))).scalar_one()
+        assert warning.provider_id == "cur1"
+        assert warning.event_type == "oauth_expiry_warning"
 
-async def test_run_one_sweep_ignores_non_cursor_oauth_providers():
-    await _reset_providers()
-    async with AsyncSessionLocal() as db:
+
+@pytest.mark.asyncio
+async def test_run_one_sweep_ignores_non_cursor_oauth_providers(sessions):
+    async with sessions() as db:
         db.add(
             Provider(
                 id="oai1",
@@ -190,14 +181,13 @@ async def test_run_one_sweep_ignores_non_cursor_oauth_providers():
         )
         await db.commit()
     snapshots = await _run_one_sweep()
-    # The sweep returns only cursor-oauth providers — our added 'oai1'
-    # must NOT be in the snapshot (its provider_type is 'openai').
+    # This provider has neither a stored expiry nor a Cursor token.
     assert not any(s["provider_id"] == "oai1" for s in snapshots)
 
 
-async def test_run_one_sweep_handles_malformed_token():
-    await _reset_providers()
-    async with AsyncSessionLocal() as db:
+@pytest.mark.asyncio
+async def test_run_one_sweep_handles_malformed_token(sessions):
+    async with sessions() as db:
         db.add(
             Provider(
                 id="cur1",
@@ -217,13 +207,13 @@ async def test_run_one_sweep_handles_malformed_token():
     assert cur1["warn"] is False
 
 
-async def test_get_last_sweep_returns_snapshot():
+@pytest.mark.asyncio
+async def test_get_last_sweep_returns_snapshot(sessions):
     """Admin endpoint consumes this — make sure it round-trips through
     the module-level state."""
-    await _reset_providers()
     exp_ts = time.time() + 86400 * 30
     jwt = _make_jwt({"exp": int(exp_ts)})
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         db.add(
             Provider(
                 id="cur1",
