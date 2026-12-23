@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.28 (unreleased)
+
+- Show each requested key once. Hide takes effect immediately, even if
+  the request is still in progress. The dashboard remembers the bulk
+  display choice during navigation and clears it on reload or sign-out.
+- When a key is unavailable, suggest checking recovery settings before
+  replacing it.
+
 ### v5.23.27 (unreleased)
 
 - Mark key management, integration chat and administrator handoff

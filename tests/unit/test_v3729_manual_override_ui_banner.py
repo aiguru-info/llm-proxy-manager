@@ -90,8 +90,8 @@ def test_banner_renders_inside_main_column_above_outlet():
     src = Path("frontend/src/components/layout/Layout.tsx").read_text()
     topbar = src.index("<TopBar")  # may carry props (e.g. onMenuClick)
     banner = src.index("<ManualOverrideBanner />")
-    outlet = src.index("<Outlet />")
-    assert topbar < banner < outlet
+    outlet = src.index("<Outlet ")  # Route context may be passed as a prop.
+    assert topbar < banner < src.index("<main ") < outlet < src.index("</main>")
 
 
 # ── 🔒 badge in ProvidersPage ─────────────────────────────────────

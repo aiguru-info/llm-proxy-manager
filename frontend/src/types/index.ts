@@ -198,6 +198,7 @@ export interface ApiKey {
   rate_limit_rpm: number | null
   last_used_at: string | null
   created_at: string
+  can_reveal?: boolean
   raw_key?: string  // only on create response
   // v5.0.0 compliance fields. blocked_companies / allowed_paths are JSON
   // arrays of strings; nulls mean "no per-key restriction" (system policy

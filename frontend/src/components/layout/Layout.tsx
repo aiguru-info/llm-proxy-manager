@@ -7,6 +7,13 @@ import { TopBar } from './TopBar'
 import { ManualOverrideBanner } from './ManualOverrideBanner'
 
 export function Layout() {
+  // Remember the choice only while this signed-in layout is mounted.
+  const [showAllKeys, setShowAllKeys] = useState(false)
+  useEffect(() => {
+    // Forget the old tab preference, including before a possible downgrade.
+    try { sessionStorage.removeItem('apikeys.show_all') } catch { /* storage unavailable */ }
+  }, [])
+
   const [collapsed, setCollapsed] = useState(() =>
     localStorage.getItem('sidebar-collapsed') === 'true'
   )
@@ -93,7 +100,7 @@ export function Layout() {
           </div>
         )}
         <main className="flex-1 overflow-y-auto">
-          <Outlet />
+          <Outlet context={{ showAllKeys, setShowAllKeys }} />
         </main>
       </div>
     </div>

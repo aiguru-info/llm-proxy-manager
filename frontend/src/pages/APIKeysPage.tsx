@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2, Pencil, Eye, ArrowUp, ArrowDown, ArrowUpDown, Key as KeyIcon, EyeOff, ClipboardList } from 'lucide-react'
 import { keysApi } from '@/api'
@@ -37,6 +38,43 @@ function sortKeys(rows: ApiKey[], key: SortKey, dir: 'asc' | 'desc'): ApiKey[] {
     return mult * String(av).localeCompare(String(bv))
   })
   return copy
+}
+
+// A value belongs to one visible row. Hiding it unmounts this component,
+// so even a late completion cannot restore the value or replace a newer one.
+function RevealedKey({ id, onHide }: { id: string; onHide: () => void }) {
+  const [value, setValue] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    keysApi.reveal(id).then(
+      reply => { if (active) setValue(reply.raw_key) },
+      () => { if (active) setFailed(true) },
+    )
+    return () => { active = false }
+  }, [id])
+
+  return (
+    <>
+      {value ? (
+        <>
+          <code className="text-xs text-gray-800 dark:text-gray-200 font-mono break-all select-all">{value}</code>
+          <CopyButton text={value} />
+        </>
+      ) : (
+        <span className="text-xs text-gray-500" role="status">
+          {failed ? 'Key unavailable. Check access and recovery settings.' : 'Loading key…'}
+        </span>
+      )}
+      <button
+        onClick={onHide}
+        className="text-gray-400 hover:text-gray-500 transition-colors shrink-0"
+        title="Hide key"
+      >
+        <EyeOff className="h-3.5 w-3.5" />
+      </button>
+    </>
+  )
 }
 
 export function APIKeysPage() {
@@ -88,7 +126,11 @@ export function APIKeysPage() {
   const [showBulkConfirm, setShowBulkConfirm] = useState(false)
   const [sortKey, setSortKey] = useState<SortKey>('created_at')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
-  const [revealedKeys, setRevealedKeys] = useState<Record<string, string>>({})
+  const { showAllKeys, setShowAllKeys } = useOutletContext<{
+    showAllKeys: boolean
+    setShowAllKeys: (show: boolean) => void
+  }>()
+  const [rowVisible, setRowVisible] = useState<Record<string, boolean>>({})
   const [modelsModalKey, setModelsModalKey] = useState<ApiKey | null>(null)
   // v5.1.1 / Batch B1 UI — Trash view toggle. When ON, swap the query
   // to listAll() and show only soft-deleted rows + Restore actions.
@@ -162,77 +204,9 @@ export function APIKeysPage() {
     onError: (e: Error) => toast.error(e.message),
   })
 
-  async function toggleReveal(id: string) {
-    if (revealedKeys[id]) {
-      setRevealedKeys(r => { const { [id]: _, ...rest } = r; return rest })
-      return
-    }
-    try {
-      const resp = await keysApi.reveal(id)
-      setRevealedKeys(r => ({ ...r, [id]: resp.raw_key }))
-    } catch (e: any) {
-      toast.error(e.message || 'Could not reveal — key was created before encryption was added. Delete and create a new one.')
-    }
-  }
-
-  // v5.0.8 — "Show all keys" toggle. Session-persisted in sessionStorage so
-  // it survives page navigation but resets at logout. When ON, every key with
-  // can_reveal=true auto-reveals on render; per-row hide still works (it
-  // overrides for that row).
-  function readShowAllPref(): boolean {
-    try { return sessionStorage.getItem('apikeys.show_all') === '1' } catch { return false }
-  }
-  function writeShowAllPref(v: boolean): void {
-    try { sessionStorage.setItem('apikeys.show_all', v ? '1' : '0') } catch { /* noop */ }
-  }
-  const [showAllKeys, setShowAllKeys] = useState<boolean>(readShowAllPref)
-
-  // v5.0.8 — when the page mounts (or keys arrive) with showAllKeys=true
-  // (persisted from a prior session), fire the bulk reveal once.
-  useEffect(() => {
-    if (!showAllKeys || !keys) return
-    const toFetch = keys.filter((k: any) => k.can_reveal && !revealedKeys[k.id])
-    if (toFetch.length === 0) return
-    let cancelled = false
-    ;(async () => {
-      const results = await Promise.allSettled(toFetch.map((k: any) => keysApi.reveal(k.id)))
-      if (cancelled) return
-      const newRevealed: Record<string, string> = {}
-      results.forEach((r, i) => {
-        if (r.status === 'fulfilled') newRevealed[toFetch[i].id] = r.value.raw_key
-      })
-      if (Object.keys(newRevealed).length > 0) {
-        setRevealedKeys(prev => ({ ...prev, ...newRevealed }))
-      }
-    })()
-    return () => { cancelled = true }
-    // Only depends on the key id set; ignore revealedKeys to avoid loops.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showAllKeys, (keys ?? []).map((k: any) => k.id).join(',')])
-
-  async function toggleShowAll() {
-    const next = !showAllKeys
-    setShowAllKeys(next)
-    writeShowAllPref(next)
-    if (next && keys) {
-      // Reveal everything that can be revealed and isn't already shown.
-      const toFetch = keys.filter((k: any) => k.can_reveal && !revealedKeys[k.id])
-      const results = await Promise.allSettled(toFetch.map((k: any) => keysApi.reveal(k.id)))
-      const newRevealed: Record<string, string> = {}
-      results.forEach((r, i) => {
-        if (r.status === 'fulfilled') newRevealed[toFetch[i].id] = r.value.raw_key
-      })
-      if (Object.keys(newRevealed).length > 0) {
-        setRevealedKeys(prev => ({ ...prev, ...newRevealed }))
-      }
-      const failures = results.filter(r => r.status === 'rejected').length
-      if (failures > 0) {
-        toast.error(`${failures} key${failures === 1 ? '' : 's'} could not be revealed (created before encryption was added)`)
-      }
-    } else if (!next) {
-      // Collapse back — clear revealed state so rows return to prefix display.
-      setRevealedKeys({})
-    }
+  function toggleShowAll() {
+    setRowVisible({})
+    setShowAllKeys(!showAllKeys)
   }
 
   function closeCreateModal() {
@@ -537,21 +511,20 @@ export function APIKeysPage() {
               <Trash2 className="h-4 w-4 mr-1.5" />Delete {selectedIds.size}
             </Button>
           )}
-          {/* v5.0.8 — bulk reveal toggle (session-persisted) */}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={toggleShowAll}
-            title={showAllKeys
-              ? 'Hide all key values (collapse back to prefixes)'
-              : 'Reveal all key values that can be revealed (per-key 👁 still works)'}
-          >
-            {showAllKeys ? (
-              <><EyeOff className="h-4 w-4 mr-1.5" />Hide keys</>
-            ) : (
-              <><Eye className="h-4 w-4 mr-1.5" />Show keys</>
-            )}
-          </Button>
+          {user?.role === 'admin' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={toggleShowAll}
+              title={showAllKeys ? 'Hide all key values' : 'Reveal available key values'}
+            >
+              {showAllKeys ? (
+                <><EyeOff className="h-4 w-4 mr-1.5" />Hide keys</>
+              ) : (
+                <><Eye className="h-4 w-4 mr-1.5" />Show keys</>
+              )}
+            </Button>
+          )}
           {/* v5.1.1 / Batch B1 UI — Trash toggle */}
           <Button
             size="sm"
@@ -660,24 +633,17 @@ export function APIKeysPage() {
                       )}
                     </div>
                     <div className="flex items-center gap-1.5">
-                      {revealedKeys[k.id] ? (
-                        <>
-                          <code className="text-xs text-gray-800 dark:text-gray-200 font-mono break-all select-all">{revealedKeys[k.id]}</code>
-                          <CopyButton text={revealedKeys[k.id]} />
-                          <button
-                            onClick={() => toggleReveal(k.id)}
-                            className="text-gray-400 hover:text-indigo-500 transition-colors shrink-0"
-                            title="Hide key"
-                          >
-                            <EyeOff className="h-3.5 w-3.5" />
-                          </button>
-                        </>
+                      {user?.role === 'admin' && k.can_reveal && (rowVisible[k.id] ?? showAllKeys) ? (
+                        <RevealedKey
+                          id={k.id}
+                          onHide={() => setRowVisible(prev => ({ ...prev, [k.id]: false }))}
+                        />
                       ) : (
                         <>
                           <p className="text-xs text-gray-500 dark:text-gray-400 font-mono">{k.key_prefix}…</p>
-                          {(k as any).can_reveal ? (
+                          {user?.role === 'admin' && (k.can_reveal ? (
                             <button
-                              onClick={() => toggleReveal(k.id)}
+                              onClick={() => setRowVisible(prev => ({ ...prev, [k.id]: true }))}
                               className="text-gray-400 hover:text-indigo-500 transition-colors shrink-0"
                               title="Reveal full key (admin-only; obscured by default)"
                             >
@@ -686,11 +652,11 @@ export function APIKeysPage() {
                           ) : (
                             <span
                               className="text-gray-300 dark:text-gray-600 shrink-0 cursor-help"
-                              title="This key was created before Fernet encryption was added — its raw value is no longer recoverable. Delete and create a new one if you need to retrieve it."
+                              title="No saved copy is available. Check recovery settings before replacing this key."
                             >
                               <KeyIcon className="h-3 w-3" />
                             </span>
-                          )}
+                          ))}
                         </>
                       )}
                     </div>
@@ -771,14 +737,14 @@ export function APIKeysPage() {
           {newKey ? (
             <div className="space-y-3">
               <p className="text-sm text-emerald-700 dark:text-emerald-400 font-medium">
-                ✓ Key created. You can copy it now or come back later — every key has a 👁 reveal button on its row.
+                ✓ Key created. Copy it to a secure location now.
               </p>
               <div className="flex items-center gap-2 bg-gray-100 dark:bg-gray-800 rounded-lg px-4 py-3">
                 <code className="flex-1 text-sm font-mono text-gray-900 dark:text-gray-100 break-all select-all">{newKey.raw}</code>
                 <CopyButton text={newKey.raw} />
               </div>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                Prefix: <code className="font-mono">{newKey.prefix}…</code> (used to identify the key in the UI and logs). Keys are stored Fernet-encrypted at rest; the reveal button decrypts on demand for admins.
+                Use <code className="font-mono">{newKey.prefix}…</code> to identify this key. Administrators can reveal a saved copy when available.
               </p>
             </div>
           ) : (
@@ -971,9 +937,9 @@ export function APIKeysPage() {
             Key Details — {viewDetails.name || viewDetails.key_prefix}
           </ModalHeader>
           <ModalBody>
-            {!(viewDetails as any).can_reveal && (
+            {!viewDetails.can_reveal && (
               <p className="text-xs text-amber-600 dark:text-amber-400 mb-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/30 rounded-md px-3 py-2">
-                This key was created before encryption-at-rest support, so its raw value cannot be retrieved. If it's lost, delete and recreate.
+                No saved copy is available. Check the original recovery settings before replacing this key.
               </p>
             )}
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
