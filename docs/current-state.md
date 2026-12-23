@@ -1,3 +1,12 @@
+# Peer API key deletion (5.23.11 candidate)
+
+Use the same receiver version on both peers. Review the key section on
+a partial sync, correct invalid records at the source and repeat delivery.
+Verify deletions against an independent record during recovery. Ordinary
+sync updates cannot restore deleted keys. No new settings, schema or wire
+fields are required. Rolling back restores the preceding receiver logic
+and keeps existing deletion records.
+
 # Peer IP block ordering (5.23.10 candidate)
 
 A delayed block or removal no longer overrides a newer action. Both

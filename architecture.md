@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Peer API key deletions
+
+A receiver keeps a disabled record for a valid deletion even on first
+delivery. Compare deletion timestamps in UTC. Ordinary settings updates
+cannot restore a deleted key. One worker orders peer key deliveries
+through the section commit. Incomplete key records or invalid deletion
+times produce a partial sync result. Valid updates still commit. The peer
+cost snapshot is replaced only after a complete, successful section.
+
 ## Peer IP blocks
 
 The receiver compares the most recent action for each address with the
