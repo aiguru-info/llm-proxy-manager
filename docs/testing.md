@@ -3,6 +3,16 @@
 Pointer + quality-gate summary. The full strategy and case detail live in the root **`test-plan.md`**
 and **`qa-notes.md`** — this file does not duplicate them.
 
+## Unit database isolation
+
+Run `make test` in a fresh process in an isolated development environment.
+Unit collection replaces any inherited database URL with a new SQLite file
+in a private temporary directory. Test processes do not share this file.
+The audit worker tests create a separate in-memory schema per case.
+Start a new process if a plugin has already imported the application
+settings or database. Keep deployment configuration out of the test
+environment, including the working directory.
+
 ## Disposable integration process
 
 Install the gateway and its test dependencies in the active Python environment.

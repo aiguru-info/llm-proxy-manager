@@ -1,22 +1,27 @@
-"""Unit-test conftest.
-
-Sets DATABASE_URL to a tempdir path BEFORE any app module is imported,
-so unit tests that exercise the real DB (R2 worker chaos tests) don't
-try to open ``/app/data/llmproxy.db`` (the production-container path).
-
-Pytest imports conftest.py at collection time, before any test module
-is imported — so ``app.config.settings`` constructs against this env
-var when first referenced.
-"""
+"""Use a private database per unit test process, before importing the application."""
 
 import os
+import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 
-# Only override if the caller hasn't already set it (e.g. CI matrix runs)
-_default_test_db = os.path.join(tempfile.gettempdir(), "llmproxy-unit-test.db")
-os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_default_test_db}")
+from tests._unit_database import configure_database
+
+# Keep the directory alive through collection, fixtures and session teardown.
+_database_dir = tempfile.TemporaryDirectory(prefix="llmproxy-unit-")
+configure_database(Path(_database_dir.name), os.environ, sys.modules)
+
+
+@pytest.fixture(scope="session", autouse=True)
+async def _close_unit_database():
+    yield
+    # Windows cannot remove an open SQLite file at process exit.
+    module = sys.modules.get("app.models.database")
+    if module is not None:
+        await module.engine.dispose()
+
 
 # LiteLLM loads its cost table at import time. Always use the version shipped
 # in the wheel for unit tests, including on runners with working DNS.

@@ -16,14 +16,15 @@ from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.compliance.audit import (
     emit_event,
     generate_audit_id,
     purge_expired_events,
 )
-from app.models.database import AsyncSessionLocal
-from app.models.db import ComplianceAuditChain, ComplianceEvent
+from app.models import database
+from app.models.db import Base, ComplianceAuditChain, ComplianceEvent
 from app.monitoring.compliance_audit_worker import (
     _run_one_sweep,
     get_last_sweep,
@@ -32,8 +33,22 @@ from app.monitoring.compliance_audit_worker import (
 pytestmark = pytest.mark.asyncio
 
 
-async def _seed_event(days_ago: int, audit_tag: str) -> int:
-    async with AsyncSessionLocal() as db:
+@pytest.fixture
+async def sessions(monkeypatch):
+    """Exercise the real sweep and purge on a new schema for each test."""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(database, "AsyncSessionLocal", factory)
+        yield factory
+    finally:
+        await engine.dispose()
+
+
+async def _seed_event(sessions, days_ago: int, audit_tag: str) -> int:
+    async with sessions() as db:
         e = await emit_event(
             db,
             audit_id=generate_audit_id(),
@@ -53,20 +68,12 @@ async def _seed_event(days_ago: int, audit_tag: str) -> int:
         return e.id
 
 
-async def _clear():
-    async with AsyncSessionLocal() as db:
-        await db.execute(ComplianceEvent.__table__.delete())
-        await db.execute(ComplianceAuditChain.__table__.delete())
-        await db.commit()
-
-
-async def test_run_one_sweep_writes_prior_day_chain_row():
-    await _clear()
-    await _seed_event(1, "yesterday")
+async def test_run_one_sweep_writes_prior_day_chain_row(sessions):
+    await _seed_event(sessions, 1, "yesterday")
 
     await _run_one_sweep()
 
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         rs = await db.execute(select(ComplianceAuditChain))
         rows = rs.scalars().all()
     assert len(rows) == 1
@@ -74,16 +81,15 @@ async def test_run_one_sweep_writes_prior_day_chain_row():
     assert len(rows[0].chain_hash) == 64  # sha256 hex
 
 
-async def test_run_one_sweep_is_idempotent_within_day():
-    await _clear()
-    await _seed_event(1, "yesterday")
+async def test_run_one_sweep_is_idempotent_within_day(sessions):
+    await _seed_event(sessions, 1, "yesterday")
 
     await _run_one_sweep()
     snap1 = get_last_sweep()
     await _run_one_sweep()
     snap2 = get_last_sweep()
 
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         count = (
             await db.execute(select(func.count()).select_from(ComplianceAuditChain))
         ).scalar_one()
@@ -92,31 +98,29 @@ async def test_run_one_sweep_is_idempotent_within_day():
     assert snap1["last_hash"] == snap2["last_hash"]
 
 
-async def test_run_one_sweep_handles_empty_day():
+async def test_run_one_sweep_handles_empty_day(sessions):
     """Even with zero events for the prior day, a chain row is written
     (with row_count=0) so the chain is unbroken."""
-    await _clear()
 
     await _run_one_sweep()
 
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         rs = await db.execute(select(ComplianceAuditChain))
         rows = rs.scalars().all()
     assert len(rows) == 1
     assert rows[0].row_count == 0
 
 
-async def test_purge_drops_rows_older_than_retention():
-    await _clear()
-    old_id = await _seed_event(30, "old")
-    mid_id = await _seed_event(5, "mid")
-    new_id = await _seed_event(1, "new")
+async def test_purge_drops_rows_older_than_retention(sessions):
+    old_id = await _seed_event(sessions, 30, "old")
+    mid_id = await _seed_event(sessions, 5, "mid")
+    new_id = await _seed_event(sessions, 1, "new")
 
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         n = await purge_expired_events(db, retention_days=7)
     assert n == 1
 
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         rs = await db.execute(select(ComplianceEvent.id).order_by(ComplianceEvent.id))
         ids = [r[0] for r in rs.all()]
     assert old_id not in ids
@@ -124,21 +128,19 @@ async def test_purge_drops_rows_older_than_retention():
     assert new_id in ids
 
 
-async def test_purge_zero_retention_is_noop():
+async def test_purge_zero_retention_is_noop(sessions):
     """retention_days=0 is treated as "no policy" — purge does nothing."""
-    await _clear()
-    await _seed_event(30, "should-stay")
-    async with AsyncSessionLocal() as db:
+    await _seed_event(sessions, 30, "should-stay")
+    async with sessions() as db:
         n = await purge_expired_events(db, retention_days=0)
     assert n == 0
 
 
-async def test_chain_links_forward():
+async def test_chain_links_forward(sessions):
     """The chain_hash of day N+1 depends on day N's chain_hash."""
-    await _clear()
     # Seed events for two consecutive days
-    await _seed_event(2, "two-days-ago")
-    await _seed_event(1, "yesterday")
+    await _seed_event(sessions, 2, "two-days-ago")
+    await _seed_event(sessions, 1, "yesterday")
 
     # Manually compute both days' chains
     from app.compliance.audit import compute_daily_integrity_hash
@@ -147,12 +149,12 @@ async def test_chain_links_forward():
     day_m2 = today - timedelta(days=2)
     day_m1 = today - timedelta(days=1)
 
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         h_m2 = await compute_daily_integrity_hash(db, day_m2)
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         h_m1 = await compute_daily_integrity_hash(db, day_m1)
 
-    async with AsyncSessionLocal() as db:
+    async with sessions() as db:
         rs = await db.execute(
             select(ComplianceAuditChain).where(ComplianceAuditChain.day == day_m1.isoformat())
         )

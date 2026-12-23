@@ -10,6 +10,10 @@ on:
       - 'app/routing/litellm_binding.py'
       - 'app/providers/ollama_endpoint.py'
       - 'app/routing/aliases.py'
+      - 'tests/_unit_database.py'
+      - 'tests/unit/conftest.py'
+      - 'tests/unit/test_unit_database.py'
+      - 'tests/unit/test_v5_compliance_audit_worker.py'
       - 'tests/unit/test_local_accel*.py'
       - 'tests/unit/test_local_provider_defaults.py'
       - 'tests/unit/test_accelerator_admission_contract.py'
@@ -35,4 +39,6 @@ jobs:
       - shell: pwsh
         run: |
           $tests = (Get-ChildItem tests/unit/test_local_accel*.py).FullName
+          $tests += 'tests/unit/test_unit_database.py'
+          $tests += 'tests/unit/test_v5_compliance_audit_worker.py'
           python -m pytest -q @tests tests/unit/test_local_provider_defaults.py tests/unit/test_accelerator_admission_contract.py
