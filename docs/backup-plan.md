@@ -72,6 +72,12 @@ to staging files after independent verification.
 
 ### Verify recovery and plan the switch
 
+A structurally valid database can still be stale. For example, a key
+revocation may be committed only in the write-ahead log. Copying just the
+main file can leave the same row count and an enabled key. Verify the
+digest against the original capture receipt. A digest computed only at
+the destination cannot establish freshness.
+
 1. Restore a working copy into a fresh isolated volume with the correct
    service ownership. Preserve the original backup. Check the digest before
    opening the copy. Run both SQLite checks above and compare expected
@@ -86,10 +92,15 @@ to staging files after independent verification.
    an open file or combine a restored file with old journal files. Switch
    only the affected service to the verified replacement volume. Keep
    the original volume and image available for backout.
-4. Recheck identity, mounts, integrity, access and readiness before allowing
-   traffic. Reconcile changes since the snapshot before resuming replication.
-   Stop on drift or failed checks and preserve both copies for review.
-   Reverting after new writes requires reconciling those writes first.
+4. Keep traffic and replication paused while reconciling changes since
+   capture. Check an independent record for revoked keys, disabled accounts,
+   role changes and invalidated sessions. Verify the intended access state
+   on the isolated copy with approved test identities. Never try recovered
+   credentials. If a change cannot be reconciled, keep the copy isolated.
+5. Recheck identity, mounts, integrity, access and readiness before allowing
+   traffic or replication. Stop on drift or failed checks and preserve both
+   copies for review. Reverting after new writes requires reconciling those
+   writes first.
 
 ## Historical release records
 
