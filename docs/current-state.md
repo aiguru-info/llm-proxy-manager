@@ -1,3 +1,11 @@
+# Pricing refresh (5.23.59 candidate)
+
+Refreshes preserve manual prices, output limits and ownership. Check
+earlier overrides against trusted records before relying on estimates.
+Older workers can overwrite them again. Invalid rates no longer prevent
+reading later entries. This change does not revise historical estimates
+or change where the gateway fetches prices.
+
 # Provider edit times during sync (5.23.58 candidate)
 
 When a gateway accepts a peer update, it preserves the edit times
