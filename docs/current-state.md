@@ -1,3 +1,10 @@
+# Background priority ordering (5.23.56 candidate)
+
+Startup and peer synchronization still repair priority ties for active
+providers. A repair leaves the edit times unchanged. Existing rows
+keep their stored timestamps. Confirm any earlier conflicting settings
+on both peers before relying on them.
+
 # Model lookup retries (5.23.55 candidate)
 
 A request that cannot retry keeps its original lookup error. Local

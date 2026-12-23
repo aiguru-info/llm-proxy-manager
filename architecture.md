@@ -225,6 +225,14 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Background provider ordering
+
+Automatic priority repairs use a conditional database update within
+the caller's transaction. They preserve the operator edit timestamp
+and the secondary update timestamp used for peer comparisons. A row
+that was disabled, deleted, edited or moved since selection is skipped.
+Administrative priority changes continue through the ordinary edit path.
+
 ## Model lookup retry budget
 
 A mapped replacement uses one of the same retries as a rate limit.
