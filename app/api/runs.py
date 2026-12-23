@@ -30,15 +30,9 @@ from app.models.db import Run, RunEvent, RunIdempotency, RunMessage
 from app.runs import worker as run_worker
 from app.runs.ids import new_run_id
 from app.runs.state import (
-    EventKind,
-    RunCtx,
-    RunStatus,
-    advance,
-    clamp_max_turns,
-)
-from app.runs.state import (
     InvalidTransition as InvalidTransition,
 )
+from app.runs.state import RunStatus, clamp_max_turns
 
 # v3.0.8 (item 5): single dependency for the 5 sites that previously
 # reproduced the x-api-key OR Bearer block. Closure captured at module
@@ -118,15 +112,6 @@ def _maybe_redirect_to_owner(run: Run, request: Request) -> JSONResponse | None:
     )
 
 
-def _ctx_from_row(r: Run) -> RunCtx:
-    return RunCtx(
-        status=RunStatus(r.status),
-        deadline_ts=r.deadline_ts,
-        max_turns=r.max_turns,
-        turns_used=(r.model_calls or 0),
-    )
-
-
 def _serialize_run(r: Run) -> dict:
     """Spec B.3 GET /v1/runs/<id> response shape."""
     out = {
@@ -175,19 +160,6 @@ async def _emit_event(db: AsyncSession, run_id: str, kind: str, payload: dict) -
         )
     )
     return seq
-
-
-async def _persist_transition(db: AsyncSession, run: Run, transition) -> None:
-    run.status = transition.status.value
-    run.updated_at = time.time()
-    if transition.status.terminal:
-        run.completed_at = run.updated_at
-    if transition.error_kind:
-        run.error_kind = transition.error_kind.value
-        run.error_message = transition.error_message
-    # turns_used → model_calls; the FSM increments on model returns
-    if transition.turns_used != (run.model_calls or 0):
-        run.model_calls = transition.turns_used
 
 
 # ── POST /v1/runs ────────────────────────────────────────────────────────────
@@ -446,54 +418,24 @@ async def post_tool_result(
             f"tool_use_id mismatch: run is awaiting {run.current_tool_use_id!r}",
         )
 
-    # Append the tool_result message to the conversation; FSM transitions to RUNNING.
-    seq_res = await db.execute(
-        select(RunMessage.seq)
-        .where(RunMessage.run_id == run.id)
-        .order_by(RunMessage.seq.desc())
-        .limit(1)
-    )
-    last_seq = (seq_res.scalar() or 0) + 1
-    db.add(
-        RunMessage(
-            run_id=run.id,
-            seq=last_seq,
-            role="user",
-            content=[
-                {
-                    "type": "tool_result",
-                    "tool_use_id": tool_use_id,
-                    "content": body.get("output_text") or "",
-                    "is_error": bool(body.get("is_error", False)),
-                }
-            ],
-            tokens=0,
-            created_at=time.time(),
+    raw = presented_api_key(request.headers.get("x-api-key"), request.headers.get("authorization"))
+    try:
+        updated = await run_worker.submit_tool_result(
+            db,
+            run,
+            raw_key=raw,
+            tool_use_id=tool_use_id,
+            output_text=body.get("output_text") or "",
+            is_error=bool(body.get("is_error", False)),
+            exec_ms=body.get("exec_ms"),
         )
-    )
-    transition = advance(_ctx_from_row(run), EventKind.TOOL_RESULT, time.time())
-    await _persist_transition(db, run, transition)
-    run.tool_calls = (run.tool_calls or 0) + 1
-    run.current_tool_use_id = None
-    run.current_tool_name = None
-    run.current_tool_input = None
-    await _emit_event(
-        db,
-        run.id,
-        "tool_use_received",
-        {
-            "tool_use_id": tool_use_id,
-            "exec_ms": body.get("exec_ms"),
-        },
-    )
-    await db.commit()
-    # R2: worker is parked waiting for tool_result. Poke it via the per-run
-    # wakeup Event so it picks up the new conversation tail without polling.
-    # If the worker isn't on this node (cluster handoff, R5), spawn one
-    # locally — the FSM is the source of truth, the task is just plumbing.
-    run_worker.wake(run.id)
-    run_worker.spawn(run.id)
-    return JSONResponse(_serialize_run(run))
+    except run_worker.ToolResultDenied:
+        raise HTTPException(403, "Tool result is no longer authorized.") from None
+    if updated is None:
+        raise HTTPException(409, "Run changed. Check the pending tool on the current owner.")
+    if updated.status == RunStatus.CANCELLED.value:
+        raise HTTPException(410, "run was cancelled; tool result discarded")
+    return JSONResponse(_serialize_run(updated))
 
 
 # ── GET /v1/runs/{run_id}/events ─────────────────────────────────────────────
