@@ -86,12 +86,23 @@ GET /.well-known/lmrh-config HTTP/1.1
     "registry_max_age_sec": 3600
   },
   "supported_dims": [
-    "task", "cost", "latency", "region",
-    "cache", "provider-hint", "exclude",
-    "cost-class", "tools", "vision"
+    "accelerator", "cache", "cascade", "context-length",
+    "cost", "effort", "exclude", "fallback-chain",
+    "freshness", "hedge", "latency", "max-cost-per-1k",
+    "max-ttft", "modality", "provider-hint", "refusal-rate",
+    "refuse-tolerance", "region", "residency", "safety-max",
+    "safety-min", "task", "tenant"
   ]
 }
 ```
+
+The `supported_dims` array lists recognized built-in hint names. The
+registry also describes runtime extensions. Recognition of `accelerator`
+and `residency` does not guarantee that a device or warm model is available.
+Use an authenticated quote to check observed placement when supported.
+Older responses advertised `cost-class`, `vision` and `tools` as separate
+dimensions. For a cost preference use `cost`. For visual input use
+`modality=vision`. Check each model's `native_tools` field for tool support.
 
 When `lmrh_v2_enabled=false`, the response advertises only
 `supported_versions: ["1.2"]` and a smaller `endpoints` map. v1.x

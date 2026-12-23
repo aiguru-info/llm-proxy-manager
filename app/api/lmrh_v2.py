@@ -43,6 +43,7 @@ from app.config import settings
 from app.models.database import get_db
 from app.models.db import ApiKey
 from app.routing.lmrh import snapshot as snap_mod
+from app.routing.lmrh.types import BUILTIN_DIMENSIONS
 
 router = APIRouter(tags=["lmrh-v2"])
 
@@ -297,18 +298,7 @@ async def well_known_config() -> dict:
         "endpoints": endpoints,
         "polling": polling,
         "cache": cache,
-        "supported_dims": [
-            "task",
-            "cost",
-            "latency",
-            "region",
-            "cache",
-            "provider-hint",
-            "exclude",
-            "cost-class",
-            "tools",
-            "vision",
-        ],
+        "supported_dims": list(BUILTIN_DIMENSIONS),
     }
 
 

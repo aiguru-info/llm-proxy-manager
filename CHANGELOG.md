@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.20 (unreleased)
+
+- Align the well-known routing hints with the built-in registry, including
+  accelerator and residency. Stop reporting a recognized refusal preference
+  as unknown. No scoring or placement changes.
+
 ### v5.23.19 (unreleased)
 
 - Add optional administrator metrics for local accelerator admission.
