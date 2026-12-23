@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.33 (unreleased)
+
+- Apply current system restrictions on every blocklist lookup. Discard
+  cached key restrictions after a peer edit commits. Retry a failed key
+  lookup on the next request.
+
 ### v5.23.32 (unreleased)
 
 - Recover an ordinary Run saved just before its worker started. Respect

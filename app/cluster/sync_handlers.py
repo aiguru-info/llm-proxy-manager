@@ -709,13 +709,15 @@ def _parse_iso_keep_naive(v):
     return None
 
 
-async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float] | None:
+async def _apply_api_keys(
+    db: AsyncSession, rows: list[dict]
+) -> tuple[dict[str, float] | None, set[str]]:
     """v5.0.10 — extracted from ``apply_sync``. Merge incoming api_keys.
 
-    Returns the ``peer_costs`` dict (key_id → total_cost_usd reported by
-    the peer for this row), or None when a deletion cannot be interpreted.
-    The caller commits the valid rows and reports an incomplete delivery
-    without replacing the previous budget snapshot in that case.
+    Return the peer costs and the local key IDs whose policy changed.
+    For an incomplete delivery, return None for costs so the caller can
+    keep the previous budget snapshot. Valid rows can still be committed.
+    Invalidate policy only after the changes become visible to readers.
 
     - **Tombstone-aware** (v3.0.20): a peer's ``deleted_at`` propagates
       locally when we have no tombstone OR peer's stamp is newer; a
@@ -742,6 +744,7 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
     """
     from app.models.db import ApiKey
 
+    policy_keys: set[str] = set()
     peer_costs: dict[str, float] = {}
     complete = True
     for k_data in rows:
@@ -808,28 +811,10 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
                 existing.lmrh_quotes_rpm = k_data["lmrh_quotes_rpm"]
             if "blocked_companies" in k_data:
                 existing.blocked_companies = k_data["blocked_companies"]
-                try:
-                    from app.compliance.policy import (
-                        invalidate_blocklist_cache,
-                    )
-
-                    invalidate_blocklist_cache(existing.id)
-                except Exception:
-                    pass
-            # v5.2.0 / Batch V2 — fine-grained policy fields. Same
-            # membership-test pattern as blocked_companies so pre-v5.2.0
-            # peers (which don't push these keys) don't clobber local
-            # state on the receiver. Same cache invalidation applies.
+                policy_keys.add(existing.id)
             if "allowed_companies" in k_data:
                 existing.allowed_companies = k_data["allowed_companies"]
-                try:
-                    from app.compliance.policy import (
-                        invalidate_blocklist_cache,
-                    )
-
-                    invalidate_blocklist_cache(existing.id)
-                except Exception:
-                    pass
+                policy_keys.add(existing.id)
             if "blocked_models" in k_data:
                 existing.blocked_models = k_data["blocked_models"]
             if "allowed_models" in k_data:
@@ -854,6 +839,7 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
                 complete = False
                 continue
             # Keep a deletion even on first sight. A delayed edit must see that decision.
+            policy_keys.add(k_data["id"])
             db.add(
                 ApiKey(
                     id=k_data["id"],
@@ -887,7 +873,7 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
         key_id = k_data.get("id")
         if peer_deleted_at is None and key_id and "total_cost_usd" in k_data:
             peer_costs[key_id] = float(k_data["total_cost_usd"])
-    return peer_costs if complete else None
+    return (peer_costs if complete else None), policy_keys
 
 
 async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:

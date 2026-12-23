@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Effective company blocklist
+
+The short-lived cache holds only the key's blocked companies. Each
+lookup combines them with the current process settings. After a peer
+key update commits, the receiver evicts each affected entry, including
+valid edits from a partially accepted batch. A generation counter keeps
+older reads from refilling the cache. The separate full routing policy
+continues to read the database directly.
+
 ## Routing hint discovery
 
 The built-in dimension names in `app/routing/lmrh/types.py` feed the
