@@ -1,3 +1,12 @@
+# Run worker transitions (5.23.48 candidate)
+
+A queued or active worker discards its pending write if another request
+cancelled the Run, changed ownership or advanced the step. The worker
+then reads the current state. A failed transition commit leaves listeners
+and peers at the prior state. A peer can still lag when delivery fails.
+No configuration or schema change is required. Older gateways retain
+the previous write behavior.
+
 # Run tool replies (5.23.47 candidate)
 
 If a tool reply times out, check the Run on its current owner before

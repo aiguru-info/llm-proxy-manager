@@ -126,22 +126,25 @@ def _is_timeout_err(exc: BaseException) -> bool:
 # ── DB helpers (the worker does its own session per step) ───────────────────
 
 
-async def _emit(db: AsyncSession, run_id: str, kind: str, payload: dict) -> None:
-    """R4: emit through the in-memory broker (sub-100ms to live SSE
-    consumers) AND persist to RunEvent (durability + Last-Event-ID
-    replay across worker restart). The DB row's seq is the canonical
-    one — we read it back so the broker stays consistent."""
+async def _stage_event(db: AsyncSession, run_id: str, kind: str, payload: dict) -> RunEvent:
     from sqlalchemy import func
 
+    last = await db.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run_id))
+    event = RunEvent(run_id=run_id, seq=(last or 0) + 1, kind=kind, payload=payload, ts=_now())
+    db.add(event)
+    return event
+
+
+def _publish(event: RunEvent) -> None:
     from app.runs import event_bus
 
-    res = await db.execute(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run_id))
-    seq = (res.scalar() or 0) + 1
-    ts = _now()
-    db.add(RunEvent(run_id=run_id, seq=seq, kind=kind, payload=payload, ts=ts))
-    # Publish to live subscribers immediately. The DB commit happens at
-    # the worker's natural commit point; live consumers don't wait for it.
-    event_bus.publish(run_id, seq=seq, kind=kind, payload=payload or {}, ts=ts)
+    event_bus.publish(
+        event.run_id, seq=event.seq, kind=event.kind, payload=event.payload or {}, ts=event.ts
+    )
+
+
+async def _emit(db: AsyncSession, run_id: str, kind: str, payload: dict) -> None:
+    _publish(await _stage_event(db, run_id, kind, payload))
 
 
 def _ctx_from_row(r: Run) -> RunCtx:
@@ -153,17 +156,52 @@ def _ctx_from_row(r: Run) -> RunCtx:
     )
 
 
-async def _persist_transition(db: AsyncSession, run: Run, transition) -> None:
-    run.status = transition.status.value
-    run.updated_at = _now()
+async def _claim_transition(db: AsyncSession, run: Run, transition) -> None:
+    """A late step must not replace cancellation, a handoff or a newer turn."""
+    from sqlalchemy import update
+
+    now = _now()
+    # A model response may already have a pending assistant message. Claim
+    # the step before flushing that message or allocating its event number.
+    with db.no_autoflush:
+        changed = await db.scalar(
+            update(Run)
+            .where(
+                Run.id == run.id,
+                Run.api_key_id == run.api_key_id,
+                Run.owner_node_id == run.owner_node_id,
+                Run.status == run.status,
+                Run.updated_at == run.updated_at,
+                Run.deadline_ts == run.deadline_ts,
+            )
+            .values(status=transition.status.value, updated_at=now)
+            .returning(Run)
+            .execution_options(populate_existing=True, synchronize_session=False)
+        )
+        current = (await db.execute(_owned_run(run.id, Run.id))).one_or_none()
+        if (
+            changed is None
+            or current is None
+            or (transition.status is not RunStatus.EXPIRED and not _key_allows_run(current))
+        ):
+            await db.rollback()
+            raise _RunChanged
+
     if transition.status.terminal:
-        run.completed_at = run.updated_at
+        run.completed_at = now
     if transition.error_kind:
         run.error_kind = transition.error_kind.value
         run.error_message = transition.error_message
     if transition.turns_used != (run.model_calls or 0):
         run.model_calls = transition.turns_used
-    await _replicate_transition(run, terminal=transition.status.terminal)
+
+
+async def _commit_transition(db: AsyncSession, run: Run, kind: str, payload: dict) -> None:
+    """Send the complete committed state without holding a database write lock."""
+    event = await _stage_event(db, run.id, kind, payload)
+    await db.commit()
+    _publish(event)
+    await _replicate_transition(run, terminal=RunStatus(run.status).terminal)
 
 
 async def _replicate_transition(run: Run, *, terminal: bool) -> None:
@@ -688,26 +726,24 @@ async def _step_check_deadline(db, run, ctx) -> str | None:
     if ctx.status.terminal or _now() < run.deadline_ts:
         return None
     t = advance(ctx, EventKind.DEADLINE_EXCEEDED, _now())
-    await _persist_transition(db, run, t)
-    await _emit(
+    await _claim_transition(db, run, t)
+    await _commit_transition(
         db,
-        run.id,
+        run,
         "expired",
         {
             "deadline_ts": run.deadline_ts,
             "total_ms": int((run.completed_at - run.created_at) * 1000),
         },
     )
-    await db.commit()
     return _STEP_RETURN
 
 
 async def _step_queued(db, run, ctx) -> str:
     """QUEUED → RUNNING; emit run_started; loop."""
     t = advance(ctx, EventKind.START, _now())
-    await _persist_transition(db, run, t)
-    await _emit(db, run.id, "run_started", {})
-    await db.commit()
+    await _claim_transition(db, run, t)
+    await _commit_transition(db, run, "run_started", {})
     return _STEP_CONTINUE
 
 
@@ -791,10 +827,10 @@ async def _fail_run(db, run, ctx, exc, kind):
         _now(),
         {"detail": str(exc) or repr(exc)},
     )
-    await _persist_transition(db, run, t)
-    await _emit(
+    await _claim_transition(db, run, t)
+    await _commit_transition(
         db,
-        run.id,
+        run,
         "failed",
         {
             "error": str(exc),
@@ -802,7 +838,6 @@ async def _fail_run(db, run, ctx, exc, kind):
             "last_provider_used": run.last_provider_id,
         },
     )
-    await db.commit()
 
 
 async def _step_running(db, run, run_id, ctx, excluded_provider_ids) -> str:
@@ -849,15 +884,15 @@ async def _handle_tool_use(db, run, tool_use) -> str:
     """Model returned a tool_use block → REQUIRES_TOOL or terminal-fail
     if max_turns hit / deadline already past."""
     t = advance(_ctx_from_row(run), EventKind.MODEL_RETURNED_TOOL, _now())
-    await _persist_transition(db, run, t)
+    await _claim_transition(db, run, t)
 
     if t.status is RunStatus.REQUIRES_TOOL:
         run.current_tool_use_id = tool_use["id"]
         run.current_tool_name = tool_use["name"]
         run.current_tool_input = tool_use["input"]
-        await _emit(
+        await _commit_transition(
             db,
-            run.id,
+            run,
             "tool_use_requested",
             {
                 "tool_use_id": tool_use["id"],
@@ -865,13 +900,12 @@ async def _handle_tool_use(db, run, tool_use) -> str:
                 "input": tool_use["input"],
             },
         )
-        await db.commit()
         return _STEP_CONTINUE  # outer loop sees REQUIRES_TOOL → waits
 
     if t.status is RunStatus.FAILED and t.error_kind is ErrorKind.TOOL_LOOP_EXCEEDED:
-        await _emit(
+        await _commit_transition(
             db,
-            run.id,
+            run,
             "failed",
             {
                 "error": t.error_message,
@@ -879,36 +913,32 @@ async def _handle_tool_use(db, run, tool_use) -> str:
                 "last_provider_used": run.last_provider_id,
             },
         )
-        await db.commit()
         return _STEP_RETURN
 
     if t.status is RunStatus.EXPIRED:
-        await _emit(
+        await _commit_transition(
             db,
-            run.id,
+            run,
             "expired",
             {
                 "deadline_ts": run.deadline_ts,
                 "total_ms": int((run.completed_at - run.created_at) * 1000),
             },
         )
-        await db.commit()
         return _STEP_RETURN
 
-    # Defensive: any other terminal kind, just commit + exit
-    await db.commit()
-    return _STEP_RETURN
+    raise RuntimeError("Unexpected tool transition")
 
 
 async def _handle_terminal_text(db, run, blocks) -> str:
     """Model returned text-only → COMPLETED (or EXPIRED if deadline hit)."""
     t = advance(_ctx_from_row(run), EventKind.MODEL_RETURNED_TEXT, _now())
-    await _persist_transition(db, run, t)
+    await _claim_transition(db, run, t)
     if t.status is RunStatus.COMPLETED:
         run.result_text = _terminal_text(blocks)
-        await _emit(
+        await _commit_transition(
             db,
-            run.id,
+            run,
             "completed",
             {
                 "result_text": run.result_text,
@@ -916,16 +946,15 @@ async def _handle_terminal_text(db, run, blocks) -> str:
             },
         )
     elif t.status is RunStatus.EXPIRED:
-        await _emit(
+        await _commit_transition(
             db,
-            run.id,
+            run,
             "expired",
             {
                 "deadline_ts": run.deadline_ts,
                 "total_ms": int((run.completed_at - run.created_at) * 1000),
             },
         )
-    await db.commit()
     return _STEP_RETURN
 
 
@@ -958,8 +987,11 @@ async def _drive(run_id: str) -> None:
             run = row[0]
             ctx = _ctx_from_row(run)
 
-            # Deadline check at every iteration boundary
-            if (await _step_check_deadline(db, run, ctx)) == _STEP_RETURN:
+            try:
+                expired = await _step_check_deadline(db, run, ctx)
+            except _RunChanged:
+                continue
+            if expired == _STEP_RETURN:
                 _cleanup()
                 return
 
@@ -969,13 +1001,12 @@ async def _drive(run_id: str) -> None:
                 return
 
             # State-machine dispatch
-            if ctx.status is RunStatus.QUEUED:
-                if (await _step_queued(db, run, ctx)) == _STEP_CONTINUE:
-                    continue
-
-            elif ctx.status is RunStatus.RUNNING:
+            if ctx.status in (RunStatus.QUEUED, RunStatus.RUNNING):
                 try:
-                    step = await _step_running(db, run, run_id, ctx, excluded_provider_ids)
+                    if ctx.status is RunStatus.QUEUED:
+                        step = await _step_queued(db, run, ctx)
+                    else:
+                        step = await _step_running(db, run, run_id, ctx, excluded_provider_ids)
                 except _RunChanged:
                     continue
                 if step == _STEP_RETURN:
