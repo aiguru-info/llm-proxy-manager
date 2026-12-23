@@ -6,12 +6,9 @@ tool emulation, CoT-E) without spending real API credits.
 """
 
 import requests
-import urllib3
 
-urllib3.disable_warnings()
-
-from tests.conftest import BASE_URL  # noqa: E402
-from tests.integration.conftest import collect_sse  # noqa: E402
+from tests.conftest import BASE_URL
+from tests.integration.conftest import collect_sse
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -57,7 +54,6 @@ def post_messages(headers, body, stream=False):
         headers=headers,
         json={**body, "stream": stream},
         stream=stream,
-        verify=False,
         timeout=30,
     )
 
@@ -68,7 +64,6 @@ def post_completions(headers, body, stream=False):
         headers=headers,
         json={**body, "stream": stream},
         stream=stream,
-        verify=False,
         timeout=30,
     )
 

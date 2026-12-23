@@ -1,7 +1,7 @@
 # Agent system — llm-proxy-v2
 
 How the portable agent system is laid out, how to invoke it, the model-routing policy, and the
-open self-healing backlog. Installed 2026-08-09 (Core-first pass via the `agent-system-setup` skill).
+verification workflow. Installed 2026-08-09 (Core-first pass via the `agent-system-setup` skill).
 
 ## Layout
 - **`AGENTS.md`** — canonical, always-loaded project contract (commands, boundaries, DoD,
@@ -58,15 +58,17 @@ minimal, layered gates for a follow-up (operator to approve before wiring):
   (`.claude/skills/*` resolve into `.agents/skills/`); a docs-drift check (version pins).
 - **Daily / scheduled:** full unit suite + integration/Playwright + dependency/security scan.
 - **Release:** `release-gate` checklist. Do NOT put the full regression suite on every edit.
-**Promotion path:** drive `tests/known_failures.txt` to zero → make the full unit suite a required
-PR check (today it is `continue-on-error`). Tracked in `docs/roadmap.md` M2.
 
-## Self-healing backlog (drift found; record-only this pass)
-- `bug-log.md` and `refactor-log.md` exist at **both** repo root and `docs/` with divergent content —
-  consolidate to one canonical each (mirror the `docs/architecture.md` → root pointer pattern).
-- `architecture.md` header says v5.21.8; `app/__version__.py` is v5.22.3 — refresh at arc end.
-- CI is narrow (4 gating tests) with 64 known-fail tests and 9 uncommitted test files — see roadmap M2.
-- `CLAUDE.md` version drift fixed this pass (now points to `docs/current-state.md`).
+## Current verification
+
+The [CI guide](testing.md) describes the checks in force. Unit failures
+block CI and the unit exclusion list is empty. Separate API and browser
+jobs run against disposable instances. Each browser file excluded from
+the API job must appear in the browser job.
+
+Use the [roadmap](roadmap.md) for resolved foundation work and remaining
+items. The [architecture](../architecture.md), [bug log](../bug-log.md)
+and [refactor log](../refactor-log.md) live at the repository root.
 
 ## Guardrails (apply to every agent/skill)
 No push/tag/publish/deploy without explicit approval · no remote/cluster/DB mutation on peers

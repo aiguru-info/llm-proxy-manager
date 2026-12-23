@@ -1,11 +1,4 @@
-"""
-Playwright integration tests for llm-proxy v2 UI and API.
-Runs against the live deployment at https://www.voipguru.org/llm-proxy/
-
-Run with:
-    playwright install chromium
-    python -m pytest tests/integration/test_playwright_ui.py -v
-"""
+"""Playwright tests for the dashboard. See docs/testing.md for target selection."""
 
 import os
 import re
@@ -20,7 +13,7 @@ import pytest
 # turning a clear ConnectionError into a confusing one. The branch is
 # rare by nature, so nothing would have caught this until it fired.
 import requests
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, expect
 
 # v5.22.38 — target and credentials come from tests/conftest.py, the single
 # source of truth. This file used to carry its own BASE_URL default of production, which meant:
@@ -36,23 +29,6 @@ from tests.conftest import ADMIN_PASS, ADMIN_USER, BASE_URL  # noqa: F401
 # public repo — confirmed 2026-08-12 by fetching it anonymously from
 # raw.githubusercontent.com. Shared instances use LLMPROXY_TEST_ADMIN_PASS;
 # isolated runs provision their own disposable administrator.
-
-
-@pytest.fixture(scope="session")
-def browser():
-    with sync_playwright() as p:
-        br = p.chromium.launch(headless=True, args=["--no-sandbox"])
-        yield br
-        br.close()
-
-
-@pytest.fixture
-def page(browser):
-    """Fresh isolated browser context per test — no shared cookies."""
-    ctx = browser.new_context(ignore_https_errors=True)
-    pg = ctx.new_page()
-    yield pg
-    ctx.close()
 
 
 def login(page: Page):
@@ -1688,10 +1664,7 @@ class TestResponsiveLayout:
     @pytest.mark.parametrize("vp_name,width,height", VIEWPORTS)
     @pytest.mark.parametrize("path,heading", PAGES)
     def test_no_horizontal_overflow(self, browser, vp_name, width, height, path, heading):
-        ctx = browser.new_context(
-            viewport={"width": width, "height": height},
-            ignore_https_errors=True,
-        )
+        ctx = browser.new_context(viewport={"width": width, "height": height})
         pg = ctx.new_page()
         try:
             login(pg)

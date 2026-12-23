@@ -12,12 +12,9 @@ import time
 
 import pytest
 import requests
-import urllib3
 
-urllib3.disable_warnings()
-
-from tests.conftest import BASE_URL  # noqa: E402
-from tests.integration.conftest import collect_sse  # noqa: E402
+from tests.conftest import BASE_URL
+from tests.integration.conftest import collect_sse
 
 pytestmark = pytest.mark.real_providers
 
@@ -135,9 +132,7 @@ def _all_providers_with_cb_cycling(admin_session, real_providers):
 
 
 def _post(url, headers, body, stream=False, timeout=60):
-    return requests.post(
-        url, headers=headers, json=body, stream=stream, verify=False, timeout=timeout
-    )
+    return requests.post(url, headers=headers, json=body, stream=stream, timeout=timeout)
 
 
 def _anthropic_text(resp_json: dict) -> str:

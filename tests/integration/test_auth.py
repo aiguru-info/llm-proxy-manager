@@ -1,17 +1,13 @@
 """Auth API tests — login, logout, session, unauthorized access."""
 
 import requests
-import urllib3
 
-urllib3.disable_warnings()
-
-from tests.conftest import ADMIN_PASS, ADMIN_USER, BASE_URL  # noqa: E402
+from tests.conftest import ADMIN_PASS, ADMIN_USER, BASE_URL
 
 
 class TestLogin:
     def test_valid_login_returns_user(self):
         s = requests.Session()
-        s.verify = False
         r = s.post(
             f"{BASE_URL}/api/auth/login", json={"username": ADMIN_USER, "password": ADMIN_PASS}
         )
@@ -22,13 +18,11 @@ class TestLogin:
 
     def test_wrong_password_rejected(self):
         s = requests.Session()
-        s.verify = False
         r = s.post(f"{BASE_URL}/api/auth/login", json={"username": ADMIN_USER, "password": "wrong"})
         assert r.status_code == 401
 
     def test_unknown_user_rejected(self):
         s = requests.Session()
-        s.verify = False
         r = s.post(f"{BASE_URL}/api/auth/login", json={"username": "nobody", "password": "x"})
         assert r.status_code == 401
 
@@ -41,21 +35,18 @@ class TestLogin:
 class TestUnauthorized:
     def test_providers_requires_auth(self):
         s = requests.Session()
-        s.verify = False
         s.headers["X-Requested-With"] = "XMLHttpRequest"
         r = s.get(f"{BASE_URL}/api/providers")
         assert r.status_code == 401
 
     def test_settings_requires_auth(self):
         s = requests.Session()
-        s.verify = False
         s.headers["X-Requested-With"] = "XMLHttpRequest"
         r = s.get(f"{BASE_URL}/api/settings")
         assert r.status_code == 401
 
     def test_apikeys_requires_auth(self):
         s = requests.Session()
-        s.verify = False
         s.headers["X-Requested-With"] = "XMLHttpRequest"
         r = s.get(f"{BASE_URL}/api/keys")
         assert r.status_code == 401
@@ -64,7 +55,7 @@ class TestUnauthorized:
         """Health endpoint must be reachable without auth (used by cluster peers)."""
         import re
 
-        r = requests.get(f"{BASE_URL}/health", verify=False)
+        r = requests.get(f"{BASE_URL}/health")
         assert r.status_code == 200
         d = r.json()
         assert "status" in d
@@ -76,7 +67,6 @@ class TestUnauthorized:
 class TestLogout:
     def test_logout_invalidates_session(self):
         s = requests.Session()
-        s.verify = False
         s.headers["X-Requested-With"] = "XMLHttpRequest"
         s.post(f"{BASE_URL}/api/auth/login", json={"username": ADMIN_USER, "password": ADMIN_PASS})
         # Confirm session works

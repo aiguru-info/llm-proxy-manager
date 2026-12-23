@@ -14,12 +14,21 @@ with `make test-gateway-recovery`. The pool load harness requires a private
 tests use a mock transport and never generate gateway traffic.
 
 ## Layout
-- `tests/unit/`: 378 test files (2026-11-18). Hermetic: no outbound connections, asserted in CI.
-  Run: `make test` (`pytest tests/unit -v`).
-- `tests/integration/`: 14 test files, incl. Playwright UI (`test_playwright_ui.py`). They skip
-  unless a target is chosen: `LLMPROXY_TEST_EPHEMERAL=1` boots a private throwaway instance
-  (`tests/_ephemeral.py`, what CI uses); `LLMPROXY_TEST_LIVE=1` + `LLMPROXY_TEST_BASE_URL=<url>`
-  aims at a real deployment on purpose. Nothing targets production by default (`tests/conftest.py`).
+- Run `make test` for `tests/unit/`. CI also runs the suite with non-loopback
+  connections blocked.
+- Tests in `tests/integration/` skip by default. Set
+  `LLMPROXY_TEST_EPHEMERAL=1` to use a disposable gateway. The mock provider
+  uses an OS-assigned loopback port and registers that exact address. It
+  stores synthetic requests in memory until teardown.
+- A shared target requires separate authorization, `LLMPROXY_TEST_LIVE=1`
+  and an explicit `LLMPROXY_TEST_BASE_URL`. Review each selected test for
+  writes before using a shared service. For an authorized container target,
+  the mock binds the configured Docker bridge address. The HTTP endpoints
+  for inspecting received inputs and changing replies are loopback only.
+  HTTPS clients verify the server certificate. For a private test issuer,
+  use the test browser’s trust store and point `REQUESTS_CA_BUNDLE` at the
+  approved CA bundle for Python. Keep trust settings local to the test
+  environment. Never supply production credentials to these tests.
 - **`tests/known_failures.txt` is empty** (since v5.22.37) and must stay empty. Its header also
   records the few tests that fail only inside the production image. The original integration triage is
   archived in [the test history](recovery/integration-triage-history.txt).
@@ -67,9 +76,23 @@ See the [original dashboard triage](recovery/dashboard-triage-history.txt).
 - **`integration-ephemeral`**: `tests/integration` with `LLMPROXY_TEST_EPHEMERAL=1`, excluding the
   browser-driven files, followed by
   `tools/check_integration_hermetic.py`.
-- **`playwright-ui`**: builds the frontend, installs Chromium, runs
-  `tests/integration/test_playwright_ui.py` against the ephemeral instance (12-minute job cap,
-  120 s per-test timeout), with no per-test deselections.
+- **`playwright-ui`** builds the frontend, installs Chromium and runs every
+  browser file excluded from the API job. The five files share one browser
+  driver with a fresh context for each test. The job has a 12-minute limit
+  and a 120-second timeout per test.
+
+The activity detail, key self-edit, refusal preference and provider override
+tests run only on a disposable gateway. They use the mock provider and
+temporary keys. Run the four files in isolation with a built frontend and
+Chromium installed.
+
+```sh
+LLMPROXY_TEST_EPHEMERAL=1 python -m pytest -o asyncio_mode=strict \
+  tests/integration/test_v5205_load_detail_button.py \
+  tests/integration/test_v5210_self_edit_ui_pin.py \
+  tests/integration/test_v5212_default_refuse_tolerance_ui_pin.py \
+  tests/integration/test_manual_override_flow.py
+```
 
 Path-filtered workflows run only when their area (or the `Makefile`) changes:
 `gateway-offline-recovery.yml` (`make test-gateway-recovery lint-gateway-recovery`),

@@ -4,13 +4,15 @@ Integration-test conftest — fixtures that manipulate live proxy state.
 
 import os
 import time
+import uuid
+from urllib.parse import urlsplit
 
 import pytest
 import requests
 
 from tests.conftest import ADMIN_PASS as ADMIN_PASS
 from tests.conftest import ADMIN_USER as ADMIN_USER
-from tests.conftest import BASE_URL
+from tests.conftest import BASE_URL, LIVE_TARGET_IS_SHARED
 
 
 class _RedactedHeaders(dict):
@@ -183,3 +185,63 @@ def mock_ctl(mock_server):
             return r[-1] if r else {}
 
     return Ctl()
+
+
+@pytest.fixture(scope="session")
+def browser():
+    # Playwright permits a single synchronous driver on the current thread.
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(headless=True, args=["--no-sandbox"])
+        try:
+            yield browser
+        finally:
+            browser.close()
+
+
+@pytest.fixture
+def page(browser):
+    context = browser.new_context()
+    try:
+        yield context.new_page()
+    finally:
+        context.close()
+
+
+@pytest.fixture
+def disposable_dashboard(request):
+    """Skip before obtaining a browser or authenticating to any shared deployment."""
+    if (
+        os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1"
+        or LIVE_TARGET_IS_SHARED
+        or urlsplit(BASE_URL).hostname != "127.0.0.1"
+    ):
+        pytest.skip("These controls require an isolated gateway and synthetic records")
+    page = request.getfixturevalue("page")
+    response = page.request.post(
+        f"{BASE_URL}/api/auth/login", data={"username": ADMIN_USER, "password": ADMIN_PASS}
+    )
+    assert response.status == 200
+    return page
+
+
+@pytest.fixture
+def key_editor(disposable_dashboard):
+    """Open a fresh key by name and remove only that key even on test failure."""
+    page = disposable_dashboard
+    name = f"test-controls-{uuid.uuid4().hex[:12]}"
+    url = f"{BASE_URL}/api/keys"
+    created = page.request.post(url, data={"name": name, "key_type": "standard"})
+    assert created.ok
+    key_id = created.json()["id"]
+    try:
+        page.goto(f"{BASE_URL}/keys")
+        row = page.get_by_role("checkbox", name=f"Select {name}", exact=True).locator("..")
+        edit = row.get_by_title("Edit limits + compliance policy", exact=True)
+        edit.click()
+        modal = page.locator(".fixed.inset-0").filter(has_text=f"Edit — {name}")
+        modal.wait_for(timeout=8_000)
+        yield page, key_id, edit, modal
+    finally:
+        assert page.request.delete(f"{url}/{key_id}").ok

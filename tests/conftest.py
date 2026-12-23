@@ -7,11 +7,6 @@ import uuid
 
 import pytest
 import requests
-import urllib3
-
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-import os as _os  # noqa: E402
 
 # ── Where the integration suite points ───────────────────────────────────────
 #
@@ -36,14 +31,14 @@ import os as _os  # noqa: E402
 # ``pytest_collection_modifyitems``), and the sentinel means that even if a
 # future test finds a way around it, it connects to nothing instead of to
 # production.
-_EPHEMERAL_REQUESTED = _os.environ.get("LLMPROXY_TEST_EPHEMERAL") == "1"
-_EXPLICIT_BASE_URL = _os.environ.get("LLMPROXY_TEST_BASE_URL")
+_EPHEMERAL_REQUESTED = os.environ.get("LLMPROXY_TEST_EPHEMERAL") == "1"
+_EXPLICIT_BASE_URL = os.environ.get("LLMPROXY_TEST_BASE_URL")
 
 # ``.invalid`` is reserved by RFC 2606 and can never resolve.
 _UNROUTABLE = "http://llmproxy-tests-not-configured.invalid/llm-proxy2"
 
-ADMIN_USER = _os.environ.get("LLMPROXY_TEST_ADMIN_USER", "admin")
-ADMIN_PASS = _os.environ.get("LLMPROXY_TEST_ADMIN_PASS", "")
+ADMIN_USER = os.environ.get("LLMPROXY_TEST_ADMIN_USER", "admin")
+ADMIN_PASS = os.environ.get("LLMPROXY_TEST_ADMIN_PASS", "")
 if _EPHEMERAL_REQUESTED:
     # The private fixture owns a fresh admin account for this run.
     ADMIN_USER = "admin"
@@ -60,11 +55,6 @@ else:
 
 MOCK_PORT = 9876
 DOCKER_BRIDGE_IP = "172.18.0.1"
-# v5.22.38 — the proxy has to be able to reach the mock. A containerised
-# deployment reaches the host over the docker bridge; an ephemeral instance is a
-# plain host process, so for it the bridge IP is wrong and loopback is right.
-MOCK_HOST = "127.0.0.1" if _os.environ.get("LLMPROXY_TEST_EPHEMERAL") == "1" else DOCKER_BRIDGE_IP
-MOCK_BASE_URL = f"http://{MOCK_HOST}:{MOCK_PORT}"
 
 
 def pytest_addoption(parser):
@@ -209,7 +199,7 @@ def pytest_sessionfinish(session, exitstatus):
 # touching production becomes a deliberate act.
 # v5.22.38 — an ephemeral instance IS a deployment, just a private one, so it
 # satisfies the gate without anyone opting into touching a shared environment.
-LIVE_TESTS_ENABLED = _EPHEMERAL_REQUESTED or _os.environ.get("LLMPROXY_TEST_LIVE") == "1"
+LIVE_TESTS_ENABLED = _EPHEMERAL_REQUESTED or os.environ.get("LLMPROXY_TEST_LIVE") == "1"
 
 # True only when the target is someone else's deployment. Guards the
 # session-finish tombstone purge, which is pointless against a DB that is about
@@ -235,7 +225,6 @@ def _api_session() -> requests.Session:
     """New session with admin credentials and API-friendly headers."""
     require_live_deployment()
     s = requests.Session()
-    s.verify = False
     s.headers.update({"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"})
     r = s.post(f"{BASE_URL}/api/auth/login", json={"username": ADMIN_USER, "password": ADMIN_PASS})
     assert r.status_code == 200, f"Admin login failed: {r.status_code}"
@@ -318,38 +307,38 @@ def real_providers(admin_session) -> list[dict]:
 
 @pytest.fixture(scope="session")
 def mock_server(admin_session):
-    """
-    Start the local mock LLM server and register it as a proxy provider.
-    The mock listens on 0.0.0.0:{MOCK_PORT} so Docker containers reach it
-    via {DOCKER_BRIDGE_IP}:{MOCK_PORT}.
-    """
+    """Use a unique local port. Only an explicit shared test needs the Docker bridge."""
     from tests.mock_llm_server import start_mock_server
 
-    srv = start_mock_server(MOCK_PORT)
-
-    # Register as a provider in the proxy (lowest priority — never selected unless forced)
-    r = admin_session.post(
-        f"{BASE_URL}/api/providers",
-        json={
-            "name": "pytest-mock",
-            "provider_type": "compatible",
-            "api_key": "mock-key",
-            "base_url": MOCK_BASE_URL,
-            "default_model": "mock-gpt",
-            "priority": 99,
-            "enabled": True,
-            "timeout_sec": 15,
-            "exclude_from_tool_requests": False,
-        },
+    srv = (
+        start_mock_server(MOCK_PORT, host=DOCKER_BRIDGE_IP)
+        if LIVE_TARGET_IS_SHARED
+        else start_mock_server()
     )
-    assert r.status_code == 200, f"Mock provider registration failed: {r.status_code}"
-    provider_id = r.json()["id"]
-
-    yield {"id": provider_id, "srv": srv}
-
-    # Teardown
-    admin_session.delete(f"{BASE_URL}/api/providers/{provider_id}")
-    srv.stop()
+    try:
+        # Register as a provider in the proxy (lowest priority — never selected unless forced)
+        r = admin_session.post(
+            f"{BASE_URL}/api/providers",
+            json={
+                "name": "pytest-mock",
+                "provider_type": "compatible",
+                "api_key": "mock-key",
+                "base_url": srv.url,
+                "default_model": "mock-gpt",
+                "priority": 99,
+                "enabled": True,
+                "timeout_sec": 15,
+                "exclude_from_tool_requests": False,
+            },
+        )
+        assert r.status_code == 200, f"Mock provider registration failed: {r.status_code}"
+        provider_id = r.json()["id"]
+        try:
+            yield {"id": provider_id, "srv": srv}
+        finally:
+            admin_session.delete(f"{BASE_URL}/api/providers/{provider_id}")
+    finally:
+        srv.stop()
 
 
 # ── Ephemeral runs need at least one provider ─────────────────────────────────
