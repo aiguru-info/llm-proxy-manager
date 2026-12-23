@@ -21,8 +21,11 @@ from __future__ import annotations
 
 import collections
 import time
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 from fastapi import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # Re-bindable reference so tests can monkeypatch either this module OR
 # the cluster.manager module and still have the override take effect.
@@ -103,5 +106,59 @@ def begin_in_flight(key_id: str) -> None:
 
 def end_in_flight(key_id: str) -> None:
     cur = _burst_counters.get(key_id, 0)
-    if cur > 0:
+    if cur > 1:
         _burst_counters[key_id] = cur - 1
+    else:
+        _burst_counters.pop(key_id, None)
+
+
+@dataclass
+class _RequestSlots:
+    keys: set[str] = field(default_factory=set)
+    closed: bool = False
+
+    def close(self) -> None:
+        self.closed = True
+        for key_id in self.keys:
+            end_in_flight(key_id)
+        self.keys.clear()
+
+
+_slots: ContextVar[_RequestSlots | None] = ContextVar("tier_slots", default=None)
+
+
+def reserve_burst(key_id: str, limit: int) -> None:
+    """Check and count without yielding, at most once for a key in this HTTP request."""
+    slots = _slots.get()
+    if slots is not None and key_id in slots.keys:
+        return
+    _check_burst(key_id, limit)
+    # Direct verification has no response lifetime. Detached tasks can inherit
+    # a completed request's context and must never leave a reservation behind.
+    if slots is not None and not slots.closed:
+        begin_in_flight(key_id)
+        slots.keys.add(key_id)
+
+
+class KeyConcurrencyScope:
+    """Own tier slots through the last response byte, including streamed bodies."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        slots = _RequestSlots()
+        token = _slots.set(slots)
+
+        async def forward(message: Message) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                slots.close()
+
+        try:
+            await self.app(scope, receive, forward)
+        finally:
+            slots.close()
+            _slots.reset(token)

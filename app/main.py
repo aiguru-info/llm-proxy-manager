@@ -85,6 +85,7 @@ from app.api.runs import router as runs_router
 from app.api.settings_api import router as settings_router
 from app.api.tool_prober import router as tool_prober_router
 from app.api.users import router as users_router
+from app.auth.rate_limit_state import KeyConcurrencyScope
 from app.cluster.manager import get_cluster_status as get_cluster_status
 from app.cluster.manager import start_cluster
 from app.config import settings
@@ -997,6 +998,10 @@ async def _lmrh_warning_middleware(request: _LmrhRequest, call_next):
         warnings = ",".join(f"unknown-dim:{n}" for n in unknowns)
         response.headers["X-LMRH-Warnings"] = f"{warnings} register-at:/lmrh/register spec:/lmrh.md"
     return response
+
+
+# Wrap the response sent by all HTTP middleware, including streaming bodies.
+app.add_middleware(KeyConcurrencyScope)
 
 
 # ── Utility endpoints ────────────────────────────────────────────────────────

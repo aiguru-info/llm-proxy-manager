@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.6 (unreleased)
+
+- Enforce each named tier's concurrent request limit per API key and gateway
+  process. A full tier returns 429 with a retry time before dispatch.
+
 ### v5.23.5 (unreleased)
 
 - Return `503 residency_not_warm` with a retry delay when a required warm
