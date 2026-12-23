@@ -41,7 +41,7 @@ from app.auth.rate_limit_state import (
 from app.auth.rate_limit_tiers import get_tier
 from app.budget.tracker import BudgetStatus, check_budget_pre_request
 from app.cluster.sync import get_peer_total_cost
-from app.models.db import ApiKey
+from app.models.db import ApiKey, Run
 
 
 def active_node_count() -> int:
@@ -90,19 +90,20 @@ def _hash_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode()).hexdigest()
 
 
-async def stream_key_active(db: AsyncSession, key_id: str, raw_key: str | None, path: str) -> bool:
-    """Recheck the original credential and path without charging a new request."""
+async def stream_key_active(
+    db: AsyncSession, key_id: str, raw_key: str | None, path: str, *, run_id: str | None = None
+) -> bool:
+    """Recheck the credential, path and optional run owner without charging a request."""
     if not raw_key:
         return False
-    row = (
-        await db.execute(
-            select(ApiKey.key_hash, ApiKey.allowed_paths).where(
-                ApiKey.id == key_id,
-                ApiKey.enabled.is_(True),
-                ApiKey.deleted_at.is_(None),
-            )
-        )
-    ).one_or_none()
+    query = select(ApiKey.key_hash, ApiKey.allowed_paths).where(
+        ApiKey.id == key_id,
+        ApiKey.enabled.is_(True),
+        ApiKey.deleted_at.is_(None),
+    )
+    if run_id is not None:
+        query = query.join(Run, Run.api_key_id == ApiKey.id).where(Run.id == run_id)
+    row = (await db.execute(query)).one_or_none()
     return (
         row is not None
         and secrets.compare_digest(row.key_hash, _hash_key(raw_key))

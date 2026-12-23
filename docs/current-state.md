@@ -1,3 +1,14 @@
+# Run responses (5.23.25 candidate)
+
+Use the same API key to create a run, read its result and follow its
+events. The gateway checks key status, path access and current ownership
+before each saved or live event. Losing access ends the stream. A client
+with access can reconnect with `Last-Event-ID`. Connecting counts as
+one request. Individual events do not consume additional requests.
+
+Run responses and queue receipts use `Cache-Control: private, no-store`.
+Keep intermediary caching disabled for these routes.
+
 # Memory inventory (5.23.24 candidate)
 
 The administrator inventory reports RAM and swap sizes in MiB.

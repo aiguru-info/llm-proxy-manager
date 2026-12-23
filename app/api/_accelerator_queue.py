@@ -114,6 +114,7 @@ def accepted(request, rid):
         {"run_id": rid, "poll": poll, "result": f"{root}/v1/runs/{rid}"},
         status_code=202,
         headers={
+            "Cache-Control": "private, no-store",
             "Location": poll,
             "Retry-After": "5",
             "X-LLMP-Accelerator": "local-gpu-0",
