@@ -2,26 +2,17 @@
 
 import time
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.keys import resolve_api_key_dep
 from app.models.database import get_db
 from app.models.db import ModelCapability, Provider
-from app.providers.local_batch import is_local_batch
 
 router = APIRouter(tags=["models"])
 
-# v3.0.47: require a valid llmp-* key on /v1/models. Pre-v3.0.47 the
-# endpoint was public — anyone hitting the URL got 196 models across
-# all enabled providers, including operator-named provider labels
-# ('Example OpenAI ChatGPT', 'Example-Chat-A', etc.)
-# which leak the billing topology. Operator's bar (2026-05-02): "with
-# an API key the caller is trusted; without one we shouldn't be giving
-# out the catalog." Apply the same auth dependency the chat endpoints
-# use. Auth'd callers still get the full list (no tenant scoping yet —
-# tenant-scoping is a separate enhancement, not requested).
+# Use inference authentication and apply provider ownership before deriving names.
 _AUTH = resolve_api_key_dep()
 
 
@@ -49,6 +40,7 @@ def _infer_kind(model_id: str) -> str:
 
 @router.get("/v1/models")
 async def list_models(
+    response: Response,
     db: AsyncSession = Depends(get_db),
     _key=Depends(_AUTH),
     defaults_only: bool = False,
@@ -82,21 +74,26 @@ async def list_models(
     Identity is ``(provider_id, model_id)``; we de-dupe on ``model_id``
     alone in the response (callers identify models by name, not by which
     provider serves them — and routing handles provider selection).
+    Only shared providers and those owned by this key are listed.
     Defaults are merged in last so a provider's default_model surfaces
     even if no ModelCapability row exists for it.
     """
-    result = await db.execute(
-        select(Provider)
-        .where(Provider.enabled.is_(True))
-        .where(Provider.deleted_at.is_(None))
-        .order_by(Provider.priority)
-    )
-    # A private batch row should be discoverable only by its intended caller.
-    providers = [
-        p
-        for p in result.scalars().all()
-        if not is_local_batch(p) or not p.owned_by_key_id or p.owned_by_key_id == _key.id
-    ]
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers.add_vary_header("Authorization")
+    response.headers.add_vary_header("X-API-Key")
+    # Scope the rows before alias de-duplication so an invisible provider
+    # cannot shadow a shared model that the caller is entitled to see.
+    providers = (
+        await db.scalars(
+            select(Provider)
+            .where(
+                Provider.enabled.is_(True),
+                Provider.deleted_at.is_(None),
+                or_(Provider.owned_by_key_id.is_(None), Provider.owned_by_key_id == _key.id),
+            )
+            .order_by(Provider.priority)
+        )
+    ).all()
     provider_by_id = {p.id: p for p in providers}
     enabled_provider_ids = set(provider_by_id.keys())
     now = int(time.time())

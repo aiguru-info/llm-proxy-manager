@@ -2,6 +2,20 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Model visibility
+
+The model catalog scopes providers before combining defaults and aliases.
+Discovery reads metrics from a periodic snapshot. Each response intersects
+snapshot ownership with the currently enabled provider rows. The public
+summary aggregates only shared rows. A transfer in either direction hides
+the old record until a fresh snapshot arrives.
+
+Conditional GET and stream identifiers cover the visible provider payload
+and metrics window. A timestamp change alone leaves them stable. Each
+new snapshot triggers an authorization check in a short database session
+before any stream data is sent. The backend's resident model name remains
+available to administrators and is omitted from caller diagnostics.
+
 ## Local affinity after a reply
 
 The request slot carries the selected model and caller scope. A completed

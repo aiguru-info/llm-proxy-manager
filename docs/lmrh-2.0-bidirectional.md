@@ -81,7 +81,8 @@ GET /.well-known/lmrh-config HTTP/1.1
     "quotes_max_rate_per_minute": 60
   },
   "cache": {
-    "providers_max_age_sec": 30,
+    "providers_max_age_sec": 0,
+    "health_max_age_sec": 0,
     "registry_max_age_sec": 3600
   },
   "supported_dims": [
@@ -96,6 +97,12 @@ When `lmrh_v2_enabled=false`, the response advertises only
 `supported_versions: ["1.2"]` and a smaller `endpoints` map. v1.x
 clients see the v1.x surface and never know v2 is installed.
 
+### `GET /lmrh/public`
+
+With v2 enabled, this anonymous summary aggregates shared models only.
+Private routes contribute no aliases, variants, cost tiers or availability.
+Clients should fetch a fresh summary when needed.
+
 ### `GET /lmrh/providers`
 
 **Auth**: API key via `Authorization: Bearer ...` or `x-api-key`.
@@ -107,13 +114,22 @@ via the `ApiKey.lmrh_polling_rpm` admin column. The underlying
 snapshot only refreshes every 30 s, so polling faster returns
 duplicates.
 
-ETag-cacheable. Pass `If-None-Match: <last-etag>` for `304 Not Modified`
-between snapshot refreshes.
+Keep each result private to its credential and query. Revalidate before
+reuse by returning the complete ETag in `If-None-Match`, including the
+`W/` prefix. An unchanged visible result returns `304 Not Modified`.
+The tag covers filtered providers and the metrics window. The refresh
+timestamp alone has no effect. A changed ownership record stays hidden
+until the snapshot and the node's current ownership agree.
+
+Stream clients receive updates when that visible result changes.
+A disabled, removed or replaced credential or loss of permission for
+`/lmrh/stream` closes the stream before its next snapshot. Reconnect
+with a credential that permits the route.
 
 ```http
 GET /lmrh/providers HTTP/1.1
 Authorization: Bearer llmp-...
-If-None-Match: "abc123def"
+If-None-Match: W/"abc123def"
 ```
 
 Optional query params:

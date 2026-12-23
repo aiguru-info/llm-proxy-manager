@@ -90,6 +90,26 @@ def _hash_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode()).hexdigest()
 
 
+async def stream_key_active(db: AsyncSession, key_id: str, raw_key: str | None, path: str) -> bool:
+    """Recheck the original credential and path without charging a new request."""
+    if not raw_key:
+        return False
+    row = (
+        await db.execute(
+            select(ApiKey.key_hash, ApiKey.allowed_paths).where(
+                ApiKey.id == key_id,
+                ApiKey.enabled.is_(True),
+                ApiKey.deleted_at.is_(None),
+            )
+        )
+    ).one_or_none()
+    return (
+        row is not None
+        and secrets.compare_digest(row.key_hash, _hash_key(raw_key))
+        and (row.allowed_paths is None or path in row.allowed_paths)
+    )
+
+
 def generate_api_key() -> tuple[str, str]:
     """Returns (raw_key, key_hash). Raw key is shown once and never stored."""
     raw = "llmp-" + secrets.token_urlsafe(32)

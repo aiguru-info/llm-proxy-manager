@@ -2,6 +2,15 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.18 (unreleased)
+
+- Limit model discovery to shared providers and the caller's own routes.
+  Anonymous LMRH discovery summarizes shared routes only.
+- Recheck ownership before serving cached metrics. Scope conditional
+  responses and stream updates to the visible inventory. Close an
+  unauthorized subscription before sending another snapshot.
+- Keep the active backend model name out of resource refusals.
+
 ### v5.23.17 (unreleased)
 
 - Keep a conversation on the model that answered its first local

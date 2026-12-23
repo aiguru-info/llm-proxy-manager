@@ -13,9 +13,9 @@ subscription quota — and use that data to construct optimal
 To avoid a per-poll DB scan (a misbehaving caller could DoS the
 ProviderMetric table), this module maintains a process-local
 ``Snapshot`` that's refreshed by a background task every 30 seconds.
-The endpoint reads from the snapshot in O(1) per request and emits
-an ETag derived from the snapshot identity, so well-behaved clients
-get ``304 Not Modified`` between refreshes.
+Endpoints recheck the provider ownership rows before rendering the
+cached metrics. Conditional GET validators describe only the visible
+representation, so unrelated activity stays private.
 
 Each cluster node maintains its own snapshot (no cross-node sync of
 the snapshot itself — the underlying ProviderMetric data IS already
@@ -40,7 +40,7 @@ import hashlib
 import json
 import logging
 import time as time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func as func
@@ -175,10 +175,8 @@ class LmrhSnapshot:
         # Aggregate by (family, model_id) — same model exposed via
         # multiple routes coalesces into one entry with variants list.
         by_model: dict[tuple[str | None, str], dict] = {}
-        for prov in self.providers:
-            # Skip providers in OPEN circuit — they're not currently
-            # reachable, but ONLY skip if every provider for the model
-            # is open. Track per-model availability below.
+        # A private route must contribute nothing, even to a shared model.
+        for prov in self.for_caller(None):
             for m in prov.models:
                 key = (m.family, m.model_id)
                 entry = by_model.setdefault(
@@ -259,16 +257,35 @@ class LmrhSnapshot:
             "auth_endpoint": "/lmrh/providers",
         }
 
-    def for_caller(self, key_id: str) -> list[_ProviderSnap]:
+    def for_caller(self, key_id: str | None) -> list[_ProviderSnap]:
         """Filter providers per the v2 scope policy (decision #1).
 
         Returns providers visible to ``key_id``: any provider with
         ``owned_by_key_id is None`` (shared) plus those owned by this
-        key. Operator-named providers stay private to their owners.
+        key. An anonymous view receives shared providers only.
         """
         return [
             p for p in self.providers if p.owned_by_key_id is None or p.owned_by_key_id == key_id
         ]
+
+    async def scoped(self, db: AsyncSession, key_id: str | None) -> LmrhSnapshot:
+        """Intersect cached ownership with current authorization.
+
+        A transfer in either direction hides old metadata until a fresh
+        snapshot arrives. Only read scope columns, never rescan metrics.
+        """
+        visible = self.for_caller(key_id)
+        if not visible:
+            return replace(self, providers=[])
+        rows = await db.execute(
+            select(Provider.id, Provider.owned_by_key_id).where(
+                Provider.id.in_([p.id for p in visible]),
+                Provider.enabled.is_(True),
+                Provider.deleted_at.is_(None),
+            )
+        )
+        current = set(rows.tuples())
+        return replace(self, providers=[p for p in visible if (p.id, p.owned_by_key_id) in current])
 
 
 # ── Snapshot building ───────────────────────────────────────────────────

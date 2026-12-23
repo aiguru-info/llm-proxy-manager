@@ -55,6 +55,7 @@ class ResourceUnavailable(Exception):
 
     def headers(self) -> dict[str, str]:
         return {
+            "Cache-Control": "private, no-store",
             "Retry-After": str(int(self.retry_after_sec)),
             "X-LLMP-Accelerator": self.accelerator,
             "X-LLMP-Queue-Depth": str(self.queue_depth),
@@ -70,12 +71,14 @@ class ResourceUnavailable(Exception):
             },
             "llmp": {
                 "accelerator": self.accelerator,
-                "resident_model": self.resident_model,
                 "requested_model": self.requested_model,
                 "retry_after_sec": int(self.retry_after_sec),
                 "queue_depth": self.queue_depth,
                 "remedy": self.remedy,
                 **self.extra,
+                # The backend may be serving a different key. Only the
+                # administrator inventory reports its resident model.
+                "resident_model": None,
             },
         }
 

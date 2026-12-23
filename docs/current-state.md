@@ -1,3 +1,12 @@
+# Model discovery (5.23.18 candidate)
+
+Both model listing modes respect provider ownership. With LMRH v2
+enabled, anonymous discovery shows a summary of shared models. A change
+of owner hides the old record immediately on the node that received
+the change. The new owner may need to wait for the next metrics refresh.
+Refresh client inventories after a change and discard old cached results.
+Operators can still inspect resident models on the administrator page.
+
 # Local conversation affinity (5.23.17 candidate)
 
 With model switching controls enabled, an initial cold load now counts

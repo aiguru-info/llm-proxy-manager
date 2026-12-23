@@ -11,7 +11,8 @@ Operator-approved 2026-05-09; design doc lives in
 
 Auth: same API key as /v1/messages. Per-key scope filter applied at
 render time (operator decision #1 — only providers this key can route
-to). Anonymous access only on `/.well-known/lmrh-config` per RFC 8615.
+to). Anonymous callers see protocol metadata and the shared aggregate
+at ``/lmrh/public`` when v2 is enabled.
 
 Feature flag: ``lmrh_v2_enabled`` setting. When False (default), all
 endpoints return ``404 Not Found`` so v1.x callers don't see them
@@ -25,6 +26,8 @@ duplicates). Override via new ``ApiKey.lmrh_polling_rpm`` column.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import time
 from collections import defaultdict
 from dataclasses import asdict as asdict
@@ -35,7 +38,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.keys import ApiKeyRecord, resolve_api_key_dep
+from app.auth.keys import ApiKeyRecord, presented_api_key, resolve_api_key_dep, stream_key_active
 from app.config import settings
 from app.models.database import get_db
 from app.models.db import ApiKey
@@ -200,6 +203,28 @@ def _render_provider(p: snap_mod._ProviderSnap) -> dict:
     return out
 
 
+_PRIVATE_HEADERS = {"Cache-Control": "private, no-store", "Vary": "Authorization, X-API-Key"}
+
+
+def _private_response(response: Response) -> None:
+    response.headers.update(_PRIVATE_HEADERS)
+
+
+def _snapshot_body(
+    cur: snap_mod.LmrhSnapshot, visible: list[snap_mod._ProviderSnap]
+) -> tuple[bytes, str]:
+    """Use the same caller-visible identity for conditional GET and SSE."""
+    body = {
+        "version": "2.1",
+        "window_sec": cur.window_sec,
+        "providers": [_render_provider(p) for p in visible],
+    }
+    # Ignore the refresh timestamp so identical content can be revalidated.
+    identity = hashlib.sha256(json.dumps(body, default=str).encode()).hexdigest()
+    body["as_of"] = cur.as_of.isoformat()
+    return json.dumps(body, default=str).encode(), identity
+
+
 # ── /.well-known/lmrh-config ──────────────────────────────────────────
 
 
@@ -262,8 +287,8 @@ async def well_known_config() -> dict:
         }
         cache.update(
             {
-                "providers_max_age_sec": 30,
-                "health_max_age_sec": 30,
+                "providers_max_age_sec": 0,
+                "health_max_age_sec": 0,
             }
         )
     return {
@@ -291,7 +316,7 @@ async def well_known_config() -> dict:
 
 
 @router.get("/lmrh/public")
-async def get_public_view(response: Response) -> dict:
+async def get_public_view(response: Response, db: AsyncSession = Depends(get_db)) -> dict:
     """v3.7.18 — public, unauthenticated, redacted aggregate view.
 
     Operator answer to LMRHv2 Q1: "secure info via API only, public
@@ -307,16 +332,15 @@ async def get_public_view(response: Response) -> dict:
     Gated by ``lmrh_v2_enabled`` like other v2 endpoints — returns
     404 when v2 is off so v1.x callers don't see the endpoint exist.
 
-    Public response cache: Cache-Control: public, max-age=60. A
-    60-second TTL is safe since this view aggregates fast-changing
-    per-provider state into slow-changing model-level summaries.
+    Recheck ownership on each request to honor changes between refreshes.
     """
     _ensure_enabled()
     snap = snap_mod.get_current()
     if snap is None:
         raise HTTPException(503, "snapshot not yet built")
-    payload = snap.to_public_view()
-    response.headers["Cache-Control"] = "public, max-age=60"
+    shared = await snap.scoped(db, None)
+    payload = shared.to_public_view()
+    response.headers["Cache-Control"] = "no-store"
     response.headers["LMRH-Version"] = "2.0"
     return payload
 
@@ -327,7 +351,6 @@ async def get_public_view(response: Response) -> dict:
 @router.get("/lmrh/providers")
 async def get_providers(
     request: Request,
-    response: Response,
     type: str | None = None,
     capability: str | None = None,
     db: AsyncSession = Depends(get_db),
@@ -340,7 +363,7 @@ async def get_providers(
       - ``?capability=`` — restrict to providers offering at least one
         model with the given kind (chat / embedding / image / audio)
 
-    Conditional GET via ``If-None-Match`` honored. Cache-Control 30s.
+    Revalidate the caller’s own filtered view with ``If-None-Match``.
     """
     _ensure_enabled()
     await _check_rate_limit(db, key, "providers")
@@ -352,16 +375,8 @@ async def get_providers(
         # caller still gets data; this only happens at boot.
         cur = await snap_mod.rebuild_now(db)
 
-    # Conditional GET — return 304 if client already has this etag
-    inm = request.headers.get("if-none-match")
-    if inm and inm == cur.etag:
-        response.status_code = 304
-        response.headers["ETag"] = cur.etag
-        response.headers["Cache-Control"] = "max-age=30"
-        return response
-
-    # Scope filter (operator decision #1)
-    visible = cur.for_caller(key.id)
+    scoped = await cur.scoped(db, key.id)
+    visible = scoped.providers
 
     # Optional filters from query params
     if type:
@@ -369,30 +384,15 @@ async def get_providers(
     if capability:
         visible = [p for p in visible if any(m.kind == capability for m in p.models)]
 
-    body = {
-        "version": "2.1",
-        "as_of": cur.as_of.isoformat(),
-        "window_sec": cur.window_sec,
-        "providers": [_render_provider(p) for p in visible],
-    }
-    import json as _json
-
-    payload = _json.dumps(body, default=str).encode()
-    response.headers["ETag"] = cur.etag
-    response.headers["Cache-Control"] = "max-age=30"
-    response.headers["Content-Type"] = "application/json"
-    response.body = payload
-    return Response(
-        content=payload,
-        media_type="application/json",
-        headers={
-            "ETag": cur.etag,
-            "Cache-Control": "max-age=30",
-        },
-    )
+    payload, identity = _snapshot_body(cur, visible)
+    etag = f'W/"{identity}"'
+    headers = {**_PRIVATE_HEADERS, "Cache-Control": "private, no-cache", "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=payload, media_type="application/json", headers=headers)
 
 
-@router.get("/lmrh/providers/{provider_id}")
+@router.get("/lmrh/providers/{provider_id}", dependencies=[Depends(_private_response)])
 async def get_provider_one(
     provider_id: str,
     db: AsyncSession = Depends(get_db),
@@ -407,21 +407,21 @@ async def get_provider_one(
     cur = snap_mod.get_current()
     if cur is None:
         cur = await snap_mod.rebuild_now(db)
-    visible = cur.for_caller(key.id)
-    for p in visible:
+    scoped = await cur.scoped(db, key.id)
+    for p in scoped.providers:
         if p.id == provider_id:
             return {
                 "version": "2.0",
                 "as_of": cur.as_of.isoformat(),
                 "provider": _render_provider(p),
             }
-    raise HTTPException(404, "provider not found")
+    raise HTTPException(404, "provider not found", headers=_PRIVATE_HEADERS)
 
 
 # ── /lmrh/quotes ───────────────────────────────────────────────────────
 
 
-@router.get("/lmrh/quotes")
+@router.get("/lmrh/quotes", dependencies=[Depends(_private_response)])
 async def get_quotes(
     request: Request,
     response: Response,
@@ -503,7 +503,8 @@ async def get_quotes(
     cur = snap_mod.get_current()
     if cur is None:
         cur = await snap_mod.rebuild_now(db)
-    visible = {p.id: p for p in cur.for_caller(key.id)}
+    scoped = await cur.scoped(db, key.id)
+    visible = {p.id: p for p in scoped.providers}
 
     candidates = []
     for rank_pos, item in enumerate(ranked, start=1):
@@ -615,8 +616,8 @@ async def get_quotes(
 # pool-leak-audit: exempt-fixed-in-v5.21.8
 # v5.21.8 — was holding the request-scoped session across an infinite
 # SSE loop (same class as v5.21.7's runs.py fix). Now opens a
-# short-lived session for the single ``_check_rate_limit`` call and
-# releases it before entering the long-lived generator.
+# short-lived session for the initial rate check and again for each
+# new snapshot. No session spans a yield or a wait for new data.
 @router.get("/lmrh/stream")
 async def stream_snapshot(
     request: Request,
@@ -632,7 +633,7 @@ async def stream_snapshot(
 ):
     """Server-Sent Events stream of LMRHv2 snapshot updates (v3.4.0+).
 
-    Pushes the full snapshot when the underlying ETag changes. Clients
+    Pushes the full snapshot when the visible provider data changes. Clients
     that prefer push semantics (vs polling /lmrh/providers every 30s)
     consume this and avoid the per-poll round-trip + 304 dance.
 
@@ -656,59 +657,37 @@ async def stream_snapshot(
 
     async with AsyncSessionLocal() as _rl_db:
         await _check_rate_limit(_rl_db, key, "providers")
-    key_id = key.id
 
     async def event_gen():
-        import json as _json
-
-        last_etag: str | None = None
-        last_heartbeat = time.time()
-        # First frame: emit current snapshot synchronously so the client
-        # gets data within the first round-trip rather than waiting for
-        # the next refresh tick.
+        previous = None
+        last_id = None
+        last_heartbeat = time.monotonic()
         cur = snap_mod.get_current() or await snap_mod.rebuild_now()
-        visible = cur.for_caller(key_id)
-        body = {
-            "version": "2.1",
-            "as_of": cur.as_of.isoformat(),
-            "window_sec": cur.window_sec,
-            "providers": [_render_provider(p) for p in visible],
-        }
-        yield (
-            f"event: snapshot\n"
-            f"id: {cur.etag.strip(chr(34))}\n"
-            f"data: {_json.dumps(body, default=str)}\n\n"
-        ).encode()
-        last_etag = cur.etag
+        while _v2_enabled():
+            # Take a short-lived session per new snapshot. Check authorization
+            # before the first frame and again before every possible update.
+            if cur is not None and cur is not previous:
+                raw = presented_api_key(
+                    request.headers.get("x-api-key"), request.headers.get("authorization")
+                )
+                async with AsyncSessionLocal() as db:
+                    if not await stream_key_active(db, key.id, raw, "/lmrh/stream"):
+                        return
+                    scoped = await cur.scoped(db, key.id)
+                previous = cur
+                payload, identity = _snapshot_body(cur, scoped.providers)
+                if identity != last_id:
+                    yield f"event: snapshot\nid: {identity}\ndata: ".encode() + payload + b"\n\n"
+                    last_id = identity
+                    last_heartbeat = time.monotonic()
 
-        # Stream loop: poll the in-memory snapshot module every 1s, push
-        # when etag changes; emit heartbeat every heartbeat_sec.
-        while True:
+            if time.monotonic() - last_heartbeat >= heartbeat_sec:
+                yield b": ping\n\n"
+                last_heartbeat = time.monotonic()
             if await request.is_disconnected():
                 return
             await asyncio.sleep(1.0)
             cur = snap_mod.get_current()
-            if cur is None:
-                continue
-            now = time.time()
-            if cur.etag != last_etag:
-                visible = cur.for_caller(key_id)
-                body = {
-                    "version": "2.1",
-                    "as_of": cur.as_of.isoformat(),
-                    "window_sec": cur.window_sec,
-                    "providers": [_render_provider(p) for p in visible],
-                }
-                yield (
-                    f"event: snapshot\n"
-                    f"id: {cur.etag.strip(chr(34))}\n"
-                    f"data: {_json.dumps(body, default=str)}\n\n"
-                ).encode()
-                last_etag = cur.etag
-                last_heartbeat = now
-            elif now - last_heartbeat >= heartbeat_sec:
-                yield b": ping\n\n"
-                last_heartbeat = now
 
     # No buffering: each chunk should flush. nginx is configured to
     # not buffer text/event-stream by default but we set the header
@@ -717,14 +696,14 @@ async def stream_snapshot(
         event_gen(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache, no-store",
+            **_PRIVATE_HEADERS,
             "X-Accel-Buffering": "no",  # nginx-specific: defeat proxy buffering
             "Connection": "keep-alive",
         },
     )
 
 
-@router.get("/lmrh/health")
+@router.get("/lmrh/health", dependencies=[Depends(_private_response)])
 async def get_health(
     db: AsyncSession = Depends(get_db),
     key: ApiKeyRecord = Depends(resolve_api_key_dep()),
@@ -743,7 +722,7 @@ async def get_health(
     cur = snap_mod.get_current()
     if cur is None:
         cur = await snap_mod.rebuild_now(db)
-    visible = cur.for_caller(key.id)
+    visible = (await cur.scoped(db, key.id)).providers
     open_count = sum(1 for p in visible if p.circuit == "open")
     degraded = 0
     for p in visible:
