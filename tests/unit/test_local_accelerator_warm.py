@@ -88,3 +88,67 @@ async def test_warm_or_optional_still_reaches_admission(local_route, warm):
     result = await route("residency=warm;require" if warm else "residency=warm")
     assert result.provider.id == "fixture"
     admit.assert_awaited_once()
+
+
+@pytest.mark.parametrize("transition", ["loading", "unloading"])
+@pytest.mark.parametrize("local", [True, False])
+async def test_required_warm_during_transition_has_retry_delay(
+    local_route, monkeypatch, transition, local
+):
+    from app.resources.residency import residency
+
+    route, snap, admit = local_route
+    snap.ollama_models[:] = [OllamaResident("requested:latest")]
+    monkeypatch.setattr(residency, "transition", transition)
+    hint = "residency=warm;require"
+    if local:
+        hint += ", accelerator=local;require"
+    async with residency.lock:
+        with pytest.raises(ResourceUnavailable) as caught:
+            await route(hint)
+        assert caught.value.status == 503
+        assert caught.value.code == "residency_not_warm"
+        assert caught.value.headers()["Retry-After"] == "30"
+        assert caught.value.provider_id is None
+        assert caught.value.resident_model is None
+        assert caught.value.endpoint is None
+        with pytest.raises(RuntimeError, match="required routing constraints"):
+            await route(hint, quote=True)
+    admit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("accelerator", ["remote", "local-gpu-0"])
+async def test_transition_does_not_relax_another_requirement(local_route, monkeypatch, accelerator):
+    from app.resources.residency import residency
+
+    route, _, admit = local_route
+    monkeypatch.setattr(residency, "transition", "loading")
+    async with residency.lock:
+        with pytest.raises(RuntimeError, match="required routing constraints"):
+            await route(f"accelerator={accelerator};require, residency=warm;require")
+    admit.assert_not_awaited()
+
+
+@pytest.mark.parametrize("collection", [True, False])
+def test_refusal_depth_is_independent_of_collection(monkeypatch, collection):
+    from app.resources import admission
+    from app.resources.errors import resource_unavailable
+    from app.resources.queue import waiting_room
+
+    monkeypatch.setattr(settings, "local_accel_admission_metrics_enabled", collection)
+    ticket = waiting_room.reserve(2)
+    try:
+        for reason in ("residency_not_warm", "model_loading", "accelerator_busy", "queue_full"):
+            err = resource_unavailable(reason, "Fixture")
+            admission.record_refusal(err)
+            assert err.headers()["X-LLMP-Queue-Depth"] == "1"
+            assert err.body()["llmp"]["queue_depth"] == 1
+        cpu = resource_unavailable("accelerator_busy", "Fixture", accelerator="local")
+        admission.record_refusal(cpu)
+        assert cpu.headers()["X-LLMP-Queue-Depth"] == "0"
+        assert cpu.body()["llmp"]["queue_depth"] == 0
+    finally:
+        waiting_room.release(ticket)
+    idle = resource_unavailable("residency_not_warm", "Fixture")
+    admission.record_refusal(idle)
+    assert idle.headers()["X-LLMP-Queue-Depth"] == "0"

@@ -1,3 +1,13 @@
+# Warm requests during a model change (5.23.22 candidate)
+
+A request requiring a warm model can receive `503 residency_not_warm`
+with a 30-second retry delay while that gateway loads or unloads a model.
+All other hard requirements must match. Asking for asynchronous processing
+does not turn a warm-only request into a queued load.
+
+Accelerator refusals return the current waiting count in both the header
+and body. Separate CPU batch requests do not report the accelerator queue.
+
 # Custom routing registrations (5.23.21 candidate)
 
 Retries keep the same assigned name for an application and key. Reusing

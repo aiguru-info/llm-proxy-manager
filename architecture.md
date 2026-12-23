@@ -23,6 +23,14 @@ one generation, the earliest registration wins. The node identifier and
 claim fields break exact ties. Peers can receive removals before the
 corresponding registrations. They keep these markers to reject late copies.
 
+## Required warm placement during model changes
+
+When ranking finds no match, the router can diagnose an observed model
+change by rechecking all the other constraints. This check issues no
+reservation or upstream request. A warm-only refusal has no provider
+pin and cannot be queued. The HTTP refusal handler reads current depth
+from the local waiting room, independent of metric collection.
+
 ## Local admission metrics
 
 An HTTP request owns one admission decision. Its first local reservation,
