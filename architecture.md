@@ -2,6 +2,16 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Peer review history
+
+Each gateway worker serializes incoming review updates separately for API
+keys and providers. A delivery holds the table's application lock through
+the section commit. It reads at most 400 identity pairs per query before
+writing, then merges in delivery order. Repeated identities share the same
+row, including when a single delivery creates it. Existing operator actions
+remain in place. SQLite's unique indexes still guard against concurrent
+inserts across processes.
+
 ## Concurrent HTTP requests
 
 The outer HTTP middleware owns a set of key IDs for each request. Verification

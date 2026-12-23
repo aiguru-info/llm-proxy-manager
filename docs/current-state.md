@@ -1,3 +1,11 @@
+# Peer review synchronization (5.23.9 candidate)
+
+Incoming API key and provider review histories use batched lookups. Each
+worker orders concurrent deliveries for the same review table through
+commit. No new setting, table or protocol field is needed. Existing peers
+can continue sending their usual history. To roll back, restore the prior
+gateway image. Check sync responses and retry any incomplete delivery.
+
 # Local retry timing (5.23.8 candidate)
 
 A model switch can be delayed by dwell time, cooldown, conversation
