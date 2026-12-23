@@ -171,6 +171,7 @@ async def _verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord
         update(ApiKey)
         .where(ApiKey.id == key.id)
         .values(total_requests=ApiKey.total_requests + 1, last_used_at=func.now())
+        .execution_options(proxy_write_operation="key_usage")
     )
     await db.commit()
 

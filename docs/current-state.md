@@ -1,3 +1,13 @@
+# SQLite write diagnostics (5.23.1 candidate)
+
+Set `SQLITE_WRITE_TIMINGS_ENABLED=true` in restricted deployment configuration
+and restart the selected process to collect timings. The default is off.
+With SQLite, a signed-in administrator can inspect `sqliteWriteTimings` in
+`GET /cluster/health`. The public heartbeat and metrics remain unchanged.
+Each row counts one operation, phase and elapsed-time bucket. Counts are
+local to the process and reset on restart. Remove the setting and restart
+to disable collection. No database migration is required.
+
 # Local accelerator development (5.23.0)
 
 A configured Ollama endpoint can serve local CPU requests. A named GPU

@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     # traceback capture per checkout has overhead. Enable on ONE node
     # while hunting the latent pool leak, then recreate that container.
     db_pool_trace: bool = Field(False, alias="DB_POOL_TRACE")
+    sqlite_write_timings_enabled: bool = Field(False, alias="SQLITE_WRITE_TIMINGS_ENABLED")
 
     # v3.10.4 — aggregate error-rate alert. The v3.10.1 severity
     # taxonomy made operator-actionable failures log as severity=error;

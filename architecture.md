@@ -1005,3 +1005,20 @@ loopback backend with one observed GPU and a single matching resident
 model reporting positive VRAM use. A required device is checked again
 before dispatch. This is evidence of placement at observation time.
 It does not guarantee full offload or predict future placement.
+
+### SQLite write timing
+
+The optional SQLAlchemy observer records time spent executing compiled
+writes. It separately measures the interval from the first successful
+write until the outer commit or rollback request, invalidation or pool
+return. This interval excludes time inside the final driver commit.
+It cannot establish lock ownership or successful commit. Savepoints do
+not reset the outer interval. Raw SQL and other processes are outside
+the observer's scope.
+
+The first write labels the interval as `key_usage`, `budget_reset` or
+`other`. Execution failures, busy responses and cancellations are counted
+separately. The seven disjoint millisecond buckets have exclusive upper
+bounds of 10, 100, 500, 1000, 5000 and 10000, followed by 10000 or more.
+Only aggregate counts reach the uncached administrator diagnostics.
+No statements, parameters, error text or identities are retained.

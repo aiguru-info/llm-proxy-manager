@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.1 (unreleased)
+
+- Administrators can opt in to aggregate SQLite write timings to investigate
+  contention without recording SQL, bound values or request identities.
+
 ### v5.23.0 (unreleased)
 
 - Keep CPU-only Ollama residency local without claiming a GPU. Recheck
