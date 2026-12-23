@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.3 (unreleased)
+
+- Count each API key verification once against the stricter of the named
+  tier and per-key minute limits. A key capped at one request per minute
+  can now make its first request even when a tier is set.
+
 ### v5.23.2 (unreleased)
 
 - Incomplete GPU inventories and impossible memory readings can no longer

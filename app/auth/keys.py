@@ -152,19 +152,19 @@ async def _verify_api_key(db: AsyncSession, raw_key: str | None) -> ApiKeyRecord
 
     budget_status = await check_key_budget(db, key)
 
-    # Wave 6: named tier applies first, then a per-key rate_limit_rpm override
-    # can tighten it further. Both checks run — most restrictive wins.
+    # Both RPM limits share one sliding window. Apply the tighter limit once.
     tier = get_tier(getattr(key, "rate_limit_tier", None))
+    rpm = key.rate_limit_rpm
+    if tier and tier.rpm is not None:
+        rpm = tier.rpm if rpm is None else min(tier.rpm, rpm)
+    if rpm is not None:
+        _check_rate_limit(key.id, rpm)
+
     if tier:
-        if tier.rpm is not None:
-            _check_rate_limit(key.id, tier.rpm)
         if tier.rpd is not None:
             _check_rpd(key.id, tier.rpd)
         if tier.burst is not None:
             _check_burst(key.id, tier.burst)
-
-    if key.rate_limit_rpm is not None:
-        _check_rate_limit(key.id, key.rate_limit_rpm)
 
     # Commit the request counter and any budget resets before dispatch.
     await db.execute(
