@@ -200,3 +200,118 @@ def test_fractional_clock_retry_deadline(monkeypatch, guard, start, duration):
         policy.observe("second", last_tick)
     assert policy.delay("third", key, last_tick) == 1
     assert policy.delay("third", key, deadline) == 0
+
+
+def test_hourly_delay_accounts_for_switches_beyond_the_limit(monkeypatch):
+    from app.resources.hysteresis import SwapPolicy
+
+    monkeypatch.setattr(settings, "local_accel_max_swaps_per_hour", 2)
+    monkeypatch.setattr(settings, "local_accel_dwell_sec", 0)
+    monkeypatch.setattr(settings, "local_accel_cooldown_sec", 0)
+    policy = SwapPolicy()
+    for model, when in [("one", 0), ("two", 10), ("one", 20.5), ("two", 40)]:
+        policy.observe(model, when)
+    assert policy.delay("two", None, 60) == 0
+    assert policy.delay("one", None, 60) == 3561
+    assert policy.delay("one", None, 3610) == 11
+    assert policy.delay("one", None, 3620.5) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/v1/messages", "/v1/chat/completions", "/v1/responses"])
+@pytest.mark.parametrize("conversation", [None, b"synthetic-thread"])
+async def test_first_cold_reply_keeps_only_its_own_affinity(monkeypatch, snap, path, conversation):
+    import hashlib
+
+    from app.config import AcceleratorModelMemory
+    from app.resources.hysteresis import SwapPolicy
+
+    policy = SwapPolicy()
+    monkeypatch.setattr(admission, "swap_policy", policy)
+    monkeypatch.setattr(settings, "local_accel_hysteresis_enabled", True)
+    monkeypatch.setattr(settings, "local_accel_dwell_sec", 0)
+    monkeypatch.setattr(settings, "local_accel_cooldown_sec", 0)
+    monkeypatch.setattr(settings, "local_accel_sticky_ttl_sec", 600)
+    now = 101.25
+    monkeypatch.setattr(admission, "time", SimpleNamespace(monotonic=lambda: now))
+    models = {n: AcceleratorModelMemory(ram_mb=50, vram_mb=50) for n in ("small", "big")}
+    monkeypatch.setattr(settings, "local_accel_model_memory", models)
+    provider = SimpleNamespace(provider_type="ollama", base_url=settings.local_accel_ollama_url)
+    snap.ollama_models = [OllamaResident("small")]
+
+    async def snapshot():
+        return snap
+
+    monkeypatch.setattr(admission, "collect_snapshot", snapshot)
+    caller = ("fixture", hashlib.sha256(conversation).digest() if conversation else b"")
+    headers = [(b"x-conversation-id", conversation)] if conversation else []
+
+    async def serve(scope, receive, send):
+        await admission.admit_route(provider, "ollama/big", None, "fixture")
+        await send({"type": "http.response.start", "status": 200})
+        await send({"type": "http.response.body", "body": b"part", "more_body": True})
+        assert not policy.affinities
+        await send({"type": "http.response.body", "body": b"done"})
+
+    async def accept(event):
+        nonlocal now
+        if event["type"] == "http.response.body":
+            now += 15.0
+
+    scope = {"type": "http", "path": path, "headers": headers}
+    await admission.AcceleratorRequestScope(serve)(scope, None, accept)
+    assert admission.local_requests_in_flight() == 0
+    assert policy.resident == "small:latest"
+    assert policy.delay("big", caller, now) == 0
+    policy.observe("big:latest", now)
+    assert policy.delay("small", caller, now) == 600
+    assert policy.delay("small", ("other", caller[1]), now) == 0
+    assert policy.delay("small", ("fixture", b"other"), now) == 0
+    assert policy.delay("small", caller, now + 600) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["failed", "cancelled", "incomplete", "anonymous"])
+async def test_no_affinity_for_an_unserved_or_unowned_turn(monkeypatch, snap, case):
+    from app.resources.hysteresis import SwapPolicy
+
+    policy = SwapPolicy()
+    monkeypatch.setattr(admission, "swap_policy", policy)
+    monkeypatch.setattr(settings, "local_accel_hysteresis_enabled", True)
+    snap.ollama_models = [OllamaResident("small")]
+
+    async def snapshot():
+        return snap
+
+    monkeypatch.setattr(admission, "collect_snapshot", snapshot)
+    provider = SimpleNamespace(provider_type="ollama", base_url=settings.local_accel_ollama_url)
+
+    async def serve(scope, receive, send):
+        key = None if case == "anonymous" else "fixture"
+        await admission.admit_route(provider, "ollama/small", None, key)
+        await send({"type": "http.response.start", "status": 502 if case == "failed" else 200})
+        await send({"type": "http.response.body", "body": b"", "more_body": case == "incomplete"})
+
+    async def accept(event):
+        if case == "cancelled" and event["type"] == "http.response.body":
+            raise asyncio.CancelledError
+
+    scope = {"type": "http", "path": "/v1/messages", "headers": []}
+    task = admission.AcceleratorRequestScope(serve)(scope, None, accept)
+    if case == "cancelled":
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        await task
+    assert admission.local_requests_in_flight() == 0
+    assert not policy.affinities
+
+
+def test_zero_ttl_disables_affinity_records(monkeypatch):
+    from app.resources.hysteresis import SwapPolicy
+
+    monkeypatch.setattr(settings, "local_accel_sticky_ttl_sec", 0)
+    policy = SwapPolicy()
+    policy.observe("fixture", 10)
+    policy.remember("fixture", ("fixture", b""), 15)
+    assert not policy.affinities

@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Local affinity after a reply
+
+The request slot carries the selected model and caller scope. A completed
+HTTP 200 response records the preference on the final body message. For
+queued work the worker records it after a successful inference. The
+initial 202 response has no effect. The switch policy checks the next
+observed resident before honoring the preference. It never infers
+residency from a successful response.
+
 ## Local model transport
 
 Provider selection checks process proxy settings before admitting

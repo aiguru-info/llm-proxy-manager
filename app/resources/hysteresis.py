@@ -45,8 +45,10 @@ class SwapPolicy:
         if self.resident == target:
             return 0
         deadlines = [now]
-        if len(self.swaps) >= settings.local_accel_max_swaps_per_hour:
-            deadlines.append(self.swaps[0] + 3600)
+        limit = settings.local_accel_max_swaps_per_hour
+        if len(self.swaps) >= limit:
+            # External switches can push the observed count above the cap.
+            deadlines.append(self.swaps[-limit] + 3600)
         if not allow_cold and self.resident and self.dwell_from is not None:
             deadlines.append(self.dwell_from + settings.local_accel_dwell_sec)
         if self.unloaded_at is not None:
@@ -67,11 +69,13 @@ class SwapPolicy:
             self.dwell_from = now
 
     def remember(self, model: str, key: tuple[str, bytes] | None, now: float) -> None:
-        if key is None or self.resident != model_tag(model):
+        if key is None or not settings.local_accel_sticky_ttl_sec:
             return
         while self.affinities and next(iter(self.affinities.values()))[1] <= now:
             self.affinities.popitem(last=False)
-        self.affinities[key] = (self.resident, now + settings.local_accel_sticky_ttl_sec)
+        # The first answer may have loaded a new model since the last probe.
+        # delay() only applies the preference when residency is observed.
+        self.affinities[key] = (model_tag(model), now + settings.local_accel_sticky_ttl_sec)
         self.affinities.move_to_end(key)
         if len(self.affinities) > 4096:
             self.affinities.popitem(last=False)
