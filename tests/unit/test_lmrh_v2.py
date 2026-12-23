@@ -13,27 +13,17 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 # ── Fixtures ──────────────────────────────────────────────────────
 
 
 @pytest_asyncio.fixture
-async def fixture_db():
-    """Seed two providers (one shared, one owned by another key) and
-    one ApiKey (the test caller). Yield AsyncSessionLocal."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import ApiKey, Base, Provider
+async def fixture_db(isolated_sessions):
+    """Seed two keys, one shared provider and a provider private to the other key."""
+    from app.models.db import ApiKey, Provider
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey).where(ApiKey.id.in_(["lv2-key", "lv2-other"])))
-        await cleanup.execute(
-            delete(Provider).where(Provider.id.in_(["lv2-shared", "lv2-private"]))
-        )
-        await cleanup.commit()
-    async with AsyncSessionLocal() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="lv2-key",
@@ -76,14 +66,7 @@ async def fixture_db():
         )
         await db.commit()
 
-    yield AsyncSessionLocal
-
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey).where(ApiKey.id.in_(["lv2-key", "lv2-other"])))
-        await cleanup.execute(
-            delete(Provider).where(Provider.id.in_(["lv2-shared", "lv2-private"]))
-        )
-        await cleanup.commit()
+    return isolated_sessions
 
 
 # ── Snapshot scope filter ────────────────────────────────────────
