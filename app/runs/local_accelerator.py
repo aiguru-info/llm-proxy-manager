@@ -77,7 +77,7 @@ async def _prepare_model(pin):
 
 async def _drive(run_id, pin, messages, max_tokens, hint, ticket, deadline):
     try:
-        with request_slot():
+        with request_slot() as slot:
             async with waiting_room.turn(ticket, deadline):
                 while True:
                     try:
@@ -104,6 +104,7 @@ async def _drive(run_id, pin, messages, max_tokens, hint, ticket, deadline):
                         return
             async with asyncio.timeout(240):
                 result = await infer(pin, messages, max_tokens)
+            slot.remember_answer()
         await _finish(run_id, "completed", result=result)
     except asyncio.CancelledError:
         raise

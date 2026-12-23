@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.17 (unreleased)
+
+- Keep a conversation on the model that answered its first local
+  request, including a cold load. Start the preference after the last
+  HTTP 200 response byte or a successful queued inference.
+- Account for all observed switches above the hourly cap when returning
+  a retry delay.
+
 ### v5.23.16 (unreleased)
 
 - Require direct routes for local model traffic. Keep local requests and

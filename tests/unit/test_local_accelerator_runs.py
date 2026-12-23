@@ -376,3 +376,43 @@ async def test_timeout_after_dispatch_reservation_records_no_inference(client, m
     assert state["model_calls"] == 0
     assert local.waiting_room.depth == 0
     infer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("completed", [True, False])
+async def test_queued_affinity_starts_only_after_an_answer(client, monkeypatch, completed):
+    client, kid, _ = client
+    policy = SwapPolicy()
+    monkeypatch.setattr(admission, "swap_policy", policy)
+    monkeypatch.setattr(settings, "local_accel_hysteresis_enabled", True)
+    monkeypatch.setattr(settings, "local_accel_dwell_sec", 0)
+    monkeypatch.setattr(settings, "local_accel_cooldown_sec", 0)
+    monkeypatch.setattr(settings, "local_accel_sticky_ttl_sec", 600)
+    admitted = asyncio.Event()
+    release = asyncio.Event()
+
+    async def prepare(pin):
+        admitted.set()
+        await release.wait()
+        admission.collect_snapshot.return_value.ollama_models = [OllamaResident(pin.model)]
+
+    infer = AsyncMock(return_value=("synthetic", 1, 2))
+    if not completed:
+        infer.side_effect = RuntimeError("synthetic dispatch error")
+    monkeypatch.setattr(local, "_prepare_model", prepare)
+    monkeypatch.setattr(local, "infer", infer)
+    response = await request(client, "cold-first")
+    assert response.status_code == 202
+    rid = response.json()["run_id"]
+    await asyncio.wait_for(admitted.wait(), 3)
+    task = local._tasks[rid]
+    assert not policy.affinities
+    release.set()
+    await asyncio.wait_for(task, 3)
+    state = (await client.get(f"/v1/runs/{rid}")).json()
+    assert state["status"] == ("completed" if completed else "failed")
+    now = time.monotonic()
+    policy.observe("fixture", now)
+    delay = policy.delay("other", (kid, b""), now)
+    assert delay in ({599, 600} if completed else {0})
+    assert policy.delay("other", ("different", b""), now) == 0

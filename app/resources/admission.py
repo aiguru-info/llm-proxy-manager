@@ -90,6 +90,11 @@ class RequestSlot:
     conversation: bytes | None = None
     model: str | None = None
     cold_load: bool = False
+    affinity: tuple[str, bytes] | None = None
+
+    def remember_answer(self) -> None:
+        if self.model is not None and self.affinity is not None:
+            swap_policy.remember(self.model, self.affinity, time.monotonic())
 
 
 _slot: ContextVar[RequestSlot | None] = ContextVar("accelerator_request_slot", default=None)
@@ -109,7 +114,7 @@ def request_slot(conversation: bytes | None = None, *, prefers_async: bool = Fal
     )
     token = _slot.set(slot)
     try:
-        yield
+        yield slot
     finally:
         slot.active = False
         if slot.key_id is not None:
@@ -145,8 +150,24 @@ class AcceleratorRequestScope:
             return await self.app(scope, receive, send)
         conversation = dict(scope.get("headers", ())).get(b"x-conversation-id")
         prefers_async = dict(scope.get("headers", ())).get(b"x-llmp-async") == b"allow"
-        with request_slot(conversation, prefers_async=prefers_async):
-            return await self.app(scope, receive, send)
+        with request_slot(conversation, prefers_async=prefers_async) as slot:
+            if not settings.local_accel_hysteresis_enabled:
+                return await self.app(scope, receive, send)
+            successful = False
+
+            async def track_reply(message):
+                nonlocal successful
+                await send(message)
+                if message["type"] == "http.response.start":
+                    successful = message["status"] == 200
+                elif (
+                    successful
+                    and message["type"] == "http.response.body"
+                    and not message.get("more_body", False)
+                ):
+                    slot.remember_answer()
+
+            return await self.app(scope, receive, track_reply)
 
 
 async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None) -> None:
@@ -220,6 +241,7 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
         )
     # A long cold load must pass the switch policy before becoming a queued Run.
     # Preserve existing capacity refusals when a slot or the backend is busy.
+    key = None
     if settings.local_accel_hysteresis_enabled and isinstance(decision, Admit):
         now = time.monotonic()
         key = (key_id, slot.conversation or b"") if api_key_id else None
@@ -234,7 +256,6 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
             raise resource_unavailable(
                 "thrash_guard", "Local model switch deferred.", retry_after_sec=delay
             )
-        swap_policy.remember(model, key, now)
 
     if slot.prefers_async and settings.local_accel_async_enabled and not req.requires_warm:
         eta_ms = sizes.cold_load_ms if sizes else None
@@ -260,6 +281,7 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
         raise decision
 
     _reserve(slot, key_id, model)
+    slot.affinity = key
     if not any(model_tag(row.name) == slot.model for row in snap.ollama_models):
         slot.cold_load = True
         reset_probe_cache()

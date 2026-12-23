@@ -1,3 +1,11 @@
+# Local conversation affinity (5.23.17 candidate)
+
+With model switching controls enabled, an initial cold load now counts
+toward conversation affinity after the reply. Direct requests use the
+key and optional conversation ID. Queued plain-text requests use the key.
+The gateway checks observed residency before applying the preference.
+No change to the default settings or the request formats.
+
 # Local provider connections (5.23.16 candidate)
 
 Check the gateway process environment before using a local provider.
