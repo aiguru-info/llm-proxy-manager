@@ -18,12 +18,10 @@ from contextlib import aclosing
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.datastructures import MutableHeaders
-from starlette.types import Message, Receive, Scope, Send
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.keys import ApiKeyRecord, presented_api_key, resolve_api_key_dep, stream_key_active
 from app.auth.keys import verify_api_key as verify_api_key
 from app.config import settings
@@ -46,22 +44,8 @@ from app.runs.state import (
 # reproduced the x-api-key OR Bearer block. Closure captured at module
 # load so each handler reuses the same resolver.
 _AUTH = resolve_api_key_dep()
-
-
-class _PrivateRunRoute(APIRoute):
-    """Set cache policy once for JSON, redirects, errors and streamed events."""
-
-    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
-        async def send_private(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
-            await send(message)
-
-        await super().handle(scope, receive, send_private)
-
-
 logger = logging.getLogger(__name__)
-router = APIRouter(route_class=_PrivateRunRoute)
+router = APIRouter(route_class=PrivateResponseRoute)
 
 _IDEMPOTENCY_TTL_SEC = 24 * 60 * 60  # Q1 lock-in
 _IDEMPOTENCY_KEY_MAX_LEN = 256  # locked with hub team

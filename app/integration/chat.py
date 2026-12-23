@@ -411,15 +411,12 @@ async def handle_chat(
                     f"Daily budget: ${provisioned['daily_budget_usd']:.2f}. "
                     f"See ``provisioned.usage_instructions`` for details."
                 )
-        except Exception as exc:
-            logger.error(
-                "integration_chat.provision_failed project=%s err=%r",
-                session.get("project_name"),
-                exc,
-            )
+        except Exception:
+            logger.error("integration_chat.provision_failed")
+            provisioned = None
             text_response = (
-                f"I tried to mint the key but the provisioning step "
-                f"failed: {exc!s}. Please retry or contact the operator."
+                "Key creation could not be confirmed. "
+                "Ask an administrator to check before retrying."
             )
 
     return {

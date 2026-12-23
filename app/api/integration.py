@@ -6,7 +6,7 @@ Public:
 
 Admin (v5.8.1):
   - ``POST /api/admin/integration/rotate-passphrase`` — auto-generate
-    and persist a new passphrase, return it once (operator copies).
+    and persist a new passphrase for the administrator.
   - ``GET /api/admin/integration/dev-handoff`` — returns a markdown
     package the operator can hand to a developer team integrating a
     new project.
@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth import login_throttle
 from app.auth.admin import AdminUser, require_admin
 from app.integration.self_update import router as self_update_router
@@ -30,7 +31,8 @@ from app.utils.disconnect_watchdog import watch_for_disconnect
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["integration"])
+router = APIRouter(tags=["integration"], route_class=PrivateResponseRoute)
+announcement = APIRouter()
 
 # v5.20.2 — self-update endpoint mounts here so it shares the tag
 # group in /docs and the router prefix.
@@ -38,12 +40,15 @@ router = APIRouter(tags=["integration"])
 router.include_router(self_update_router)
 
 
-@router.get("/announce")
+@announcement.get("/announce")
 async def announce():
     """Public capability document. No auth. Safe to expose."""
     from app.integration.announce import build_announce_payload
 
     return await build_announce_payload()
+
+
+router.include_router(announcement)
 
 
 class IntegrationChatRequest(BaseModel):
@@ -103,9 +108,9 @@ async def integration_chat(
         if exc.status_code == 401:
             login_throttle.record_failure(throttle_key)
         raise
-    except Exception as exc:
-        logger.error("integration_chat.unhandled err=%r", exc)
-        raise HTTPException(500, f"Integration chat error: {exc}")
+    except Exception:
+        logger.error("integration_chat.unhandled")
+        raise HTTPException(500, "Integration chat failed.") from None
     login_throttle.record_success(throttle_key)
     return result
 

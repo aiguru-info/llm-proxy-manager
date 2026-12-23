@@ -1,3 +1,11 @@
+# Credential responses (5.23.27 candidate)
+
+Key management, integration chat, passphrase rotation and the administrator
+handoff send `Cache-Control: private, no-store`. Public discovery and
+access requirements stay the same. If provisioning fails, an administrator
+should check the key list before retrying. If a saved copy is unavailable,
+check the original recovery configuration before replacing the key.
+
 # Queue responses (5.23.26 candidate)
 
 A local queue receipt, idempotent replay or refusal identifies the

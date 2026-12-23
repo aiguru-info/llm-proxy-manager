@@ -2,6 +2,13 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.27 (unreleased)
+
+- Mark key management, integration chat and administrator handoff
+  responses as private and noncacheable. Keep public discovery available.
+- Return a fixed failure message for unexpected integration errors.
+  If provisioning cannot be confirmed, check the key list before retrying.
+
 ### v5.23.26 (unreleased)
 
 - Report `local` on queue receipts, replays and capacity refusals.
