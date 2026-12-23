@@ -34,13 +34,47 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
+from http.client import HTTPConnection, HTTPException
+from pathlib import Path
 
 # Generous: a cold start imports litellm, builds the provider scanner and runs
 # create_all. On a loaded CI runner 60s is not excessive.
 _BOOT_TIMEOUT_SEC = 60.0
 _POLL_INTERVAL_SEC = 0.25
+
+
+_CHILD = str(Path(__file__).resolve().with_name("_ephemeral_child.py"))
+
+
+def _child_environment(directory: str) -> dict[str, str]:
+    """Share the disposable database and runtime setting with bootstrap only."""
+    # Avoid deployment variables, proxy credentials and user configuration.
+    env = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR") if k in os.environ}
+    env["PATH"] = os.defpath
+    for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMPDIR", "TMP", "TEMP"):
+        env[key] = directory
+    env["SECRET_KEY"] = secrets.token_urlsafe(48)
+    env["DATABASE_URL"] = f"sqlite+aiosqlite:///{Path(directory).as_posix()}/ephemeral.db"
+    env["CLUSTER_ENABLED"] = "false"
+    env["LLMPROXY_EPHEMERAL"] = "1"
+    env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+    env["KEEPALIVE_ENABLED"] = "false"
+    # HTTP is used only for the isolated loopback fixture.
+    env["SESSION_COOKIE_SECURE"] = "false"
+    env["SESSION_COOKIE_PATH"] = "/"
+    return env
+
+
+def _ready(port: int) -> bool:
+    """Check the bound loopback port directly, without proxies or redirects."""
+    connection = HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        connection.request("GET", "/health")
+        return connection.getresponse().status == 200
+    except (OSError, HTTPException):
+        return False
+    finally:
+        connection.close()
 
 
 class EphemeralDeployment:
@@ -68,40 +102,22 @@ class EphemeralDeployment:
         self.port = self._free_port()
         self.log_path = os.path.join(self.tmpdir, "uvicorn.log")
 
-        env = dict(os.environ)
-        # Never reuse an operator setting for a disposable test database.
-        env["SECRET_KEY"] = secrets.token_urlsafe(48)
-        env["DATABASE_URL"] = f"sqlite+aiosqlite:///{self.tmpdir}/ephemeral.db"
-        # A private instance must never join a cluster or talk to peers: its
-        # HMAC key is unset and its DB is empty, so a sync push would either be
-        # rejected or — worse — propagate empty state. See app/cluster/auth.py.
-        env["CLUSTER_ENABLED"] = "false"
-        env["LLMPROXY_EPHEMERAL"] = "1"
-        # Keep the test instance from reaching upstream providers at boot.
-        env.setdefault("KEEPALIVE_ENABLED", "false")
-        # The session cookie is Secure in every real deployment (all HTTPS).
-        # Over plain http://127.0.0.1 neither `requests` nor a browser will send
-        # a Secure cookie back, so login returned 200 and every authenticated
-        # call after it returned 401 — which is precisely why this suite had no
-        # target but a shared HTTPS deployment. Relaxed HERE ONLY: the app
-        # defaults to Secure and nothing in compose sets this.
-        env["SESSION_COOKIE_SECURE"] = "false"
-        env.setdefault("SESSION_COOKIE_PATH", "/")
-
+        env = _child_environment(self.tmpdir)
+        # Settings reads .env relative to the working directory. Both children
+        # start in the new temporary directory with the same private settings.
         with open(self.log_path, "w") as log:
             self.proc = subprocess.Popen(
                 [
                     sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "app.main:app",
+                    "-I",
+                    "-B",
+                    _CHILD,
+                    "serve",
                     "--host",
                     "127.0.0.1",
-                    "--port",
                     str(self.port),
-                    "--log-level",
-                    "warning",
                 ],
+                cwd=self.tmpdir,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 env=env,
@@ -115,19 +131,18 @@ class EphemeralDeployment:
                     f"ephemeral instance exited with {self.proc.returncode} "
                     f"before serving /health:\n{self._tail_log()}"
                 )
-            try:
-                with urllib.request.urlopen(f"{self.base_url}/health", timeout=2):
-                    subprocess.run(
-                        [sys.executable, "-m", "app.auth.bootstrap"],
-                        input=password,
-                        text=True,
-                        check=True,
-                        env=env,
-                        timeout=30,
-                    )
-                    return self
-            except (urllib.error.URLError, OSError):
-                time.sleep(_POLL_INTERVAL_SEC)
+            if _ready(self.port):
+                subprocess.run(
+                    [sys.executable, "-I", "-B", _CHILD, "bootstrap"],
+                    input=password,
+                    text=True,
+                    check=True,
+                    cwd=self.tmpdir,
+                    env=env,
+                    timeout=30,
+                )
+                return self
+            time.sleep(_POLL_INTERVAL_SEC)
 
         self.stop()
         raise RuntimeError(
