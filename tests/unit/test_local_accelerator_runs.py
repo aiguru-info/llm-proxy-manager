@@ -602,3 +602,54 @@ async def test_event_resume_across_pages(client, monkeypatch):
     )
     ids = [int(line[4:]) for line in response.text.splitlines() if line.startswith("id: ")]
     assert ids == [ev["seq"] for ev in events[1:]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/v1/messages", "/v1/chat/completions", "/v1/responses"])
+@pytest.mark.parametrize("reason", ["different_model", "provider_credentials"])
+async def test_unsupported_queue_provider_preserves_backpressure(client, monkeypatch, path, reason):
+    client, kid, provider = client
+    auth = client.headers["authorization"].split(" ", 1)[1]
+    monkeypatch.setattr("app.proxy_tools.get_registry_async", AsyncMock(return_value=[]))
+    enqueue = AsyncMock(return_value="unexpected")
+    monkeypatch.setattr("app.api._accelerator_queue.enqueue", enqueue)
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Provider, provider.id)
+        if reason == "different_model":
+            row.default_model = "other"
+        else:
+            row.api_key = uuid.uuid4().hex
+        await db.commit()
+    body = {
+        "model": "fixture",
+        "messages": [{"role": "user", "content": "hello"}],
+        "max_tokens": 20,
+    }
+    if path == "/v1/responses":
+        body = {"model": "fixture", "input": "hello", "max_output_tokens": 20}
+    response = await client.post(
+        path, json=body, headers={"x-api-key": auth, "X-LLMP-Async": "allow"}
+    )
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "model_loading"
+    assert response.headers["retry-after"] == "75"
+    assert "location" not in response.headers
+    enqueue.assert_not_awaited()
+    assert admission.local_requests_in_flight() == 0
+    async with AsyncSessionLocal() as db:
+        assert await db.scalar(select(Run.id).where(Run.api_key_id == kid)) is None
+
+
+@pytest.mark.asyncio
+async def test_queued_model_may_use_implicit_latest_tag(client, monkeypatch):
+    client, _, provider = client
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Provider, provider.id)
+        row.default_model = "fixture:latest"
+        await db.commit()
+    monkeypatch.setattr(local, "_prepare_model", AsyncMock())
+    monkeypatch.setattr(local, "infer", AsyncMock(return_value=("ok", 1, 1)))
+    response = await request(client, "same-tag")
+    assert response.status_code == 202
+    await asyncio.wait_for(local._tasks[response.json()["run_id"]], 2)
+    assert (await client.get(response.json()["result"])).json()["result"] == "ok"

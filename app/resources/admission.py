@@ -47,6 +47,15 @@ def admission_enabled() -> bool:
     return settings.local_accel_enabled and settings.local_accel_admission_enabled
 
 
+def supports_queued_model(provider, model: str) -> bool:
+    """The queued worker sends no credentials and only runs the configured default."""
+    return (
+        not provider.api_key
+        and bool(provider.default_model)
+        and model_tag(provider.default_model) == model_tag(model)
+    )
+
+
 def evaluate(req: AdmissionRequest, snap: HostSnapshot | None = None) -> Decision:
     if not admission_enabled():
         return Admit()
@@ -306,9 +315,10 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
             "accelerator_busy",
             "queue_full",
         }:
-            decision.provider_id = provider.id
             decision.requested_model = model
-            decision.endpoint = ollama_endpoint(provider)
+            if supports_queued_model(provider, model):
+                decision.provider_id = provider.id
+                decision.endpoint = ollama_endpoint(provider)
     if isinstance(decision, ResourceUnavailable):
         raise decision
 

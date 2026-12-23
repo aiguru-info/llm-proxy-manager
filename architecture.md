@@ -161,6 +161,15 @@ bounded page at a time. Each event uses a fresh credential and ownership
 check. The database session closes before the event is sent. Ending a
 live stream closes its subscription.
 
+## Local queue eligibility
+
+Before offering an asynchronous Run, admission checks that the selected
+Ollama provider has no configured API key and its default model matches
+the request. An implicit latest tag counts as the same model. If either
+check fails, the original capacity response and retry interval remain.
+The worker checks both conditions again against the current configuration
+before preparing the model and immediately before inference.
+
 ## Local queue deadline
 
 A queue receipt or refusal identifies local capacity without promising

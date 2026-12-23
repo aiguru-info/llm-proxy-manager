@@ -19,7 +19,7 @@ from app.config import settings
 from app.models.db import ApiKey, Provider, SystemSetting
 from app.monitoring.llm_emergency_stop import SETTING_KEY
 from app.providers.ollama_endpoint import ollama_endpoint
-from app.resources.admission import admission_enabled
+from app.resources.admission import admission_enabled, supports_queued_model
 from app.resources.residency import model_tag
 
 
@@ -90,8 +90,7 @@ async def authorize(db, pin: Pin, hint, messages: list, max_tokens: int | None):
         or provider.owned_by_key_id not in (None, key.id)
         or provider.provider_type != "ollama"
         or ollama_endpoint(provider) != pin.base
-        or model_tag(provider.default_model or "") != model_tag(pin.model)
-        or provider.api_key
+        or not supports_queued_model(provider, pin.model)
     ):
         raise DispatchDenied
     stop = await db.get(SystemSetting, SETTING_KEY)
