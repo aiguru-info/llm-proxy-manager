@@ -73,6 +73,18 @@ numeric UID/GID. The default data store is SQLite on the data volume. Standard p
 traffic uses the operator's configured upstream endpoints and requires no host login,
 host SSH keys, tunnel service or vendor CLI.
 
+### Protecting saved credentials
+
+The gateway process reads `SECRET_KEY`. In the Compose example above,
+`LLM_PROXY_SECRET_KEY` supplies that value through the explicit mapping.
+Use a stable, randomly generated value from restricted configuration and
+keep a protected recovery copy. The startup check warns about blank and
+default values. It cannot verify the quality of a supplied secret.
+
+Before changing an existing installation, confirm which setting was used
+with its data and verify recovery in isolation. Replacing that setting can
+make saved credentials unreadable.
+
 ## Native Windows startup
 
 1. Use Python 3.13 in a virtual environment. Install dependencies with

@@ -1,3 +1,11 @@
+# First-use warning (5.23.29 candidate)
+
+The gateway checks `SECRET_KEY` before database initialization. Empty,
+whitespace-only and default values produce a warning. Deployment wrappers
+must map their own setting to the process variable. Startup, key issuance
+and saved copies work as before. Check the original recovery configuration
+before changing an existing installation.
+
 # Dashboard key visibility (5.23.28 candidate)
 
 Administrators can reveal individual keys or choose Show keys for the

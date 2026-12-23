@@ -88,7 +88,7 @@ from app.api.users import router as users_router
 from app.auth.rate_limit_state import KeyConcurrencyScope
 from app.cluster.manager import get_cluster_status as get_cluster_status
 from app.cluster.manager import start_cluster
-from app.config import settings
+from app.config import Settings, settings
 from app.models import db_lmrh
 from app.models.database import AsyncSessionLocal, init_db
 from app.models.db import Provider
@@ -196,23 +196,18 @@ async def lifespan(app: FastAPI):
     except Exception as _cluster_audit_exc:  # never block boot on the audit
         logger.warning("cluster_auth.config audit failed: %r", _cluster_audit_exc)
 
-    # v5.22.43 — SECRET_KEY is the key-encryption key for stored API keys
-    # (app/auth/key_encryption.py derives a Fernet key from it). Running on the
-    # public placeholder means anyone with the DB file can decrypt every stored
-    # key. Warn loudly at boot — not fatal, so a deploy that has not yet set the
-    # env does not turn into an outage; rotation is an operator step.
+    # Wrappers can map different host variables to the process setting.
+    # Warn without changing it. An existing database may need the original value.
     try:
-        from app.config import settings as _settings
-
-        if getattr(_settings, "secret_key", None) == "change-me-in-production":
+        if settings.secret_key.strip() in ("", Settings.model_fields["secret_key"].default):
             logger.error(
-                "config.secret_key SECRET_KEY is the public placeholder "
-                "'change-me-in-production'. Stored API keys are encrypted with a "
-                "key derived from it, so this gives zero at-rest confidentiality. "
-                "Set a random 32+ byte LLM_PROXY2_SECRET_KEY per node and rotate."
+                "config.secret_key SECRET_KEY is blank or uses the development default. "
+                "Before issuing keys on a new installation, supply a stable random "
+                "SECRET_KEY through restricted runtime configuration. "
+                "For existing data, verify recovery before changing this setting."
             )
-    except Exception as _sk_exc:  # never block boot on the check
-        logger.warning("config.secret_key audit failed: %r", _sk_exc)
+    except Exception:
+        logger.warning("config.secret_key audit failed")
 
     # DB init + runtime settings
     await init_db()

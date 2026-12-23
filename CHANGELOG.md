@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.29 (unreleased)
+
+- Warn at startup when the gateway receives an empty or default
+  `SECRET_KEY`. Name the runtime setting and recommend a recovery check
+  for existing installations. Keep setting values out of the diagnostic.
+
 ### v5.23.28 (unreleased)
 
 - Show each requested key once. Hide takes effect immediately, even if
