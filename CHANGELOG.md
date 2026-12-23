@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.9 (unreleased)
+
+- Batch peer lookups for API key and provider reviews to shorten SQLite
+  write transactions. Serialize imports for each review table within a
+  worker so overlapping deliveries see the previous commit.
+
 ### v5.23.8 (unreleased)
 
 - Keep local model switching retry times within the configured delay when

@@ -22,9 +22,11 @@ import json as json
 import logging
 import time as time
 from datetime import UTC, datetime
+from itertools import batched
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +109,42 @@ async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
     return changed
 
 
+async def _review_lookup(db: AsyncSession, rows: list[dict], model, owner_field: str):
+    """Read review identities before writing. An early change should not
+    hold the SQLite write lock while the remaining rows are checked.
+    """
+    pending = []
+    for row in rows:
+        owner = row.get(owner_field)
+        captured = _parse_iso_or_none(row.get("captured_at"))
+        if owner and captured:
+            # SQLite's timezone-naive DateTime binding preserves the wall clock.
+            pending.append(((owner, captured.replace(tzinfo=None)), row))
+
+    reviews = {}
+    owner_column = getattr(model, owner_field)
+    identity = tuple_(owner_column, model.captured_at)
+    # Existing review text and statistics never change on peer delivery.
+    fields = load_only(
+        owner_column,
+        model.captured_at,
+        model.applied_at,
+        model.applied_action,
+        model.reverted_at,
+        model.dismissed_at,
+    )
+    # Two parameters per pair. Stay below the older SQLite limit of 999.
+    for keys in batched(dict.fromkeys(key for key, _ in pending), 400):
+        stored = await db.scalars(
+            select(model).options(fields).where(identity.in_(keys)).order_by(model.id)
+        )
+        for review in stored:
+            # Legacy databases can contain duplicates (BUG-079/080).
+            key = (getattr(review, owner_field), review.captured_at.replace(tzinfo=None))
+            reviews.setdefault(key, review)
+    return pending, reviews
+
+
 async def _apply_ai_reviews(db: AsyncSession, rows: list[dict]) -> None:
     """v3.7.15 — merge incoming api_key_ai_review rows. PK is
     auto-increment integer per node, so we de-dup by
@@ -114,37 +152,27 @@ async def _apply_ai_reviews(db: AsyncSession, rows: list[dict]) -> None:
     (applied_at / reverted_at / dismissed_at)."""
     from app.models.db import ApiKeyAiReview
 
-    for r in rows:
-        api_key_id = r.get("api_key_id")
-        captured_at = _parse_iso_or_none(r.get("captured_at"))
-        if not (api_key_id and captured_at):
-            continue
-        existing = (
-            await db.execute(
-                select(ApiKeyAiReview)
-                .where(ApiKeyAiReview.api_key_id == api_key_id)
-                .where(ApiKeyAiReview.captured_at == captured_at)
-                .limit(1)  # v4.4.24 (BUG-080) — guard against duplicate rows
-            )
-        ).scalar_one_or_none()
+    pending, reviews = await _review_lookup(db, rows, ApiKeyAiReview, "api_key_id")
+    for key, r in pending:
+        existing = reviews.get(key)
         if existing is None:
-            db.add(
-                ApiKeyAiReview(
-                    api_key_id=api_key_id,
-                    captured_at=captured_at,
-                    llm_model=r.get("llm_model"),
-                    llm_verdict=r.get("llm_verdict") or "watch",
-                    llm_reasoning=r.get("llm_reasoning"),
-                    suggested_action=r.get("suggested_action") or "none",
-                    stats_summary=r.get("stats_summary"),
-                    applied_at=_parse_iso_or_none(r.get("applied_at")),
-                    applied_action=r.get("applied_action"),
-                    prior_rate_limit_rpm=r.get("prior_rate_limit_rpm"),
-                    reverted_at=_parse_iso_or_none(r.get("reverted_at")),
-                    dismissed_at=_parse_iso_or_none(r.get("dismissed_at")),
-                    suggested_block_ip=r.get("suggested_block_ip"),
-                )
+            review = ApiKeyAiReview(
+                api_key_id=key[0],
+                captured_at=key[1],
+                llm_model=r.get("llm_model"),
+                llm_verdict=r.get("llm_verdict") or "watch",
+                llm_reasoning=r.get("llm_reasoning"),
+                suggested_action=r.get("suggested_action") or "none",
+                stats_summary=r.get("stats_summary"),
+                applied_at=_parse_iso_or_none(r.get("applied_at")),
+                applied_action=r.get("applied_action"),
+                prior_rate_limit_rpm=r.get("prior_rate_limit_rpm"),
+                reverted_at=_parse_iso_or_none(r.get("reverted_at")),
+                dismissed_at=_parse_iso_or_none(r.get("dismissed_at")),
+                suggested_block_ip=r.get("suggested_block_ip"),
             )
+            db.add(review)
+            reviews[key] = review
         else:
             # Lifecycle transitions are monotone (None → set), so we
             # accept any non-None peer value the local row doesn't have.
@@ -164,38 +192,28 @@ async def _apply_provider_ai_reviews(db: AsyncSession, rows: list[dict]) -> None
     reverted_at / dismissed_at)."""
     from app.models.db import ProviderAiReview
 
-    for r in rows:
-        provider_id = r.get("provider_id")
-        captured_at = _parse_iso_or_none(r.get("captured_at"))
-        if not (provider_id and captured_at):
-            continue
-        existing = (
-            await db.execute(
-                select(ProviderAiReview)
-                .where(ProviderAiReview.provider_id == provider_id)
-                .where(ProviderAiReview.captured_at == captured_at)
-                .limit(1)  # v4.4.24 (BUG-079) — the row this crash was found on
-            )
-        ).scalar_one_or_none()
+    pending, reviews = await _review_lookup(db, rows, ProviderAiReview, "provider_id")
+    for key, r in pending:
+        existing = reviews.get(key)
         if existing is None:
-            db.add(
-                ProviderAiReview(
-                    provider_id=provider_id,
-                    captured_at=captured_at,
-                    llm_model=r.get("llm_model"),
-                    llm_verdict=r.get("llm_verdict") or "watch",
-                    llm_reasoning=r.get("llm_reasoning"),
-                    suggested_priority_delta=r.get("suggested_priority_delta"),
-                    suggested_auto_skip_hours=r.get("suggested_auto_skip_hours"),
-                    stats_summary=r.get("stats_summary"),
-                    applied_at=_parse_iso_or_none(r.get("applied_at")),
-                    applied_action=r.get("applied_action"),
-                    prior_priority=r.get("prior_priority"),
-                    prior_auto_skip_until=_parse_iso_or_none(r.get("prior_auto_skip_until")),
-                    reverted_at=_parse_iso_or_none(r.get("reverted_at")),
-                    dismissed_at=_parse_iso_or_none(r.get("dismissed_at")),
-                )
+            review = ProviderAiReview(
+                provider_id=key[0],
+                captured_at=key[1],
+                llm_model=r.get("llm_model"),
+                llm_verdict=r.get("llm_verdict") or "watch",
+                llm_reasoning=r.get("llm_reasoning"),
+                suggested_priority_delta=r.get("suggested_priority_delta"),
+                suggested_auto_skip_hours=r.get("suggested_auto_skip_hours"),
+                stats_summary=r.get("stats_summary"),
+                applied_at=_parse_iso_or_none(r.get("applied_at")),
+                applied_action=r.get("applied_action"),
+                prior_priority=r.get("prior_priority"),
+                prior_auto_skip_until=_parse_iso_or_none(r.get("prior_auto_skip_until")),
+                reverted_at=_parse_iso_or_none(r.get("reverted_at")),
+                dismissed_at=_parse_iso_or_none(r.get("dismissed_at")),
             )
+            db.add(review)
+            reviews[key] = review
         else:
             for field in ("applied_at", "reverted_at", "dismissed_at"):
                 peer_val = _parse_iso_or_none(r.get(field))

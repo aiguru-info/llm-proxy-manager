@@ -4,6 +4,7 @@ Handles the insert-if-missing / update-if-changed strategy for users, API keys,
 providers, and settings received from peer nodes during cluster synchronisation.
 """
 
+import asyncio
 import logging
 import time
 from datetime import datetime
@@ -29,6 +30,11 @@ def _parse_iso_or_none(v):
 
 
 logger = logging.getLogger(__name__)
+
+# Each review read/merge must see the preceding commit in this worker.
+# A separate lock per table keeps unrelated sync sections independent.
+_key_review_lock = asyncio.Lock()
+_provider_review_lock = asyncio.Lock()
 
 # Per-peer cost accumulator: {peer_node_id: {key_id: total_cost_usd}}
 # Imported by manager.py and auth/keys.py for global spending-cap enforcement.
@@ -635,18 +641,21 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     blocked_ips_changed = await _apply_blocked_ips(db, payload.get("blocked_ips", []))
     if not await _section_commit("blocked_ips"):
         blocked_ips_changed = False
-    await _apply_ai_reviews(db, payload.get("api_key_ai_reviews", []))
-    await _section_commit("ai_reviews")
+    if ai_reviews := payload.get("api_key_ai_reviews", []):
+        async with _key_review_lock:
+            await _apply_ai_reviews(db, ai_reviews)
+            await _section_commit("ai_reviews")
     await _apply_external_usage_snapshots(db, payload.get("external_usage_snapshots", []))
     await _section_commit("external_usage_snapshots")
     # v4.4 M-2 — per-node bridge auth state (Path A foundation).
     await _apply_provider_node_auth_states(db, payload.get("provider_node_auth_states", []))
     await _section_commit("provider_node_auth_states")
-    # v5.0.5 — provider_ai_reviews is the largest+slowest section (5K+ rows
-    # at scale); committing immediately after it is what halts the
-    # 12+s write-lock-thrash that triggered today's incident.
-    await _apply_provider_ai_reviews(db, payload.get("provider_ai_reviews", []))
-    await _section_commit("provider_ai_reviews")
+    # Keep the commit inside the lock. A second delivery could otherwise
+    # discover the same missing review before the first insert is visible.
+    if provider_ai_reviews := payload.get("provider_ai_reviews", []):
+        async with _provider_review_lock:
+            await _apply_provider_ai_reviews(db, provider_ai_reviews)
+            await _section_commit("provider_ai_reviews")
     # v3.8.7 (#267) Phase 2 — caller memory king-store
     await _apply_caller_memory(db, payload.get("caller_memory", []))
     await _apply_caller_memory_markers(db, payload.get("caller_memory_markers", []))
