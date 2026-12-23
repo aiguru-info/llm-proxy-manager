@@ -2,6 +2,13 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## API key rate limits
+
+Tier and key RPM settings share one per-key sliding window. The gateway
+selects the lower configured limit before dividing it among active nodes
+and recording one attempt. With neither limit set, it skips the window.
+Daily and concurrent limits still apply independently after the minute check.
+
 ## API key verification under SQLite contention
 
 The gateway commits the request count and any budget resets before dispatch.

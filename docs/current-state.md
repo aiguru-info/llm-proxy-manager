@@ -1,3 +1,13 @@
+# Combined key and tier limits (5.23.3 candidate)
+
+When a key has both a tier and a custom minute limit, the lower limit
+applies. For example, a key on the free tier with a limit of four requests
+per minute can use four slots on one node or two per node with two active
+nodes. A minute-limit rejection no longer consumes a daily slot.
+If verification hits a database lock after a rate check, the attempt still
+counts toward the rate limit. A retry can return 429. Honor the current
+response's Retry-After header.
+
 # Accelerator inventory validation (5.23.2 candidate)
 
 An unreadable GPU row makes the inventory unreliable. The gateway discards
