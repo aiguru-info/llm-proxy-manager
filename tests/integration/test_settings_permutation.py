@@ -12,11 +12,12 @@ Real-provider tests (require --run-real): native thinking budget, reasoning effo
 """
 
 import time
+import uuid
 
 import pytest
 import requests
 
-from tests.conftest import BASE_URL
+from tests.conftest import _EPHEMERAL_REQUESTED, BASE_URL
 from tests.integration.conftest import collect_sse
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -165,52 +166,70 @@ class TestCoTIterations:
 # ── Circuit breaker threshold (mock-based) ────────────────────────────────────
 
 
+@pytest.mark.skipif(not _EPHEMERAL_REQUESTED, reason="Only exercise the disposable mock")
 class TestCircuitBreakerThreshold:
+    @pytest.mark.parametrize("threshold", [1, 2])
     def test_cb_trips_at_configured_threshold(
-        self, admin_session, real_providers, mock_server, settings_snapshot, test_api_key
+        self, admin_session, mock_server, mock_ctl, llm_headers, threshold
     ):
-        """
-        Lower failure threshold to 1.  Force-open a real provider's CB.
-        Verify routing falls through correctly (proxy returns 503 or routes elsewhere).
-        Then restore.
-        """
-        if not real_providers:
-            pytest.skip("No real providers configured")
+        """Count failed requests, stop routing at the threshold, then recover."""
+        provider_id = mock_server["id"]
+        response = admin_session.get(f"{BASE_URL}/api/providers", timeout=5)
+        response.raise_for_status()
+        enabled = [row["id"] for row in response.json() if row["enabled"]]
+        assert enabled == [provider_id]
+        reset_url = f"{BASE_URL}/cluster/circuit-breaker/{provider_id}/reset"
+        original = _setting(admin_session, "circuit_breaker_threshold")
 
-        provider = real_providers[0]
-        original_threshold = settings_snapshot["circuit_breaker_threshold"]
-        _set(admin_session, circuit_breaker_threshold=1)
+        def state():
+            result = admin_session.get(f"{BASE_URL}/cluster/health", timeout=5)
+            result.raise_for_status()
+            row = result.json()["circuitBreakers"][provider_id]
+            return row["state"], row["failures"]
 
-        # Force-open the highest-priority provider
-        r = admin_session.post(f"{BASE_URL}/cluster/circuit-breaker/{provider['id']}/open")
-        assert r.status_code == 200
+        def submit():
+            # Give each request a distinct cache key.
+            body = {
+                "model": "mock-gpt",
+                "max_tokens": 8,
+                "messages": [{"role": "user", "content": uuid.uuid4().hex}],
+            }
+            return _post_completions(llm_headers, body, timeout=15).status_code
 
-        headers = {"x-api-key": test_api_key, "Content-Type": "application/json"}
-        # With primary provider CB open, proxy should route to next or return 503
-        resp = requests.post(
-            f"{BASE_URL}/v1/messages",
-            headers=headers,
-            timeout=30,
-            json={
-                "model": "gpt-4o",
-                "max_tokens": 10,
-                "messages": [{"role": "user", "content": "ping"}],
-            },
-        )
-        # Acceptable outcomes after primary CB-open:
-        #   200 — routed to another provider successfully
-        #   502 — next provider also failed (e.g. unqueued mock)
-        #   503 — no providers left
-        #   404 — fell back to a claude-oauth provider whose upstream
-        #         (platform.claude.com) doesn't recognise the OpenAI
-        #         model id "gpt-4o" and returns not_found_error. The
-        #         proxy DID route gracefully — the upstream rejected
-        #         the model. Same intent as 502.
-        assert resp.status_code in (200, 404, 502, 503), f"Unexpected: {resp.status_code}"
+        def reset():
+            mock_server["srv"].clear_queue()
+            admin_session.post(reset_url, timeout=5).raise_for_status()
 
-        # Restore CB and threshold
-        admin_session.post(f"{BASE_URL}/cluster/circuit-breaker/{provider['id']}/reset")
-        _set(admin_session, circuit_breaker_threshold=original_threshold)
+        try:
+            reset()
+            _set(admin_session, circuit_breaker_threshold=threshold)
+            assert state() == ("closed", 0)
+            for count in range(1, threshold + 1):
+                # Allow the upstream client to retry within one failed request.
+                for _ in range(8):
+                    mock_ctl.queue(type="error", status=500)
+                before = len(mock_ctl.received())
+                assert submit() == 502
+                assert len(mock_ctl.received()) > before
+                expected = "open" if count == threshold else "closed"
+                assert state() == (expected, count)
+
+            # A healthy response is available, but the open breaker must block it.
+            mock_server["srv"].clear_queue()
+            before = len(mock_ctl.received())
+            assert submit() == 503
+            assert len(mock_ctl.received()) == before
+            assert state() == ("open", threshold)
+
+            reset()
+            assert submit() == 200
+            assert len(mock_ctl.received()) == before + 1
+            assert state() == ("closed", 0)
+        finally:
+            try:
+                reset()
+            finally:
+                _set(admin_session, circuit_breaker_threshold=original)
 
 
 # ── Native thinking budget (real providers) ───────────────────────────────────
