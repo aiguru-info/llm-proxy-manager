@@ -276,3 +276,76 @@ async def test_recovery_leaves_a_live_worker_alone(job, monkeypatch):
     finally:
         waiter.cancel()
         await asyncio.gather(waiter, return_exceptions=True)
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "requires_tool"])
+async def test_overlapping_cancel_has_one_committed_event(job, state):
+    from app.runs import event_bus
+
+    await change(update(Run).where(Run.id == job.rid).values(status=state))
+    ready = asyncio.Barrier(4)
+
+    async def caller():
+        async with AsyncSessionLocal() as db:
+            run = await db.get(Run, job.rid)
+            assert run.status == state
+            await ready.wait()
+            result = await worker.cancel_once(db, run)
+            return result.status, result.completed_at
+
+    channel = event_bus.get_or_create(job.rid)
+    listener = await channel.subscribe()
+    try:
+        replies = await asyncio.wait_for(asyncio.gather(*(caller() for _ in range(4))), 10)
+        assert len(set(replies)) == 1
+        assert replies[0][0] == "cancelled" and replies[0][1] is not None
+        live = listener.get_nowait()
+        assert live.kind == "cancelled" and channel.closed
+        assert listener.get_nowait() is None and listener.empty()
+        async with AsyncSessionLocal() as db:
+            row = await db.get(Run, job.rid)
+            repeated = await worker.cancel_once(db, row)
+            assert repeated.completed_at == replies[0][1] == repeated.updated_at
+            event = (await db.scalars(select(RunEvent).where(RunEvent.run_id == job.rid))).one()
+            assert (event.seq, event.kind, event.ts) == (live.seq, live.kind, live.ts)
+    finally:
+        channel.unsubscribe(listener)
+        event_bus.drop(job.rid)
+
+
+@pytest.mark.parametrize("state", ["completed", "failed", "expired", "cancelled"])
+async def test_stale_cancel_preserves_terminal_state(job, state):
+    async with AsyncSessionLocal() as db:
+        stale = await db.get(Run, job.rid)
+        await change(
+            update(Run)
+            .where(Run.id == job.rid)
+            .values(status=state, completed_at=83, updated_at=83, model_calls=2)
+        )
+        current = await worker.cancel_once(db, stale)
+        assert (current.status, current.completed_at, current.updated_at) == (state, 83, 83)
+        assert current.model_calls == 2
+        assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == job.rid))
+
+
+@pytest.mark.parametrize("field", ["owner_node_id", "api_key_id"])
+async def test_cancel_cannot_follow_a_changed_owner(job, field):
+    async with AsyncSessionLocal() as db:
+        stale = await db.get(Run, job.rid)
+        await change(update(Run).where(Run.id == job.rid).values({field: str(uuid4())}))
+        assert await worker.cancel_once(db, stale) is None
+    assert await status(job) == "running"
+
+
+async def test_failed_cancel_does_not_end_a_live_stream(job, monkeypatch):
+    from app.runs import event_bus
+
+    async with AsyncSessionLocal() as db:
+        active = await db.get(Run, job.rid)
+        monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("commit failed")))
+        with pytest.raises(RuntimeError, match="commit failed"):
+            await worker.cancel_once(db, active)
+        await db.rollback()
+        assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == job.rid))
+    assert await status(job) == "running"
+    assert event_bus.get(job.rid) is None
