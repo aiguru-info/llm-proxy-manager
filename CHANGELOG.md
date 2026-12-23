@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.38 (unreleased)
+
+- Read recent request activity using the stored timestamp and metadata
+  fields. Exclude probes and internal calls before limiting the sample.
+- Send only aggregate counts and temporary source labels to the optional
+  rate reviewer. Check the key again before acting on a response.
+- Mark administrator review history and IP block replies private and non-cacheable.
+
 ### v5.23.37 (unreleased)
 
 - Preserve manual IP blocks and removals when delayed reviews arrive.

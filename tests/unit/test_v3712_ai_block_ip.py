@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.monitoring.ai_rate_limiter import (
+    _resolve_review,
     _verdict_to_action,
     build_prompt,
     compute_stats,
@@ -60,27 +63,40 @@ def test_top_source_ips_empty_for_no_ips():
     assert s["top_source_ips"] == {}
 
 
-# ── prompt includes top IPs + block_ip option ─────────────────────
+def test_labels_are_new_for_each_call():
+    events = [_event(ip="192.0.2.1")] * 3 + [_event(ip="2001:db8::2")]
+    first, labels = build_prompt(compute_stats(events))
+    second, later = build_prompt(compute_stats(events))
+    assert len(labels) == 2 and not labels.keys() & later.keys()
+    assert all(ip not in first + second for ip in labels.values())
+    assert all(label in first and label not in second for label in labels)
+    label = next(iter(labels))
+    answer = {"verdict": "block_ip", "source": label, "reasoning": label}
+    resolved = _resolve_review(answer, labels)
+    assert resolved["ip"] == "192.0.2.1" and label not in resolved["reasoning"]
+    assert _resolve_review(answer, later)["verdict"] == "watch"
 
 
-def test_prompt_includes_top_ips_block():
-    stats = compute_stats([_event(ip="1.1.1.1")] * 5)
-    prompt = build_prompt(stats, [], "k1")
-    assert "Top source IPs" in prompt
-    assert "1.1.1.1: 5 requests" in prompt
+def test_empty_sources_cannot_produce_a_block():
+    prompt, labels = build_prompt(compute_stats([]))
+    assert not labels
+    assert '"sources":{}' in prompt
+    assert _resolve_review({"verdict": "block_ip"}, labels)["verdict"] == "watch"
 
 
-def test_prompt_mentions_block_ip_verdict():
-    """The block_ip option must appear in the verdict list + the JSON
-    response shape spec."""
-    prompt = build_prompt(compute_stats([_event()]), [], "k")
-    assert "block_ip" in prompt
-    assert '"ip"' in prompt
+@pytest.mark.parametrize("source", ["192.0.2.1", "source 1", None, {}, [], True])
+def test_unrecognized_sources_cannot_produce_a_block(source):
+    _, labels = build_prompt(compute_stats([_event(ip="192.0.2.1")]))
+    result = _resolve_review({"verdict": "block_ip", "source": source}, labels)
+    assert result["verdict"] == "watch" and result["ip"] is None
 
 
-def test_prompt_handles_empty_top_ips():
-    prompt = build_prompt(compute_stats([]), [], "k")
-    assert "no source IPs captured" in prompt
+def test_reviewer_cannot_substitute_an_address_for_a_label():
+    _, labels = build_prompt(compute_stats([_event()]))
+    result = _resolve_review(
+        {"verdict": "block_ip", "ip": "192.0.2.1", "source": next(iter(labels))}, labels
+    )
+    assert result["verdict"] == "watch" and result["ip"] is None
 
 
 # ── verdict→action mapping ────────────────────────────────────────
@@ -105,18 +121,6 @@ def test_review_row_has_suggested_block_ip():
 
     cols = {c.name for c in ApiKeyAiReview.__table__.columns}
     assert "suggested_block_ip" in cols
-
-
-def test_review_one_key_validates_ip_against_top_list():
-    """block_ip verdict must demote to "watch" if the LLM names an IP
-    that isn't in the top_source_ips list (hallucination guard)."""
-    from pathlib import Path
-
-    src = Path("app/monitoring/ai_rate_limiter.py").read_text()
-    assert "candidate in top_ips" in src
-    assert "demote" in src.lower() or "watch" in src
-    # The demote-to-watch is the fallback when ip is invalid
-    assert 'verdict = "watch"' in src
 
 
 def test_serialize_includes_suggested_block_ip():

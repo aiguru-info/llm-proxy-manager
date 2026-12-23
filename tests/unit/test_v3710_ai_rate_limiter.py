@@ -2,53 +2,17 @@
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from app.monitoring.ai_rate_limiter import (
     _percentile,
-    _redact,
     _verdict_to_action,
     build_prompt,
     compute_stats,
     parse_llm_response,
-    pick_sample_previews,
 )
-
-# ── _redact ────────────────────────────────────────────────────────
-
-
-def test_redact_anthropic_token():
-    out = _redact("Auth: sk-ant-oat01-abc123xyz")
-    assert "sk-ant-oat01" not in out
-    assert "REDACTED-ANTHROPIC-TOKEN" in out
-
-
-def test_redact_openai_token():
-    out = _redact("key sk-1234567890abcdefghij1234567890")  # pragma: allowlist secret
-    assert "sk-1234567890" not in out
-    assert "REDACTED-OPENAI-TOKEN" in out
-
-
-def test_redact_llmp_key():
-    out = _redact("hdr: llmp-abc123def456ghi789jkl012mno345")  # pragma: allowlist secret
-    assert "llmp-abc" not in out
-    assert "REDACTED-LLMP-KEY" in out
-
-
-def test_redact_google_key():
-    out = _redact("token AIza" + "x" * 35)
-    assert "REDACTED-GOOGLE-KEY" in out
-
-
-def test_redact_caps_length():
-    """Even after redaction the preview must be capped to ~300 chars."""
-    out = _redact("a" * 1000)
-    assert len(out) <= 300
-
-
-def test_redact_handles_clean_text():
-    """No tokens → text passes through (truncated only)."""
-    out = _redact("just a normal request body")
-    assert out == "just a normal request body"
-
 
 # ── _percentile ────────────────────────────────────────────────────
 
@@ -174,53 +138,36 @@ def test_compute_stats_handles_missing_metadata():
     assert s["total_requests"] == 1
 
 
-# ── pick_sample_previews ───────────────────────────────────────────
+def test_only_allowed_counters_reach_the_prompt():
+    stats = compute_stats([_event(model="private-model", preview="private-text")])
+    stats.update({"unrelated": "private-field", "cost_class_dist": {"private-class": 1}})
+    prompt, labels = build_prompt(stats)
+    assert len(labels) == 1
+    assert "private" not in prompt and "192.168.1.1" not in prompt
+    assert json.loads(prompt.splitlines()[-1]) == {
+        "total_requests": 1,
+        "error_count": 0,
+        "unique_ips": 1,
+        "unique_models": 1,
+        "sources": {next(iter(labels)): 1},
+    }
 
 
-def test_pick_samples_returns_up_to_n():
-    events = [_event(preview=f"preview-{i}") for i in range(10)]
-    samples = pick_sample_previews(events, n=3)
-    assert len(samples) == 3
+@pytest.mark.parametrize("bad", ["detail", True, [], {}, 2001, -1, float("inf")])
+def test_non_counts_cannot_carry_free_text(bad):
+    prompt, labels = build_prompt({"total_requests": bad, "top_source_ips": {"192.0.2.1": bad}})
+    assert not labels
+    assert json.loads(prompt.splitlines()[-1])["total_requests"] == 0
+    assert "detail" not in prompt
 
 
-def test_pick_samples_returns_one_for_single_event():
-    events = [_event(preview="solo")]
-    samples = pick_sample_previews(events)
-    assert len(samples) == 1
-    assert "solo" in samples[0]
-
-
-def test_pick_samples_empty_for_empty_events():
-    assert pick_sample_previews([]) == []
-
-
-def test_pick_samples_redacts_tokens():
-    events = [_event(preview="contains sk-ant-oat01-abc123")]
-    samples = pick_sample_previews(events)
-    assert "sk-ant-oat01" not in samples[0]
-    assert "REDACTED" in samples[0]
-
-
-# ── build_prompt ───────────────────────────────────────────────────
-
-
-def test_build_prompt_includes_stats_and_samples():
-    stats = compute_stats([_event() for _ in range(5)])
-    samples = ["sample1", "sample2"]
-    prompt = build_prompt(stats, samples, "test-key")
-    assert "test-key" in prompt
-    assert "Total requests: 5" in prompt
-    assert "sample1" in prompt
-    assert "sample2" in prompt
-    # Verdict options enumerated
-    for v in ("normal", "watch", "throttle", "block"):
-        assert v in prompt
-
-
-def test_build_prompt_handles_no_samples():
-    stats = compute_stats([])
-    prompt = build_prompt(stats, [], "no-traffic-key")
-    assert "(none captured)" in prompt
+def test_invalid_local_measurements_cannot_break_a_review():
+    stats = compute_stats(
+        [_event(ip={}, model=[], cost_class={}, in_tok=10**600, latency_ms=float("nan"))] * 6
+    )
+    assert stats["unique_ips"] == stats["unique_models"] == 0
+    assert stats["cost_class_dist"] == {"unknown": 6}
+    json.dumps(stats, allow_nan=False)
 
 
 # ── parse_llm_response ─────────────────────────────────────────────
@@ -331,18 +278,6 @@ def test_classify_with_llm_sends_internal_source_header():
     # The header literal must be present in classify_with_llm's headers dict
     assert "X-Internal-Source" in src
     assert '"ai_rate_limiter"' in src
-
-
-def test_review_one_key_filters_internal_source_in_source():
-    """review_one_key() must skip rows whose metadata.internal_source
-    matches our own tag — defensive filter in case the meta gets stamped."""
-    from pathlib import Path
-
-    src = Path("app/monitoring/ai_rate_limiter.py").read_text()
-    assert "internal_source" in src
-    assert "ai_rate_limiter" in src
-    # Specifically: a filter expression on r.metadata
-    assert 'get("internal_source")' in src or "get('internal_source')" in src
 
 
 def test_record_outcome_helper_attaches_internal_source():
