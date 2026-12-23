@@ -330,25 +330,26 @@ export interface CompliancePolicyChange {
 }
 
 export interface ClusterCompliancePeer {
-  id: string
   name: string
-  status: string
+  status?: string
+  healthy?: boolean
+  last_heartbeat_at?: string | null
   last_sync_at?: string | null
-  compliance_state_hash?: string | null
-  active_streams?: number
-  active_requests?: number
-  oldest_active_request_started_at?: string | null
+  current_state_hash?: string | null
 }
 
 export interface ClusterComplianceReadiness {
   ready_for_policy_change: boolean
-  cluster_size: number
-  quorum_size: number
-  current_compliance_state_consistent: boolean
-  active_streams_cluster_wide: number
-  active_requests_cluster_wide: number
+  cluster_size: number | null
+  quorum_size: number | null
+  cluster_enabled?: boolean
+  policy_verification?: 'standalone' | 'unverified'
+  current_compliance_state_consistent: boolean | null
+  active_streams_cluster_wide: number | null
+  active_requests_cluster_wide: number | null
   oldest_active_request_started_at: string | null
   peers: ClusterCompliancePeer[]
+  error?: string
 }
 
 // ── Users ─────────────────────────────────────────────────────────────────────

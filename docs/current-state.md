@@ -1,3 +1,16 @@
+# Policy preflight (5.23.40 candidate)
+
+The administrator preflight reports observed peer heartbeats. It cannot
+tell whether policies match across nodes or whether requests are still
+running. Verify both directly before maintenance. API clients must handle
+null activity counts and null policy consistency. Local policy edits and
+automatic sync are unchanged.
+
+Reload dashboard tabs after an upgrade. Older tabs can report a load
+failure until refreshed. If an intermediary removes both the fetch
+metadata and the page referrer, an old tab may fail to render null
+counts. Use the updated dashboard on each gateway.
+
 # Public routing directory (5.23.39 candidate)
 
 Both registry reads omit `owner_app`, `owner_key_id` and

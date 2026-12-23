@@ -215,6 +215,17 @@ bounded page at a time. Each event uses a fresh credential and ownership
 check. The database session closes before the event is sent. Ending a
 live stream closes its subscription.
 
+## Policy preflight
+
+The administrator endpoint reads the local peer registry through
+`app/compliance/readiness.py`. A standalone node with clustering off
+and no observed peers can skip a policy comparison. A heartbeat cannot
+establish policy replication or global activity. The preflight makes no
+peer requests. The dashboard requests the nullable representation with
+`view=dashboard-v2`. Earlier dashboard fetches receive JSON null, clearing
+any earlier badge. The browser hints choose only the representation.
+Administrator authorization is required for both.
+
 ## Local queue eligibility
 
 Before offering an asynchronous Run, admission checks that the selected

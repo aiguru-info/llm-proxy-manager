@@ -60,11 +60,21 @@ export function CompliancePage() {
     queryFn: () => complianceApi.policyChanges(apiKeyId || null, 50),
   })
 
-  const { data: readiness, isLoading: readinessLoading, refetch: refetchReadiness } = useQuery({
+  const {
+    data: readiness, isFetching: readinessLoading, isError: readinessFailed, refetch: refetchReadiness,
+  } = useQuery({
     queryKey: ['compliance-readiness'],
     queryFn: complianceApi.clusterReady,
     enabled: showReadiness,
+    retry: false,
+    staleTime: 0,
   })
+
+  // An older gateway can claim readiness without comparing policy.
+  const standalone = readiness?.policy_verification === 'standalone'
+    && readiness.cluster_enabled === false && readiness.peers?.length === 0
+    && readiness.ready_for_policy_change === true
+    && readiness.current_compliance_state_consistent === true
 
   const csvHref = complianceApi.eventsCsvUrl(filters)
 
@@ -98,7 +108,11 @@ export function CompliancePage() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => { setShowReadiness(true); refetchReadiness() }}
+            onClick={() => {
+              if (showReadiness) void refetchReadiness()
+              else setShowReadiness(true)
+            }}
+            disabled={readinessLoading}
           >
             <Server className="h-4 w-4 mr-1.5" />Cluster preflight
           </Button>
@@ -113,87 +127,68 @@ export function CompliancePage() {
         </div>
       </div>
 
-      {/* Cluster readiness card (toggleable) */}
       {showReadiness && (
         <Card>
-          <CardHeader><CardTitle>Cluster preflight — ready for policy change?</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Cluster preflight</CardTitle></CardHeader>
           <CardContent>
             {readinessLoading ? (
               <div className="flex justify-center py-4"><Spinner /></div>
-            ) : !readiness ? (
-              <p className="text-sm text-gray-400">Could not load cluster readiness.</p>
+            ) : readinessFailed || !readiness || readiness.error || !Array.isArray(readiness.peers) ? (
+              <p role="alert" className="text-sm text-gray-600 dark:text-gray-300">Could not load cluster readiness.</p>
             ) : (
-              <div className="space-y-4">
-                <div className="flex items-center gap-2">
-                  <Badge variant={readiness.ready_for_policy_change ? 'success' : 'danger'}>
-                    {readiness.ready_for_policy_change ? 'READY' : 'NOT READY'}
+              <div className="space-y-4 text-sm text-gray-700 dark:text-gray-300">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={standalone ? 'info' : 'warning'}>
+                    {standalone ? 'Single node' : 'Policy unverified'}
                   </Badge>
-                  <span className="text-sm text-gray-600 dark:text-gray-400">
-                    cluster size {readiness.cluster_size}, quorum {readiness.quorum_size},
-                    {readiness.current_compliance_state_consistent ? ' state consistent' : ' STATE DIVERGED'}
+                  <span>
+                    {standalone
+                      ? 'Clustering is off. No peer comparison is required.'
+                      : 'Check policy on each node. A healthy peer can still have different settings.'}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-gray-200 dark:border-gray-700">
-                  <div>
-                    <p className="text-xs uppercase tracking-wide text-gray-400">Active streams</p>
-                    <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                      {readiness.active_streams_cluster_wide.toLocaleString()}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs uppercase tracking-wide text-gray-400">Active requests</p>
-                    <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                      {readiness.active_requests_cluster_wide.toLocaleString()}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs uppercase tracking-wide text-gray-400">Oldest active</p>
-                    <p className="text-sm text-gray-700 dark:text-gray-300">
-                      {readiness.oldest_active_request_started_at
-                        ? formatTimeForUser(readiness.oldest_active_request_started_at, user)
-                        : 'none'}
-                    </p>
-                  </div>
-                </div>
-                <div className="border-t border-gray-200 dark:border-gray-700 pt-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">Peers</p>
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-left text-gray-400">
-                        <th className="py-1">Name</th>
-                        <th className="py-1">Status</th>
-                        <th className="py-1">Last sync</th>
-                        <th className="py-1">State hash</th>
-                        <th className="py-1 text-right">Streams</th>
-                        <th className="py-1 text-right">Requests</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                      {readiness.peers.map(p => (
-                        <tr key={p.id}>
-                          <td className="py-1.5 text-gray-700 dark:text-gray-300">{p.name}</td>
-                          <td className="py-1.5">
-                            <Badge variant={p.status === 'healthy' ? 'success' : 'warning'}>
-                              {p.status}
-                            </Badge>
-                          </td>
-                          <td className="py-1.5 text-gray-600 dark:text-gray-400">
-                            {p.last_sync_at ? formatTimeForUser(p.last_sync_at, user) : '—'}
-                          </td>
-                          <td className="py-1.5 font-mono text-gray-600 dark:text-gray-400">
-                            {truncate(p.compliance_state_hash, 12)}
-                          </td>
-                          <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                            {p.active_streams ?? 0}
-                          </td>
-                          <td className="py-1.5 text-right text-gray-700 dark:text-gray-300">
-                            {p.active_requests ?? 0}
-                          </td>
+                <dl className="grid gap-3 sm:grid-cols-3">
+                  {['Active streams', 'Active requests', 'Oldest active request'].map(label => (
+                    <div key={label}>
+                      <dt className="text-xs text-gray-600 dark:text-gray-400">{label}</dt>
+                      <dd className="mt-1 font-medium">Unavailable</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p>This check cannot measure active work. Check for open requests and streams before maintenance.</p>
+                {readiness.peers.length > 0 ? (
+                  <div className="overflow-x-auto border-t border-gray-200 dark:border-gray-700 pt-2">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-gray-600 dark:text-gray-400">
+                          <th className="py-1">Peer</th>
+                          <th className="py-1">Last reported status</th>
+                          <th className="py-1">Last heartbeat</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+                        {readiness.peers.map((peer, index) => {
+                          const status = peer.status || (peer.healthy ? 'healthy' : 'unknown')
+                          return (
+                            <tr key={index}>
+                              <td className="py-1.5 pr-2">{peer.name}</td>
+                              <td className="py-1.5 pr-2">
+                                <Badge variant={status === 'healthy' ? 'success' : 'warning'}>
+                                  {status.charAt(0).toUpperCase() + status.slice(1)}
+                                </Badge>
+                              </td>
+                              <td className="py-1.5">
+                                {peer.last_heartbeat_at ? formatTimeForUser(peer.last_heartbeat_at, user) : 'Unknown'}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : !standalone && (
+                  <p>No peers reported. Check the cluster configuration and peer connections.</p>
+                )}
               </div>
             )}
           </CardContent>

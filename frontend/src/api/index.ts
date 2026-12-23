@@ -373,7 +373,7 @@ export const complianceApi = {
     )
   },
   clusterReady: () =>
-    api.get<ClusterComplianceReadiness>('/api/admin/cluster/compliance-ready'),
+    api.get<ClusterComplianceReadiness>('/api/admin/cluster/compliance-ready?view=dashboard-v2'),
   // v5.3.2 — lightweight company list for the policy-editor dropdowns.
   // Returns KNOWN_COMPANIES + any operator-defined custom entries
   // (COMPLIANCE_CUSTOM_COMPANIES env JSON). Sorted by label.

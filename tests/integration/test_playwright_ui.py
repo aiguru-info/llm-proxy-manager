@@ -1720,6 +1720,51 @@ class TestResponsiveLayout:
             ctx.close()
 
 
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Preflight checks use a disposable gateway",
+)
+class TestComplianceReadiness:
+    def open_page(self, page):
+        from urllib.parse import urlsplit
+
+        assert urlsplit(BASE_URL).hostname in ("127.0.0.1", "localhost")
+        login(page)
+        page.goto(f"{BASE_URL}/admin/compliance")
+        page.get_by_role("button", name="Cluster preflight").click()
+
+    def test_standalone_explains_missing_activity(self, page):
+        self.open_page(page)
+        expect(page.get_by_text("Single node", exact=True)).to_be_visible()
+        expect(page.get_by_text("Unavailable", exact=True)).to_have_count(3)
+        expect(page.get_by_text("READY", exact=True)).to_have_count(0)
+
+    def test_legacy_counts_and_failed_refresh_are_not_readiness(self, page):
+        target = "**/api/admin/cluster/compliance-ready?view=dashboard-v2"
+        legacy = {
+            "ready_for_policy_change": True,
+            "current_compliance_state_consistent": True,
+            "cluster_size": 2,
+            "quorum_size": 1,
+            "cluster_enabled": True,
+            "active_requests_cluster_wide": 0,
+            "active_streams_cluster_wide": 0,
+            "oldest_active_request_started_at": None,
+            "peers": [{"name": "example", "healthy": True, "current_state_hash": None}],
+        }
+        page.route(target, lambda route: route.fulfill(json=legacy))
+        self.open_page(page)
+        expect(page.get_by_text("Policy unverified", exact=True)).to_be_visible()
+        expect(page.get_by_text("Unavailable", exact=True)).to_have_count(3)
+        expect(page.get_by_role("row").filter(has_text="example")).to_contain_text("Healthy")
+        expect(page.get_by_text("READY", exact=True)).to_have_count(0)
+        page.unroute(target)
+        page.route(target, lambda route: route.fulfill(status=503, json={}))
+        page.get_by_role("button", name="Cluster preflight").click()
+        expect(page.get_by_text("Could not load cluster readiness.")).to_be_visible()
+        expect(page.get_by_text("Policy unverified", exact=True)).to_have_count(0)
+
+
 # ── F2 coverage: BUG-033 — Keyboard accessibility ─────────────────────────────
 
 

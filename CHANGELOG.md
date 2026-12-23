@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.40 (unreleased)
+
+- Show unavailable activity counts in the administrator preflight.
+  Report peer heartbeats separately from policy verification. Prevent
+  caching of compliance responses and clear stale dashboard badges.
+
 ### v5.23.39 (unreleased)
 
 - Omit the registering application and server from public routing
