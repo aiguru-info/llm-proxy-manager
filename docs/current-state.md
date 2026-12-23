@@ -1,3 +1,10 @@
+# Metrics dashboard availability (5.23.4 candidate)
+
+The dashboard route returns 503 if the page is missing. Check the frontend
+bundle before bringing a replacement into service. A monitoring request
+can still succeed while the page is unavailable. Verify both responses
+independently and keep monitoring access restricted at the gateway.
+
 # Combined key and tier limits (5.23.3 candidate)
 
 When a key has both a tier and a custom minute limit, the lower limit

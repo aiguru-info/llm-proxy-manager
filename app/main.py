@@ -1025,12 +1025,20 @@ async def metrics(request: Request):
     accept = (request.headers.get("accept") or "").lower()
     if "text/html" in accept:
         index = os.path.join(_static_dir, "index.html")
-        if os.path.isfile(index):
-            return FileResponse(
-                index,
-                headers={"Cache-Control": "no-cache, must-revalidate"},
+        if not os.path.isfile(index):
+            return JSONResponse(
+                {"detail": "Dashboard unavailable"},
+                status_code=503,
+                headers={"Cache-Control": "private, no-store", "Vary": "Accept"},
             )
-    return await metrics_response()
+        return FileResponse(
+            index,
+            headers={"Cache-Control": "no-cache, must-revalidate", "Vary": "Accept"},
+        )
+    response = await metrics_response()
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers.add_vary_header("Accept")
+    return response
 
 
 # ── Static files (web dashboard) ─────────────────────────────────────────────
