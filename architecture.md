@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Peer IP blocks
+
+The receiver compares the most recent action for each address with the
+incoming action. Both timestamps are interpreted in UTC. A removal wins
+an exact tie with a block. A newer block can restore a removed rule. The
+winning row supplies the creation time, removal time, operator and reason
+for the next sync. Deliveries in one worker are serialized through commit.
+A failed commit leaves the cache unchanged.
+
 ## Peer review history
 
 Each gateway worker serializes incoming review updates separately for API

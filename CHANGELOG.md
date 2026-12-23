@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.10 (unreleased)
+
+- Preserve the latest IP block or removal when peer updates arrive out of
+  order. Compare timestamps in UTC and keep the winning record together.
+
 ### v5.23.9 (unreleased)
 
 - Batch peer lookups for API key and provider reviews to shorten SQLite

@@ -1,3 +1,11 @@
+# Peer IP block ordering (5.23.10 candidate)
+
+A delayed block or removal no longer overrides a newer action. Both
+peers need the updated receiver for consistent ordering. The wire format
+and schema are unchanged. Check existing disagreements against the
+operator record. A previously lost update may need to be reapplied.
+Returning to the prior image restores the old merge behavior.
+
 # Peer review synchronization (5.23.9 candidate)
 
 Incoming API key and provider review histories use batched lookups. Each
