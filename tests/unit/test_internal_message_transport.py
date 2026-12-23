@@ -21,8 +21,7 @@ def configured(monkeypatch):
     token = secrets.token_hex(24)
     for name in ("ai_provider_supervisor", "ai_rate_limiter", "ai_tool_prober"):
         monkeypatch.setattr(settings, name + "_internal_api_key", token)
-    for worker in (supervisor, limiter):
-        monkeypatch.setattr(worker, "build_prompt", lambda *_: "test")
+    monkeypatch.setattr(supervisor, "build_prompt", lambda *_: "test")
     monkeypatch.setattr(chat, "verify_passphrase", lambda _: True)
     monkeypatch.setattr(chat, "_SESSIONS", {})
     return token
@@ -52,7 +51,7 @@ async def test_internal_requests_are_pinned_and_tagged(monkeypatch, configured):
 
     options = intercept(monkeypatch, capture)
     await supervisor.classify_with_llm("example", "compatible", {})
-    await limiter.classify_with_llm({}, [], "example")
+    await limiter.classify_with_llm({})
     db = SimpleNamespace(add=Mock(), commit=AsyncMock())
     await prober.probe_one_model(db, SimpleNamespace(id="test", name="test"), "example")
     messages = [{"role": "user", "content": "hello"}]
@@ -89,7 +88,7 @@ async def test_failure_diagnostics_exclude_internal_data(monkeypatch, configured
 
     intercept(monkeypatch, fail)
     assert await supervisor.classify_with_llm("test", "compatible", {}) is None
-    assert await limiter.classify_with_llm({}, [], "example") is None
+    assert await limiter.classify_with_llm({}) is None
     db = SimpleNamespace(add=Mock(), commit=AsyncMock())
     result = await prober.probe_one_model(db, SimpleNamespace(id="test", name="test"), "example")
     probe = db.add.call_args.args[0]

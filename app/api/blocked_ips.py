@@ -24,13 +24,14 @@ from sqlalchemy import select
 from sqlalchemy import update as update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import BlockedIp
 from app.models.db_activity import reserve_block_writer
 from app.monitoring.ai_rate_limiter import operator_changes_block
 
-router = APIRouter(prefix="/api/admin", tags=["ip-block"])
+router = APIRouter(prefix="/api/admin", tags=["ip-block"], route_class=PrivateResponseRoute)
 
 
 class BlockedIpAdd(BaseModel):

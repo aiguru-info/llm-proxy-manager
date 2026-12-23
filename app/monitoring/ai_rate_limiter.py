@@ -7,22 +7,10 @@ Operator request 2026-05-10 (Q5 of LMRHv2 design discussion):
 > and if there's red flags; proactively slow that api key's usage
 > or it's source ip.
 
-Architecture: a background worker scans each enabled api_key's
-last N minutes of activity every ``ai_rate_limiter_interval_sec``
-(default 300s = 5min, configurable). For each key with recent
-traffic:
-
-  1. Compute a structured stats summary (req-rate, error-rate,
-     latency p50/p95, prompt-size variance, IP variance, etc.).
-  2. Pull 2-3 sample ``request_preview`` snippets — redacted of
-     anything that looks like a token — to give the LLM context.
-  3. Call the configured model via the proxy itself (so we reuse
-     the existing routing + budget logic). Request structured
-     JSON output: ``{verdict, reasoning}``.
-  4. Write an ``ApiKeyAiReview`` row.
-  5. If ``ai_rate_limiter_auto_apply=True`` AND verdict in
-     ``{throttle, block}``: apply the suggested action and record
-     ``prior_rate_limit_rpm`` so the operator can revert.
+An optional worker reads recent request measurements for each active
+key. It sends aggregate counts and temporary source labels to the
+configured reviewer. The address map is local to one model call.
+Only a valid label from that call can identify a suggested IP block.
 
 Defaults to **opt-in per node** (``ai_rate_limiter_enabled=False``)
 and **suggest-only** (``ai_rate_limiter_auto_apply=False``). Operator
@@ -40,7 +28,9 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 
 from app.utils.block_reviews import review_context
 from app.utils.internal_messages import post_internal_messages
@@ -52,22 +42,6 @@ WARMUP_DELAY_SEC = 90
 DEFAULT_WINDOW_MIN = 30
 _TASK: asyncio.Task | None = None
 
-# Patterns we redact from sample previews before sending to the LLM
-# (don't leak API keys / tokens / secrets through the analysis path).
-_REDACT_PATTERNS = [
-    (re.compile(r"sk-ant-(?:oat|api)\d*-[\w-]+", re.I), "<REDACTED-ANTHROPIC-TOKEN>"),
-    (re.compile(r"sk-[A-Za-z0-9]{20,}", re.I), "<REDACTED-OPENAI-TOKEN>"),
-    (re.compile(r"llmp-[A-Za-z0-9_-]{20,}"), "<REDACTED-LLMP-KEY>"),
-    (re.compile(r"AIza[A-Za-z0-9_-]{35}"), "<REDACTED-GOOGLE-KEY>"),
-    (re.compile(r'"api_key"\s*:\s*"[^"]+"', re.I), '"api_key": "<REDACTED>"'),
-]
-
-
-def _redact(text: str) -> str:
-    for pat, repl in _REDACT_PATTERNS:
-        text = pat.sub(repl, text)
-    return text[:300]  # also cap length
-
 
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
@@ -78,23 +52,7 @@ def _percentile(values: list[float], pct: float) -> float | None:
 
 
 def compute_stats(events: list[dict]) -> dict:
-    """Compute the per-key stats summary the LLM sees.
-
-    Only includes aggregate statistics — never raw request bodies or
-    full responses (those leak workload semantics). Sample previews
-    are kept separately and redacted.
-
-    Counts:
-      - total requests, error count, unique IPs, unique models
-    Rates / distributions:
-      - req-rate per minute, error rate pct
-      - p50/p95 input tokens, output tokens, latency
-      - cost-class distribution (subscription / per_call)
-      - prompt-size variance pct
-    v3.7.12 — top source IPs by request count (max 5). Lets the LLM
-    recommend a specific ``verdict=block_ip`` when one source IP is
-    the abuser and the rest of the key's traffic is legitimate.
-    """
+    """Compute local statistics. Only build_prompt selects what leaves the gateway."""
     out: dict = {
         "total_requests": len(events),
         "error_count": 0,
@@ -128,21 +86,19 @@ def compute_stats(events: list[dict]) -> dict:
         if sev in ("error", "warning", "critical"):
             errors += 1
         ip = md.get("client_ip")
-        if ip:
+        if _valid_ip(ip):
             ips.add(ip)
             ip_counts[ip] = ip_counts.get(ip, 0) + 1
         m = md.get("model")
-        if m:
+        if isinstance(m, str) and m:
             models.add(m)
-        try:
-            in_toks.append(float(md.get("in_tok") or 0))
-            out_toks.append(float(md.get("out_tok") or 0))
-            lat = md.get("latency_ms")
-            if lat:
-                lats.append(float(lat))
-        except (TypeError, ValueError):
-            pass
-        cc = md.get("cost_class") or "unknown"
+        in_toks.append(_measurement(md.get("in_tok")) or 0)
+        out_toks.append(_measurement(md.get("out_tok")) or 0)
+        if (lat := _measurement(md.get("latency_ms"))) is not None:
+            lats.append(lat)
+        cc = md.get("cost_class")
+        if cc not in ("subscription", "per_call"):
+            cc = "unknown"
         cc_counts[cc] = cc_counts.get(cc, 0) + 1
     out["error_count"] = errors
     out["unique_ips"] = len(ips)
@@ -178,76 +134,74 @@ def compute_stats(events: list[dict]) -> dict:
     return out
 
 
-def pick_sample_previews(events: list[dict], n: int = 3) -> list[str]:
-    """Pick up to N representative request_preview snippets, redacted.
-
-    Picks: first event, middle event, last event (gives time-spread).
-    """
-    if not events:
-        return []
-    out: list[str] = []
-    idxs = []
-    if len(events) >= 1:
-        idxs.append(0)
-    if len(events) >= 3:
-        idxs.append(len(events) // 2)
-    if len(events) >= 2:
-        idxs.append(len(events) - 1)
-    idxs = sorted(set(idxs))[:n]
-    for i in idxs:
-        md = events[i].get("metadata", {}) or {}
-        rp = md.get("request_preview")
-        if isinstance(rp, str):
-            out.append(_redact(rp))
-    return out
+def _valid_ip(value) -> bool:
+    if not isinstance(value, str) or "%" in value:
+        return False
+    try:
+        ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
-def build_prompt(stats: dict, samples: list[str], api_key_name: str) -> str:
-    samples_block = "\n".join(f"  - {s!r}" for s in samples) if samples else "  (none captured)"
-    top_ips = stats.get("top_source_ips") or {}
-    if top_ips:
-        ips_block = "\n".join(f"  - {ip}: {n} requests" for ip, n in top_ips.items())
-    else:
-        ips_block = "  (no source IPs captured — may be internal traffic)"
-    return f"""You are a rate-limit analyst for an LLM proxy. Review the
-following 30-minute activity summary for ONE API key and classify
-whether the traffic pattern suggests legitimate use, abuse, or
-something in between.
+def _measurement(value) -> float | None:
+    """Ignore non-numeric and out-of-range historical measurements."""
+    if type(value) in (int, float) and 0 <= value <= 2**53:
+        return float(value)
+    return None
 
-API key name: {api_key_name}
 
-Activity summary:
-- Total requests: {stats.get("total_requests")}
-- Request rate: {stats.get("req_rate_per_min")}/min
-- Errors: {stats.get("error_count")} ({stats.get("error_rate_pct")}%)
-- Unique source IPs: {stats.get("unique_ips")}
-- Unique models requested: {stats.get("unique_models")}
-- Input tokens p50/p95: {stats.get("p50_input_tokens")} / {stats.get("p95_input_tokens")}
-- Output tokens p50/p95: {stats.get("p50_output_tokens")} / {stats.get("p95_output_tokens")}
-- Latency p50/p95: {stats.get("p50_latency_ms")}ms / {stats.get("p95_latency_ms")}ms
-- Cost class distribution: {stats.get("cost_class_dist")}
-- Prompt-size variance (coefficient of variation): {stats.get("prompt_size_variance_pct")}%
+def build_prompt(stats: dict) -> tuple[str, dict[str, str]]:
+    """Allow only counts and single-review source labels into model input."""
+    counts = {}
+    for field in ("total_requests", "error_count", "unique_ips", "unique_models"):
+        value = stats.get(field)
+        counts[field] = value if type(value) is int and 0 <= value <= 2000 else 0
 
-Top source IPs (by request count):
-{ips_block}
+    nonce = secrets.token_hex(8)
+    sources = {}
+    requests = {}
+    for ip, count in (stats.get("top_source_ips") or {}).items():
+        if not _valid_ip(ip) or type(count) is not int or not 0 < count <= 2000:
+            continue
+        label = f"source {len(sources) + 1}-{nonce}"
+        sources[label] = ip
+        requests[label] = count
+        if len(sources) == 5:
+            break
+    summary = json.dumps({**counts, "sources": requests}, separators=(",", ":"))
+    prompt = (
+        "Assess request counts for one key. Use watch when evidence is uncertain. "
+        "A high count alone does not establish abuse. "
+        "Reply with a JSON object containing verdict and brief reasoning. "
+        "Choose normal, watch, throttle, block or block_ip. "
+        "For block_ip include a source field matching exactly one source label. "
+        "Reserve block for clear key-wide abuse.\n" + summary
+    )
+    return prompt, sources
 
-Sample request previews (redacted):
-{samples_block}
 
-Classify into exactly one of:
-- "normal" — healthy pattern, no concern
-- "watch" — slightly elevated, keep observing
-- "throttle" — suspicious (sudden spike, abusive prompts, error storms) — \
-recommend lowering rate_limit_rpm to the configured throttle floor
-- "block_ip" — ONE specific source IP is the abuser, the rest of the key's \
-traffic is legitimate — recommend blocking just that IP. Pick the IP from the \
-"Top source IPs" list above.
-- "block" — clear key-wide abuse — recommend disabling the entire key
-
-Reply ONLY with valid JSON (no markdown, no preamble):
-- For normal/watch/throttle/block: {{"verdict": "...", "reasoning": "<2-3 sentences>"}}
-- For block_ip (REQUIRES ip field): {{"verdict": "block_ip", \
-"ip": "<one of the top IPs>", "reasoning": "<...>"}}"""
+def _resolve_review(reply: dict, sources: dict[str, str]) -> dict:
+    """Reject guessed addresses and labels from another request."""
+    verdict = reply.get("verdict")
+    if verdict not in ("normal", "watch", "throttle", "block", "block_ip"):
+        verdict = "watch"
+    ip = None
+    if verdict == "block_ip":
+        label = reply.get("source")
+        if isinstance(label, str) and "ip" not in reply:
+            ip = sources.get(label)
+        if not ip:
+            verdict = "watch"
+    reason = reply.get("reasoning")
+    if isinstance(reason, str):
+        for label in sources:
+            reason = reason.replace(label, label.split("-")[0])
+    return {
+        "verdict": verdict,
+        "reasoning": reason[:2000] if isinstance(reason, str) else "",
+        "ip": ip,
+    }
 
 
 def parse_llm_response(text: str) -> dict | None:
@@ -284,11 +238,7 @@ def _verdict_to_action(verdict: str) -> str:
     return "none"
 
 
-async def classify_with_llm(
-    stats: dict,
-    samples: list[str],
-    api_key_name: str,
-) -> dict | None:
+async def classify_with_llm(stats: dict) -> dict | None:
     """Call the proxy's own /v1/messages to classify. Returns dict with
     ``verdict`` + ``reasoning`` or None on failure."""
     try:
@@ -303,7 +253,7 @@ async def classify_with_llm(
             "to enable LLM classification"
         )
         return None
-    prompt = build_prompt(stats, samples, api_key_name)
+    prompt, sources = build_prompt(stats)
     try:
         resp = await post_internal_messages(
             timeout=30.0,
@@ -332,71 +282,78 @@ async def classify_with_llm(
         if not content:
             return None
         text = content[0].get("text", "") if isinstance(content[0], dict) else ""
-        return parse_llm_response(text)
+        parsed = parse_llm_response(text)
+        return _resolve_review(parsed, sources) if parsed else None
     except Exception as exc:
         logger.warning("ai_rate_limiter.llm_call_failed error_type=%s", type(exc).__name__)
         return None
 
 
-async def review_one_key(db, api_key, window_min: int = DEFAULT_WINDOW_MIN) -> dict | None:
-    """Run one full review for one api_key. Returns the new review row
-    dict (for caller logging) or None if skipped (no traffic)."""
-    from sqlalchemy import desc, select
+async def _recent_stats(db, key_id: str, window_min: int) -> dict | None:
+    """Select only the request measurements used here, never preview text."""
+    from sqlalchemy import select
 
-    from app.models.db import ActivityLog, ApiKeyAiReview
+    from app.models.db import ActivityLog
 
-    cutoff = datetime.now(UTC) - timedelta(minutes=window_min)
-    rs = await db.execute(
-        select(ActivityLog)
-        .where(ActivityLog.api_key_id == api_key.id)
-        .where(ActivityLog.timestamp >= cutoff)
-        .order_by(desc(ActivityLog.timestamp))
-        .limit(2000)  # cap so a runaway key doesn't OOM us
+    end = datetime.now(UTC)
+    fields = ("client_ip", "model", "cost_class", "in_tok", "out_tok", "latency_ms")
+    meta = ActivityLog.event_meta
+    result = await db.execute(
+        select(
+            ActivityLog.created_at,
+            ActivityLog.severity,
+            *(meta[name].as_string().label(name) for name in fields),
+        )
+        .where(
+            ActivityLog.api_key_id == key_id,
+            ActivityLog.event_type == "llm_request",
+            ActivityLog.created_at.between(end - timedelta(minutes=window_min), end),
+            meta["internal_source"].as_string().is_(None),
+        )
+        .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
+        .limit(2000)
     )
-    rows = rs.scalars().all()
-    if not rows:
-        return None
-    # v3.7.15 — BUG-017: exclude rows tagged as internally-generated
-    # (currently only the AI rate limiter's own LLM calls). Without
-    # this filter, each cycle's reviewer-call is included in the next
-    # cycle's sample, growing prompt size + cost O(n²).
     events = [
         {
-            "timestamp": r.timestamp.isoformat() if r.timestamp else "",
-            "event_type": r.event_type,
-            "severity": r.severity,
-            "message": r.message,
-            "metadata": r.metadata or {},
+            "timestamp": row.created_at.isoformat(),
+            "severity": row.severity,
+            "metadata": {name: row[name] for name in fields},
         }
-        for r in rows
-        if not ((r.metadata or {}).get("internal_source") == "ai_rate_limiter")
+        for row in result.mappings()
     ]
-    if not events:
+    return compute_stats(events) if events else None
+
+
+async def review_one_key(db, api_key, window_min: int = DEFAULT_WINDOW_MIN) -> dict | None:
+    """Review one active key, then recheck eligibility after the model call."""
+    from app.config import settings
+    from app.models.db import ApiKey, ApiKeyAiReview
+
+    if not api_key.enabled or api_key.deleted_at is not None:
         return None
-    stats = compute_stats(events)
-    samples = pick_sample_previews(events)
-    classification = await classify_with_llm(stats, samples, api_key.name or api_key.id)
-    if classification is None:
+    key_id = api_key.id
+    stats = await _recent_stats(db, key_id, window_min)
+    if not stats:
         return None
-    verdict = (classification.get("verdict") or "").strip().lower()
-    if verdict not in ("normal", "watch", "throttle", "block", "block_ip"):
-        verdict = "watch"  # treat parser garbage as cautious-watch
-    # v3.7.12 — block_ip needs a valid IP from the top_source_ips list,
-    # else demote to "watch" to avoid acting on a hallucinated IP.
-    suggested_block_ip: str | None = None
-    if verdict == "block_ip":
-        candidate = (classification.get("ip") or "").strip()
-        top_ips = stats.get("top_source_ips") or {}
-        if candidate and candidate in top_ips:
-            suggested_block_ip = candidate
-        else:
-            verdict = "watch"  # LLM didn't name a valid IP — don't act
+    # Return the read connection to the pool before waiting on the model.
+    await db.commit()
+    classification = await classify_with_llm(stats)
+    if not classification:
+        return None
+    api_key = await db.get(ApiKey, key_id, populate_existing=True)
+    if not api_key or not api_key.enabled or api_key.deleted_at is not None:
+        return None
+    verdict = classification["verdict"]
+    suggested_block_ip = classification.get("ip") if verdict == "block_ip" else None
+    if verdict == "block_ip" and suggested_block_ip not in stats["top_source_ips"]:
+        verdict, suggested_block_ip = "watch", None
+    # No label map or unrelated addresses belong in the review history.
+    stats.pop("top_source_ips")
     suggested = _verdict_to_action(verdict)
     review = ApiKeyAiReview(
         api_key_id=api_key.id,
-        llm_model=getattr(
-            __import__("app.config", fromlist=["settings"]).settings, "ai_rate_limiter_model", None
-        ),
+        llm_model=settings.ai_rate_limiter_model,
+        captured_at=datetime.now(UTC),
         llm_verdict=verdict,
         llm_reasoning=classification.get("reasoning", "")[:2000],
         suggested_action=suggested,
@@ -405,16 +362,9 @@ async def review_one_key(db, api_key, window_min: int = DEFAULT_WINDOW_MIN) -> d
     )
     db.add(review)
     await db.flush()  # populate review.id
-    # Auto-apply when configured and verdict is actionable
-    try:
-        from app.config import settings
-
-        auto_apply = bool(getattr(settings, "ai_rate_limiter_auto_apply", False))
-        floor = int(getattr(settings, "ai_rate_limiter_throttle_floor_rpm", 5))
-    except Exception:
-        auto_apply, floor = False, 5
     applied = False
-    if auto_apply and suggested != "none":
+    if settings.ai_rate_limiter_auto_apply and suggested != "none":
+        floor = int(settings.ai_rate_limiter_throttle_floor_rpm)
         applied = await _apply_suggestion(db, api_key, review, floor)
     await _commit_review(db, block_changed=applied and suggested == "block_ip")
     return {
@@ -539,36 +489,32 @@ async def _apply_suggestion(db, api_key, review, floor_rpm: int, *, manual=False
 
 
 async def _scan_all_once() -> int:
-    """One sweep across every enabled api_key with ``total_requests > 0``."""
+    """Isolate each review so one failed commit cannot affect the next key."""
     from sqlalchemy import select
 
+    from app.config import settings
     from app.models.database import AsyncSessionLocal
     from app.models.db import ApiKey
 
     reviewed = 0
     async with AsyncSessionLocal() as db:
         rs = await db.execute(
-            select(ApiKey).where(ApiKey.enabled.is_(True)).where(ApiKey.deleted_at.is_(None))
+            select(ApiKey.id).where(ApiKey.enabled.is_(True), ApiKey.deleted_at.is_(None))
         )
-        for k in rs.scalars().all():
-            try:
-                from app.config import settings
-
-                window = int(getattr(settings, "ai_rate_limiter_window_min", DEFAULT_WINDOW_MIN))
-                result = await review_one_key(db, k, window_min=window)
+        keys = rs.scalars().all()
+    for key_id in keys:
+        try:
+            async with AsyncSessionLocal() as db:
+                key = await db.get(ApiKey, key_id)
+                if key is None:
+                    continue
+                window = int(settings.ai_rate_limiter_window_min)
+                result = await review_one_key(db, key, window_min=window)
                 if result:
                     reviewed += 1
-                    logger.info(
-                        "ai_rate_limiter.reviewed key=%s verdict=%s",
-                        result["api_key_name"],
-                        result["verdict"],
-                    )
-            except Exception as exc:
-                logger.warning(
-                    "ai_rate_limiter.review_failed key_id=%s err=%s",
-                    k.id,
-                    exc,
-                )
+                    logger.info("ai_rate_limiter.reviewed verdict=%s", result["verdict"])
+        except Exception as exc:
+            logger.warning("ai_rate_limiter.review_failed error_type=%s", type(exc).__name__)
     return reviewed
 
 
@@ -592,8 +538,8 @@ async def _scan_loop() -> None:
                 logger.info("ai_rate_limiter.swept reviewed=%d", n)
             await hb.tick(status="ok", note=f"reviewed={n}")
         except Exception as exc:
-            logger.warning("ai_rate_limiter.sweep_failed err=%r", exc)
-            await hb.tick(status="error", note=str(exc)[:200])
+            logger.warning("ai_rate_limiter.sweep_failed error_type=%s", type(exc).__name__)
+            await hb.tick(status="error", note=type(exc).__name__)
             interval = DEFAULT_INTERVAL_SEC
         await asyncio.sleep(interval)
 

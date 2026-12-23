@@ -1,3 +1,15 @@
+# Optional traffic review (5.23.38 candidate)
+
+Review and automatic actions both default to off. Check these settings
+before upgrading. A worker that previously stopped before classification
+can now issue model requests if it is enabled and configured. Those
+requests use the configured internal key and can incur provider charges.
+
+The reviewer receives counts and temporary source labels. Administrators
+can still see the address suggested for a block. Automatic actions leave
+removed addresses alone. Before rollback, keep review disabled on both
+gateways. Older versions lack these data limits.
+
 # IP block reviews (5.23.37 candidate)
 
 An administrator can approve a new review after this gateway has received

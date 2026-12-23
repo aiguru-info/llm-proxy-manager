@@ -17,12 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import ApiKey, ApiKeyAiReview
 from app.monitoring.ai_rate_limiter import _apply_suggestion, _commit_review, _revert_review_block
 
-router = APIRouter(prefix="/api/keys", tags=["ai-rate-limiter"])
+router = APIRouter(prefix="/api/keys", tags=["ai-rate-limiter"], route_class=PrivateResponseRoute)
 
 
 def _serialize_review(r: ApiKeyAiReview) -> dict:

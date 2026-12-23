@@ -2,6 +2,20 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Optional traffic reviews
+
+The rate reviewer selects recent request measurements for one enabled
+key. It excludes internal calls and probes before selecting at most
+2,000 records. The query leaves messages and preview fields in the
+database. Only request, error, distinct model and distinct source counts
+and counts for up to five temporary source labels enter the prompt.
+
+A fresh mapping exists for one call. The worker translates a matching
+label locally. A stale label or a raw address cannot authorize a block.
+The review records a suggested address only for a valid recommendation.
+The worker rechecks key eligibility after the call. Each key gets its
+own database session.
+
 ## IP block ownership
 
 Each address has one current decision. A direct block or removal outranks
