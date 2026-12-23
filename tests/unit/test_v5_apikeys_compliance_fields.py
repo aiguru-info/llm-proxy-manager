@@ -236,3 +236,124 @@ async def test_patch_no_policy_change_skips_audit_row():
         rs = await db.execute(select(CompliancePolicyChange))
         rows = rs.scalars().all()
     assert rows == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["create", "update", "system", "two-settings", "storage"])
+async def test_policy_save_error_leaves_no_change(kind, monkeypatch):
+    from sqlalchemy import event
+
+    from app.api.settings_api import put_settings
+    from app.config import settings
+    from app.models.db import SystemSetting
+
+    companies = "compliance_system_blocked_companies"
+    custom = "compliance_custom_companies"
+    monkeypatch.setattr(settings, "cluster_enabled", False)
+    for name in (companies, custom):
+        monkeypatch.setattr(settings, name, "")
+    sessions = await _fresh_db()
+    calls = 0
+
+    class StorageFailure(Exception):
+        """Synthetic write error."""
+
+    def reject(*_):
+        nonlocal calls
+        calls += 1
+        if kind != "two-settings" or calls == 2:
+            raise StorageFailure()
+
+    target = SystemSetting if kind == "storage" else CompliancePolicyChange
+    try:
+        async with sessions() as db:
+            db.add(ApiKey(id="seed", name="Seed", key_hash="fixture", key_prefix="test"))
+            await db.commit()
+        event.listen(target, "before_insert", reject)
+        try:
+            with pytest.raises(StorageFailure):
+                async with sessions() as db:
+                    if kind == "create":
+                        body = KeyCreate(
+                            name="Created", blocked_companies=["openai"], reason="fixture"
+                        )
+                        await create_key(body, db=db, user=_admin())
+                    elif kind == "update":
+                        update = KeyUpdate(blocked_companies=["openai"], reason="fixture")
+                        await update_key("seed", update, db=db, user=_admin())
+                    else:
+                        data = {companies: '["openai"]', "reason": "fixture"}
+                        if kind == "two-settings":
+                            data[custom] = "[]"
+                        await put_settings(data, db=db, _user=_admin())
+        finally:
+            event.remove(target, "before_insert", reject)
+        async with sessions() as db:
+            assert (await db.scalars(select(CompliancePolicyChange))).all() == []
+            assert (await db.scalars(select(SystemSetting))).all() == []
+            key = (await db.scalars(select(ApiKey))).one()
+            assert key.id == "seed" and not key.blocked_companies
+            assert getattr(settings, companies) == "" and getattr(settings, custom) == ""
+    finally:
+        await sessions.kw["bind"].dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["disabled", "empty", "healthy", "unreachable"])
+async def test_policy_save_records_only_local_confirmation(mode, monkeypatch):
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import event
+
+    from app.api.settings_api import put_settings
+    from app.cluster import manager
+    from app.config import settings
+
+    companies = "compliance_system_blocked_companies"
+    monkeypatch.setattr(settings, companies, "")
+    monkeypatch.setattr(settings, "cluster_enabled", mode != "disabled")
+    peers = {}
+    if mode in ("healthy", "unreachable"):
+        peers["fixture"] = manager.PeerNode(
+            id="fixture", name="fixture", url="https://127.0.0.1", status=mode
+        )
+    monkeypatch.setattr(manager, "peers", peers)
+    monkeypatch.setattr(manager, "_peers", peers)
+    notice = AsyncMock(return_value={"applied_to_peers": [], "pending_peers": []})
+    full = AsyncMock()
+    monkeypatch.setattr(manager, "push_policy_change_with_quorum", notice)
+    monkeypatch.setattr(manager, "push_sync", full)
+    sessions = await _fresh_db()
+    commits = []
+    try:
+        async with sessions() as db:
+            event.listen(db.sync_session, "after_commit", lambda _: commits.append(1))
+            body = KeyCreate(name="Training", allowed_paths=["/v1/messages"], reason="fixture")
+            created = await create_key(body, db=db, user=_admin())
+            await update_key(
+                created["id"],
+                KeyUpdate(blocked_companies=["openai"], reason="fixture"),
+                db=db,
+                user=_admin(),
+            )
+            await put_settings(
+                {companies: '["cohere"]', "reason": "fixture"}, db=db, _user=_admin()
+            )
+            await asyncio.sleep(0)
+            assert len(commits) == 3
+            rows = (
+                await db.scalars(select(CompliancePolicyChange).order_by(CompliancePolicyChange.id))
+            ).all()
+            assert [r.target_id for r in rows] == [created["id"], created["id"], None]
+            assert all(r.changed_by_user_id == "u-1" and r.reason == "fixture" for r in rows)
+            expected = "local_only" if mode == "disabled" else "unverified"
+            assert all(r.cluster_sync_status == expected for r in rows)
+            assert all(
+                json.loads(r.applied_to_peers) == [] and r.pending_peers is None for r in rows
+            )
+            assert full.await_count == (3 if mode == "healthy" else 0)
+            notice.assert_not_called()
+    finally:
+        await sessions.kw["bind"].dispose()

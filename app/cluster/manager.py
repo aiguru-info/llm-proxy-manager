@@ -1030,9 +1030,8 @@ _push_sync = push_sync
 class ClusterSyncQuorumNotReached(Exception):
     """v5.0.0 — raised when ``push_policy_change_with_quorum`` cannot
     collect ``required_acks`` peer ACKs within the timeout window. The
-    caller (the policy-change endpoint) rolls back the local edit and
-    surfaces a 503 to the operator so they know the cluster is partitioned
-    or unhealthy."""
+    legacy transport helper does not prove a receiver applied the edit.
+    Current policy writers use ordinary sync after their local commit."""
 
     def __init__(self, acks, pending):
         self.acks = acks

@@ -84,8 +84,8 @@ Index(
 
 class CompliancePolicyChange(Base):
     """One row per operator-initiated policy edit (system-wide OR per-key).
-    ``reason`` is mandatory (decision 6). ``cluster_sync_status`` records
-    whether the quorum fan-out reached full ack or only quorum-with-N-pending.
+    ``reason`` is mandatory (decision 6). ``cluster_sync_status`` describes
+    evidence at write time. Older acknowledgment labels describe transport.
     """
 
     __tablename__ = "compliance_policy_changes"

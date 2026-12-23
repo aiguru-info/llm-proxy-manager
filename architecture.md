@@ -411,7 +411,19 @@ upstream provider via litellm, and returns responses in the caller's expected wi
 format. The Responses endpoint adapts the authenticated chat stream to typed SSE events. Outbound peer TLS policy belongs to the local peer entry and defaults to certificate verification. v5.0.0 (2026-06-04) added a per-key + system-wide compliance enforcement layer
 that can block configured companies (10 built-in + operator-defined customs) at the
 provider-routing, model-family, and client-product layers — with audit-grade event
-logging, daily integrity hash chain, and cluster-quorum policy push.
+logging, a daily integrity hash chain and normal cluster synchronization.
+
+System restrictions and API key policy edits share a transaction with
+their audit records. Runtime settings, cache invalidation and normal sync
+follow a successful local commit. Audit history records `local_only` on a
+standalone node and `unverified` when clustering is enabled. A peer can
+accept a transport message without applying a change. Older acknowledgment
+labels cannot establish enforcement on another gateway.
+
+The administrator history filters both key scopes before limiting the
+page. It orders by recorded edit time, using local insertion order to
+break ties. SQLite can store whole seconds with or without a fractional
+suffix. Normalize equal instants when reading existing rows.
 
 The live version and the next release candidate are recorded in
 [the deployment status](docs/current-state.md).
@@ -910,7 +922,7 @@ app/compliance/
 ├── disclosure.py       7-header builder, SSE prelude (Anthropic event + OpenAI
 │                       first-frame inject), Accept-Compliance-Events opt-in.
 └── audit.py            emit_event (ComplianceEvent row), emit_policy_change
-                        (CompliancePolicyChange + cluster fan-out), daily integrity
+                        (CompliancePolicyChange in local transaction), daily integrity
                         hash chain (ComplianceAuditChain), retention purge.
 ```
 

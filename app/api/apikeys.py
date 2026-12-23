@@ -290,12 +290,14 @@ async def create_key(
         debug_echo_enabled=bool(body.debug_echo_enabled),
     )
     db.add(key)
-    await db.commit()
+    await db.flush()
     await db.refresh(key)
-    if body.blocked_companies or body.allowed_paths or _v521_set:
-        await _emit_compliance_policy_change(
+    has_policy = bool(body.blocked_companies or body.allowed_paths or _v521_set)
+    if has_policy:
+        await emit_policy_change(
             db,
-            key=key,
+            scope="per_key",
+            target_id=key.id,
             before={
                 "blocked_companies": None,
                 "allowed_paths": None,
@@ -311,8 +313,10 @@ async def create_key(
                 "allowed_models": body.allowed_models,
             },
             reason=body.reason or "initial-policy-on-create",
-            user_id=user.user_id,
+            changed_by_user_id=user.user_id,
         )
+    await db.commit()
+    if has_policy:
         invalidate_blocklist_cache(key.id)
         await _push_compliance_sync()
     # Key lists omit the credential. Administrators can reveal a saved copy.
@@ -431,7 +435,6 @@ async def update_key(
     # writes from request hot-paths do NOT, so background traffic
     # can't ping-pong a real edit on a peer.
     k.last_user_edit_at = time.time()
-    await db.commit()
     if policy_changed:
         after = {
             "blocked_companies": list(k.blocked_companies) if k.blocked_companies else None,
@@ -440,14 +443,17 @@ async def update_key(
             "blocked_models": list(k.blocked_models) if k.blocked_models else None,
             "allowed_models": list(k.allowed_models) if k.allowed_models else None,
         }
-        await _emit_compliance_policy_change(
+        await emit_policy_change(
             db,
-            key=k,
+            scope="per_key",
+            target_id=k.id,
             before=before,
             after=after,
             reason=body.reason,
-            user_id=user.user_id,
+            changed_by_user_id=user.user_id,
         )
+    await db.commit()
+    if policy_changed:
         invalidate_blocklist_cache(k.id)
         await _push_compliance_sync()
     return _serialize(k)
@@ -771,51 +777,8 @@ def _validate_model_patterns(patterns: list[str]) -> None:
         )
 
 
-async def _emit_compliance_policy_change(
-    db,
-    *,
-    key: ApiKey,
-    before: dict,
-    after: dict,
-    reason: str,
-    user_id: str | None,
-) -> None:
-    """Wrap ``emit_policy_change`` + best-effort quorum fan-out. Records the
-    fan-out result on the policy-change row. Falls back to ``applied=[]``,
-    ``pending=[]`` when the cluster manager doesn't have the v5 helper."""
-    applied_peers, pending_peers = [], []
-    try:
-        from app.cluster import manager as _cm
-
-        if hasattr(_cm, "push_policy_change_with_quorum"):
-            n_peers = len(getattr(_cm, "peers", {}) or {})
-            required = max(0, n_peers - 1)
-            result = await _cm.push_policy_change_with_quorum(
-                {"scope": "per_key", "target_id": key.id, "after": after},
-                required_acks=required,
-            )
-            applied_peers = result.get("applied_to_peers", [])
-            pending_peers = result.get("pending_peers", [])
-    except Exception:
-        pending_peers = [{"peer": "unknown", "reason": "quorum-push-failed"}]
-    await emit_policy_change(
-        db,
-        scope="per_key",
-        target_id=key.id,
-        before=before,
-        after=after,
-        reason=reason,
-        changed_by_user_id=user_id,
-        applied_to_peers=applied_peers,
-        pending_peers=pending_peers,
-        commit=True,
-    )
-
-
 async def _push_compliance_sync() -> None:
-    """Trigger a regular cluster sync push so peers pick up the new key
-    fields. ``push_policy_change_with_quorum`` covers the active-peer fan-out;
-    this catches recovering peers via the normal sync loop."""
+    """Push the committed key and audit row through normal peer sync."""
     try:
         from app.config import settings as _s
 

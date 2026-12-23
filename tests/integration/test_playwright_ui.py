@@ -1732,6 +1732,121 @@ class TestComplianceReadiness:
         expect(page.get_by_text("Policy unverified", exact=True)).to_have_count(0)
 
 
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Policy history tests need the disposable dashboard",
+)
+class TestPolicyHistory:
+    def open_page(self, page):
+        from urllib.parse import urlsplit
+
+        assert urlsplit(BASE_URL).hostname in ("127.0.0.1", "localhost")
+        login(page)
+        page.route(
+            "**/api/keys",
+            lambda route: route.fulfill(
+                json=[{"name": "Training", "id": "one"}, {"name": "Reporting", "id": "two"}]
+            ),
+        )
+
+    def test_history_matches_server_fields_and_ignores_unrelated_rows(self, page):
+        self.open_page(page)
+        first = {
+            "policy_change_id": "edit1",
+            "scope": "per_key",
+            "target_id": "one",
+            "changed_at": "2026-01-01T00:00:00Z",
+            "changed_by_user_id": "actor-01",
+            "reason": "Enable reporting",
+            "before_state": {"blocked_companies": [], "allowed_paths": None},
+            "after_state": {"blocked_companies": ["fixture-value"], "allowed_paths": None},
+        }
+        rows = [
+            first,
+            {**first, "policy_change_id": "edit2", "scope": "api_key", "reason": "Update tools"},
+            {
+                **first,
+                "policy_change_id": "edit3",
+                "scope": "per_provider",
+                "reason": "Update provider",
+            },
+            {**first, "policy_change_id": "edit4", "target_id": "two", "reason": "Other key"},
+            {
+                **first,
+                "policy_change_id": "edit5",
+                "scope": "system",
+                "target_id": None,
+                "reason": "System edit",
+            },
+        ]
+        # An older gateway ignores the selected key. Its response must not
+        # make a change to another resource look like a key edit.
+        page.route(
+            "**/api/admin/compliance-policy-changes?*",
+            lambda route: route.fulfill(json={"changes": rows}),
+        )
+        page.goto(f"{BASE_URL}/admin/compliance")
+        row = page.get_by_role("row").filter(has_text="Enable reporting")
+        expect(row).to_contain_text("Training")
+        expect(row).to_contain_text("Blocked companies")
+        expect(row).to_contain_text("actor-01")
+        expect(row).to_contain_text("No verification recorded")
+        expect(row).not_to_contain_text("Allowed paths")
+        expect(row).not_to_contain_text("fixture-value")
+        expect(page.get_by_role("row").filter(has_text="System edit")).to_contain_text("System")
+        expect(page.get_by_role("row").filter(has_text="Update provider")).to_contain_text(
+            "Provider"
+        )
+        page.locator("#filter-key").select_option("one")
+        expect(page.get_by_text("Other key", exact=True)).to_have_count(0)
+        expect(page.get_by_text("Update provider", exact=True)).to_have_count(0)
+        expect(page.get_by_text("System edit", exact=True)).to_have_count(0)
+        expect(page.get_by_text("Update tools", exact=True)).to_be_visible()
+        expect(row).to_be_visible()
+
+    def test_history_distinguishes_local_from_unverified_peer_delivery(self, page):
+        self.open_page(page)
+        cases = [
+            ("local_only", "Local record only"),
+            ("local-only", "Local record only"),
+            ("unverified", "Peer delivery unverified"),
+            ("fully-acked", "No verification recorded"),
+            ("future-status", "No verification recorded"),
+            (None, "No verification recorded"),
+        ]
+        rows = [
+            {
+                "policy_change_id": f"test-{i}",
+                "scope": "system",
+                "changed_at": "2026-01-01T00:00:00Z",
+                "reason": f"Delivery test {i}",
+                "cluster_sync_status": status,
+            }
+            for i, (status, _) in enumerate(cases)
+        ]
+        page.route(
+            "**/api/admin/compliance-policy-changes?*",
+            lambda route: route.fulfill(json={"changes": rows}),
+        )
+        page.goto(f"{BASE_URL}/admin/compliance")
+        expect(page.get_by_text("Delivery at edit time")).to_be_visible()
+        for i, (_, label) in enumerate(cases):
+            row = page.get_by_role("row").filter(has_text=f"Delivery test {i}")
+            expect(row).to_contain_text(label)
+        expect(page.get_by_text("fully-acked")).to_have_count(0)
+        expect(page.get_by_text("future-status")).to_have_count(0)
+
+    def test_history_unavailable_is_not_empty(self, page):
+        self.open_page(page)
+        page.route(
+            "**/api/admin/compliance-policy-changes?*",
+            lambda route: route.fulfill(status=503, json={}),
+        )
+        page.goto(f"{BASE_URL}/admin/compliance")
+        expect(page.get_by_text("Could not load policy changes.")).to_be_visible()
+        expect(page.get_by_text("No policy changes recorded yet.")).to_have_count(0)
+
+
 # ── F2 coverage: BUG-033 — Keyboard accessibility ─────────────────────────────
 
 

@@ -319,13 +319,14 @@ export interface ComplianceEvent {
 }
 
 export interface CompliancePolicyChange {
-  id: number
-  api_key_id: string | null
+  cluster_sync_status?: string | null
+  policy_change_id: string
   changed_at: string
-  changed_by: string | null
-  field: string
-  old_value: unknown
-  new_value: unknown
+  changed_by_user_id: string | null
+  scope: string
+  target_id: string | null
+  before_state: Record<string, unknown> | null
+  after_state: Record<string, unknown> | null
   reason: string | null
 }
 
