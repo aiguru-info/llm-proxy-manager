@@ -1,3 +1,11 @@
+# Policy changes after sync (5.23.33 candidate)
+
+The effective blocklist combines current system restrictions with the
+key's cached restrictions. A receiving gateway discards the affected
+key entries after commit. An earlier read that finishes late cannot
+repopulate those entries. Check the effective policy on each node.
+An audit acknowledgment alone does not establish convergence.
+
 # Queued Run recovery (5.23.32 candidate)
 
 After a restart, ordinary queued Runs with time left and current

@@ -51,9 +51,8 @@ def test_handlers_module_exports_new_helpers():
     assert "_apply_providers" in sync_handlers.__all__
 
 
-def test_apply_api_keys_returns_peer_costs_map():
-    """The extracted helper's contract: returns the per-key total_cost_usd
-    dict so apply_sync can stash it in ``_peer_key_costs[source_node]``."""
+def test_apply_api_keys_accepts_session_and_rows():
+    """Cost and policy updates share the same database session and input."""
     import inspect
 
     from app.cluster.sync_handlers import _apply_api_keys

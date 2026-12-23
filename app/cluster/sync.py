@@ -176,8 +176,13 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
 
     # Serialize peer key deliveries per worker until the rows are visible to the next one.
     async with _api_key_sync_lock:
-        peer_costs = await _apply_api_keys(db, payload.get("api_keys", []))
+        peer_costs, policy_keys = await _apply_api_keys(db, payload.get("api_keys", []))
         if await _section_commit("api_keys") and "api_keys" in payload:
+            if policy_keys:
+                from app.compliance.policy import invalidate_blocklist_cache
+
+                for key_id in policy_keys:
+                    invalidate_blocklist_cache(key_id)
             if peer_costs is None:
                 failed_sections.append("api_keys")
             else:

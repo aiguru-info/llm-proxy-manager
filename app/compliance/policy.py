@@ -4,8 +4,8 @@ The two functions that callers actually use:
 
 - ``get_effective_blocklist(db, api_key_id)`` — union of per-key
   ``blocked_companies`` and the system-wide
-  ``compliance_system_blocked_companies`` setting. Cached for 30s per key;
-  invalidated on PATCH /api/keys/{id} and PATCH /api/settings.
+  ``compliance_system_blocked_companies`` setting. Cache only the per-key
+  portion and combine it with current system settings on each lookup.
 - ``filter_providers(providers, blocklist, requested_model)`` — drops
   providers whose ``owner_company`` is banned OR whose resolved model
   family is banned. Raises ``ComplianceNoSubstituteError`` if the filter
@@ -199,18 +199,17 @@ class ComplianceUaBlockedError(Exception):
         self.audit_id = audit_id
 
 
-_BLOCKLIST_CACHE: dict[str, tuple] = {}
+_BLOCKLIST_CACHE: dict[str, tuple[float, set[str]]] = {}
+_BLOCKLIST_GENERATION = 0
 _CACHE_TTL_SEC = 30.0
 
 
 def invalidate_blocklist_cache(api_key_id: str | None = None) -> None:
-    """Called from:
-    - apikeys.py update_key() when ``blocked_companies`` changes
-    - settings_api.py put_settings() when
-      ``compliance_system_blocked_companies`` changes
-    - cluster/sync.py apply when either of the above syncs in from a peer
-    Passing ``None`` clears the entire cache (used by settings update).
-    """
+    """Discard cached key restrictions after a local or replicated edit."""
+    global _BLOCKLIST_GENERATION
+    # An older read might still be awaiting the database. Keep it from
+    # repopulating the cache after a committed edit.
+    _BLOCKLIST_GENERATION += 1
     if api_key_id is None:
         _BLOCKLIST_CACHE.clear()
     else:
@@ -274,41 +273,26 @@ def get_custom_companies() -> dict[str, dict[str, Any]]:
 
 
 async def get_effective_blocklist(db, api_key_id: str) -> set[str]:
-    """Union of per-key ``blocked_companies`` and the system-wide setting.
-
-    Cached for 30s per api_key_id; invalidated by edits on either side.
-    Returns an empty set when the key has no policy and the system has
-    none (so callers can skip filtering with a single truthiness check).
-    """
+    """Combine cached key restrictions with the current system setting."""
     if not api_key_id:
         return _get_system_blocklist()
     now = time.monotonic()
     cached = _BLOCKLIST_CACHE.get(api_key_id)
     if cached and cached[0] > now:
-        return cached[1]
+        return cached[1] | _get_system_blocklist()
+
+    generation = _BLOCKLIST_GENERATION
     try:
         result = await db.execute(select(ApiKey.blocked_companies).where(ApiKey.id == api_key_id))
-        row = result.scalar_one_or_none()
-        per_key: set[str] = set()
-        if row:
-            if isinstance(row, list):
-                per_key = {str(x) for x in row if x}
-            elif isinstance(row, str):
-                # JSON-string fallback (some sync paths persist as text)
-                import json
-
-                try:
-                    parsed = json.loads(row)
-                    if isinstance(parsed, list):
-                        per_key = {str(x) for x in parsed if x}
-                except Exception:
-                    pass
+        per_key = set(_coerce_list(result.scalar_one_or_none()))
     except Exception:
-        per_key = set()
-    system = _get_system_blocklist()
-    effective = per_key | system
-    _BLOCKLIST_CACHE[api_key_id] = (now + _CACHE_TTL_SEC, effective)
-    return effective
+        # Preserve the system-only fallback for this lookup. Retry the
+        # key read on the next request instead of caching the failure.
+        return _get_system_blocklist()
+
+    if generation == _BLOCKLIST_GENERATION:
+        _BLOCKLIST_CACHE[api_key_id] = (now + _CACHE_TTL_SEC, per_key)
+    return per_key | _get_system_blocklist()
 
 
 def _get_system_setting_list(attr: str) -> tuple[str, ...]:
@@ -357,9 +341,7 @@ def _coerce_list(raw: Any) -> list[str]:
 async def get_effective_policy(db, api_key_id: str | None, *, strict: bool = False) -> Policy:
     """v5.2.0 — resolve the full effective policy for one (api_key, request)
     pair. Per-key fields union with the system-wide settings of the
-    same name. Cache shares the 30s TTL of ``_BLOCKLIST_CACHE`` (a
-    Policy is a small immutable bundle); invalidated on the same
-    triggers (PATCH /api/keys, PATCH /api/settings, cluster sync apply).
+    same name. This full policy lookup reads the database directly.
     """
     sys_block_companies = _get_system_blocklist()
     sys_allow_companies = set(_get_system_setting_list("compliance_system_allowed_companies"))
