@@ -474,6 +474,13 @@ responses are private and cannot be stored by compliant caches. Content
 negotiation selects a representation. The ingress must restrict access to
 monitoring and the application port must stay private.
 
+## Request accounting
+
+A successful billable request increments lifetime, hourly and daily costs
+in one key update. Provider metrics and this update share a transaction.
+The optional activity log runs afterward. Probes skip request accounting.
+Subscription calls still record tokens with zero per-call cost.
+
 ## API key rate limits
 
 Tier and key RPM settings share one per-key sliding window. The gateway

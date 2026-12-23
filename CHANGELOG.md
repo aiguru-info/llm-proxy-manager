@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.60 (unreleased)
+
+- Commit hourly and daily costs with lifetime totals. Preserve the
+  choice to keep activity logging disabled.
+
 ### v5.23.59 (unreleased)
 
 - Preserve operator prices during catalog refresh and skip malformed entries.

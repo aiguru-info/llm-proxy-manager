@@ -1,3 +1,10 @@
+# Usage accounting (5.23.60 candidate)
+
+Successful requests save hourly, daily and lifetime usage together.
+The activity log can remain off. A failed or skipped log write does
+not remove a saved charge. Prior usage is not recalculated. Check
+existing totals against trusted records when comparing versions.
+
 # Pricing refresh (5.23.59 candidate)
 
 Refreshes preserve manual prices, output limits and ownership. Check

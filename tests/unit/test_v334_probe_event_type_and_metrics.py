@@ -35,9 +35,6 @@ async def test_record_outcome_probe_uses_keepalive_probe_event_type(monkeypatch)
     async def fake_record_request(*_a, **_k):
         pass
 
-    async def fake_record_cost(*_a, **_k):
-        pass
-
     async def fake_record_success(*_a, **_k):
         pass
 
@@ -46,7 +43,6 @@ async def test_record_outcome_probe_uses_keepalive_probe_event_type(monkeypatch)
 
     monkeypatch.setattr(helpers, "log_event", fake_log_event)
     monkeypatch.setattr(helpers, "record_request", fake_record_request)
-    monkeypatch.setattr(helpers, "record_cost", fake_record_cost)
     monkeypatch.setattr(helpers, "record_success", fake_record_success)
     monkeypatch.setattr(helpers, "record_failure", fake_record_failure)
     monkeypatch.setattr(helpers, "observe_request", lambda **_k: None)
@@ -112,15 +108,11 @@ async def test_record_outcome_user_traffic_keeps_llm_request_event_type(monkeypa
     async def fake_record_request(*_a, **_k):
         pass
 
-    async def fake_record_cost(*_a, **_k):
-        pass
-
     async def fake_record_success(*_a, **_k):
         pass
 
     monkeypatch.setattr(helpers, "log_event", fake_log_event)
     monkeypatch.setattr(helpers, "record_request", fake_record_request)
-    monkeypatch.setattr(helpers, "record_cost", fake_record_cost)
     monkeypatch.setattr(helpers, "record_success", fake_record_success)
     monkeypatch.setattr(helpers, "observe_request", lambda **_k: None)
     monkeypatch.setattr(helpers, "estimate_cost", lambda *_a: 0.001)
