@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.34 (unreleased)
+
+- Return the original retry response when an Ollama queue request needs
+  provider credentials or selects a different model from the default.
+  Preserve the worker checks for changes made while the request waits.
+
 ### v5.23.33 (unreleased)
 
 - Apply current system restrictions on every blocklist lookup. Discard

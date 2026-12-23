@@ -1,3 +1,12 @@
+# Local queue eligibility (5.23.34 candidate)
+
+On a gateway with the local accelerator queue enabled, a cold request
+for a different model or a provider with credentials now gets an
+immediate retry response. It creates no Run. For queued text, select a
+provider configured for that model on a dedicated keyless backend.
+Keep credentials on any backend that requires them. Synchronous traffic,
+existing Run replays and the disabled default are unchanged.
+
 # Policy changes after sync (5.23.33 candidate)
 
 The effective blocklist combines current system restrictions with the
