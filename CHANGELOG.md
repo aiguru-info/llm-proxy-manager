@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.25 (unreleased)
+
+- Mark run receipts, responses and event streams private and uncacheable.
+  Check current key access and run ownership before sending each event.
+  Release the database connection before sending a replay to a slow reader.
+
 ### v5.23.24 (unreleased)
 
 - Preserve physical RAM readings when swap statistics are unavailable.

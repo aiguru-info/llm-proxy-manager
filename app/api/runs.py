@@ -11,17 +11,20 @@ Wire spec: see runs.openapi.json at the repo root.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import time
+from contextlib import aclosing
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import MutableHeaders
+from starlette.types import Message, Receive, Scope, Send
 
-from app.auth.keys import ApiKeyRecord, resolve_api_key_dep
+from app.auth.keys import ApiKeyRecord, presented_api_key, resolve_api_key_dep, stream_key_active
 from app.auth.keys import verify_api_key as verify_api_key
 from app.config import settings
 from app.models.database import get_db
@@ -44,8 +47,21 @@ from app.runs.state import (
 # load so each handler reuses the same resolver.
 _AUTH = resolve_api_key_dep()
 
+
+class _PrivateRunRoute(APIRoute):
+    """Set cache policy once for JSON, redirects, errors and streamed events."""
+
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_private(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["Cache-Control"] = "private, no-store"
+            await send(message)
+
+        await super().handle(scope, receive, send_private)
+
+
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=_PrivateRunRoute)
 
 _IDEMPOTENCY_TTL_SEC = 24 * 60 * 60  # Q1 lock-in
 _IDEMPOTENCY_KEY_MAX_LEN = 256  # locked with hub team
@@ -585,35 +601,49 @@ async def get_events(
 
         _local_loading = is_local_run(run)
 
-        async def gen():
-            """R4: SSE consumer goes through the in-memory broker.
+        async def authorized() -> bool:
+            raw = presented_api_key(
+                request.headers.get("x-api-key"), request.headers.get("authorization")
+            )
+            async with AsyncSessionLocal() as session:
+                return await stream_key_active(
+                    session,
+                    key_record.id,
+                    raw,
+                    f"/v1/runs/{_run_id_captured}/events",
+                    run_id=_run_id_captured,
+                )
 
-            Phase 1 - catch-up replay from DB (own short-lived session).
-            Phase 2 - live subscribe to broker (NO DB session held).
-            """
-            from app.models.database import AsyncSessionLocal
+        async def gen():
+            """Check each frame and release the database before waiting on a client."""
             from app.runs import event_bus
 
-            # Phase 1: catch-up from DB - own short-lived session so we
-            # don't hold the request-scoped one across the broker loop.
+            # Fetch a bounded page at a time. A slow reader must not pin a connection.
             last_seen = resume_seq
-            async with AsyncSessionLocal() as local_db:
-                ev_res = await local_db.execute(
-                    select(RunEvent)
-                    .where(
-                        RunEvent.run_id == _run_id_captured,
-                        RunEvent.seq > resume_seq,
-                    )
-                    .order_by(RunEvent.seq.asc())
-                )
-                for ev in ev_res.scalars().all():
+            while True:
+                async with AsyncSessionLocal() as local_db:
+                    page = (
+                        await local_db.execute(
+                            select(RunEvent.seq, RunEvent.kind, RunEvent.payload)
+                            .where(
+                                RunEvent.run_id == _run_id_captured,
+                                RunEvent.seq > last_seen,
+                            )
+                            .order_by(RunEvent.seq.asc())
+                            .limit(_RING_BUFFER_SIZE)
+                        )
+                    ).all()
+                for ev in page:
+                    if not await authorized():
+                        return
                     yield (
                         f"event: {ev.kind}\n"
                         f"id: {ev.seq}\n"
                         f"data: {json.dumps(ev.payload, ensure_ascii=True)}\n\n"
                     ).encode()
                     last_seen = ev.seq
-            # Session released here, before we enter the long loop.
+                if len(page) < _RING_BUFFER_SIZE:
+                    break
 
             # If the run is already terminal, we're done - no live stream.
             if _run_status_captured in (
@@ -624,14 +654,15 @@ async def get_events(
             ):
                 return
 
-            # Phase 2: subscribe to broker. NO DB session held here.
-            try:
-                async for ev in event_bus.stream_events(
-                    _run_id_captured,
-                    last_event_id=last_seen,
-                    keepalive_sec=5.0 if _local_loading else 15.0,
-                ):
-                    if await request.is_disconnected():
+            # Close the subscription promptly on disconnect or an access change.
+            updates = event_bus.stream_events(
+                _run_id_captured,
+                last_event_id=last_seen,
+                keepalive_sec=5.0 if _local_loading else 15.0,
+            )
+            async with aclosing(updates):
+                async for ev in updates:
+                    if await request.is_disconnected() or not await authorized():
                         return
                     if ev.kind == "__keepalive__":
                         yield b": llmp-loading\n\n" if _local_loading else b": keepalive\n\n"
@@ -641,8 +672,6 @@ async def get_events(
                         f"id: {ev.seq}\n"
                         f"data: {json.dumps(ev.payload, ensure_ascii=True)}\n\n"
                     ).encode()
-            except asyncio.CancelledError:
-                return
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 

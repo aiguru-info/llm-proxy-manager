@@ -426,3 +426,175 @@ async def test_queued_affinity_starts_only_after_an_answer(client, monkeypatch, 
     delay = policy.delay("other", (kid, b""), now)
     assert delay in ({599, 600} if completed else {0})
     assert policy.delay("other", ("different", b""), now) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("view", ["accept", "replay", "result", "poll", "stream", "redirect"])
+async def test_run_responses_are_private(client, monkeypatch, view):
+    client, _, _ = client
+    monkeypatch.setattr(local, "_prepare_model", AsyncMock())
+    monkeypatch.setattr(local, "infer", AsyncMock(return_value=("fixture answer", 1, 1)))
+    first = await request(client, "private")
+    assert first.status_code == 202
+    receipt = first.json()
+    rid = receipt["run_id"]
+    await asyncio.wait_for(local._tasks[rid], 2)
+    if view == "accept":
+        response = first
+    elif view == "replay":
+        response = await request(client, "private")
+        assert response.status_code == 202 and response.json() == receipt
+    elif view == "result":
+        response = await client.get(receipt["result"])
+        assert response.json()["result"] == "fixture answer"
+    elif view == "redirect":
+        async with AsyncSessionLocal() as db:
+            run = await db.get(Run, rid)
+            run.owner_node_id = "other"
+            await db.commit()
+        monkeypatch.setattr(runs, "_peer_url", lambda _: "https://peer.invalid")
+        response = await client.get(receipt["poll"])
+        assert response.status_code == 307
+        assert response.headers["location"] == "https://peer.invalid" + receipt["poll"]
+    else:
+        accept = "text/event-stream" if view == "stream" else "application/json"
+        response = await client.get(receipt["poll"], headers={"accept": accept})
+        assert response.status_code == 200
+        if view == "stream":
+            assert "event:" in response.text
+        else:
+            assert response.json()["events"]
+    assert response.headers.get("cache-control") == "private, no-store"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auth", [True, False])
+async def test_run_missing_and_denied_are_private(client, auth):
+    client, _, _ = client
+    if not auth:
+        del client.headers["authorization"]
+    response = await client.get("/v1/runs/missing")
+    assert response.status_code == (404 if auth else 401)
+    assert response.headers.get("cache-control") == "private, no-store"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["replay", "live"])
+@pytest.mark.parametrize("change", ["disable", "retire", "replace", "deny-path", "move", "allow"])
+async def test_run_event_access(client, monkeypatch, source, change):
+    from contextlib import asynccontextmanager
+    from datetime import datetime
+
+    from fastapi import Request
+
+    from app.auth.keys import ApiKeyRecord, generate_api_key
+    from app.models import database
+    from app.runs import event_bus
+
+    client, kid, _ = client
+    rid = "run_" + uuid.uuid4().hex[:16]
+    path = f"/v1/runs/{rid}/events"
+    now = time.time()
+    async with AsyncSessionLocal() as session:
+        session.add(
+            Run(
+                id=rid,
+                api_key_id=kid,
+                owner_node_id=settings.cluster_node_id or "local",
+                status="completed" if source == "replay" else "running",
+                deadline_ts=now + 60,
+                max_turns=1,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.flush()
+        for seq in (1, 2):
+            if seq == 1 or source == "replay":
+                session.add(RunEvent(run_id=rid, seq=seq, kind="sample", payload={}, ts=now))
+        await session.commit()
+
+    active = 0
+
+    @asynccontextmanager
+    async def tracked():
+        nonlocal active
+        async with AsyncSessionLocal() as session:
+            active += 1
+            try:
+                yield session
+            finally:
+                active -= 1
+
+    closed = False
+
+    async def broker(*args, **kwargs):
+        nonlocal closed
+        assert kwargs["last_event_id"] == 1
+        try:
+            yield event_bus.Event(seq=2, kind="sample", payload={}, ts=now)
+        finally:
+            closed = True
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", tracked)
+    monkeypatch.setattr(event_bus, "stream_events", broker)
+    auth = client.headers["authorization"]
+    headers = [(b"authorization", auth.encode())]
+    if source == "live":
+        headers = [(b"x-api-key", auth.split()[1].encode())]
+    req = Request({"type": "http", "path": path, "headers": headers})
+    req.is_disconnected = AsyncMock(return_value=False)
+    key = ApiKeyRecord(id=kid, name="fixture", key_type="standard")
+    response = await runs.get_events(
+        rid, req, last_event_id="0", accept="text/event-stream", key_record=key
+    )
+    events = response.body_iterator
+    try:
+        assert b"id: 1" in await anext(events)
+        held_while_sending = active
+        async with AsyncSessionLocal() as session:
+            record = await session.get(ApiKey, kid)
+            count = record.total_requests
+            if change == "disable":
+                record.enabled = False
+            elif change == "retire":
+                record.deleted_at = datetime(2020, 1, 1)
+            elif change == "replace":
+                _, record.key_hash = generate_api_key()
+            elif change == "move":
+                row = await session.get(Run, rid)
+                row.api_key_id = uuid.uuid4().hex
+            elif change == "deny-path":
+                record.allowed_paths = ["/v1/models"]
+            else:
+                record.allowed_paths = [path]
+            await session.commit()
+        if change == "allow":
+            assert b"id: 2" in await anext(events)
+            assert active == 0
+        with pytest.raises(StopAsyncIteration):
+            await anext(events)
+        assert held_while_sending == 0
+        assert closed == (source == "live")
+        async with AsyncSessionLocal() as session:
+            assert (await session.get(ApiKey, kid)).total_requests == count
+    finally:
+        await events.aclose()
+
+
+@pytest.mark.asyncio
+async def test_event_resume_across_pages(client, monkeypatch):
+    client, _, _ = client
+    monkeypatch.setattr(local, "_prepare_model", AsyncMock())
+    monkeypatch.setattr(local, "infer", AsyncMock(return_value=("ok", 1, 1)))
+    receipt = (await request(client, "resume")).json()
+    await asyncio.wait_for(local._tasks[receipt["run_id"]], 2)
+    events = (await client.get(receipt["poll"])).json()["events"]
+    assert len(events) >= 2
+    monkeypatch.setattr(runs, "_RING_BUFFER_SIZE", 1)
+    response = await client.get(
+        receipt["poll"],
+        headers={"accept": "text/event-stream", "last-event-id": str(events[0]["seq"])},
+    )
+    ids = [int(line[4:]) for line in response.text.splitlines() if line.startswith("id: ")]
+    assert ids == [ev["seq"] for ev in events[1:]]
