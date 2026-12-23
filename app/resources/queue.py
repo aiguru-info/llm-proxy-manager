@@ -7,12 +7,17 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
+from app.observability import local_admission
 from app.resources.errors import resource_unavailable
 
 
 @dataclass(eq=False)
 class Ticket:
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    queued_at: float | None = None
+
+    def mark_queued(self) -> None:
+        self.queued_at = local_admission.start_timing()
 
 
 class WaitingRoom:
@@ -63,6 +68,7 @@ class WaitingRoom:
     def release(self, ticket: Ticket) -> None:
         if ticket in self.tickets:
             self.tickets.remove(ticket)
+            local_admission.finish_timing("queue_wait", ticket.queued_at)
         if self.tickets:
             self.tickets[0].ready.set()
 

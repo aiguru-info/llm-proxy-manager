@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from app.config import settings
+from app.observability import local_admission
 from app.providers.local_transport import direct_local_url
 from app.resources.probe import reset_probe_cache
 
@@ -89,19 +90,18 @@ class ResidencyManager:
                     if [model_tag(m) for m in models] != ([model_tag(target)] if target else []):
                         if models:
                             self.transition = "unloading"
-                            response = await client.post(
-                                "api/generate",
-                                json={"model": models[0], "keep_alive": 0, "stream": False},
-                            )
-                            response.raise_for_status()
-                            models = await self._wait(client, None)
+                            with local_admission.measure("model_unload"):
+                                request = {"model": models[0], "keep_alive": 0, "stream": False}
+                                response = await client.post("api/generate", json=request)
+                                response.raise_for_status()
+                                models = await self._wait(client, None)
                         if target:
                             self.transition = "loading"
-                            response = await client.post(
-                                "api/generate", json={"model": target, "stream": False}
-                            )
-                            response.raise_for_status()
-                            models = await self._wait(client, target)
+                            with local_admission.measure("model_load"):
+                                request = {"model": target, "stream": False}
+                                response = await client.post("api/generate", json=request)
+                                response.raise_for_status()
+                                models = await self._wait(client, target)
             except asyncio.CancelledError:
                 self._interrupted_load = self.transition == "loading"
                 self.transition = "error"

@@ -41,12 +41,12 @@ async def list_accelerators(
 
 @router.get("/accelerators/metrics", response_class=Response)
 async def admission_metrics(_: AdminUser = Depends(require_admin)) -> Response:
-    """Process-local counters and queue depth for a current administrator."""
+    """Process-local diagnostics for a current administrator."""
     from app.observability import local_admission
     from app.resources.queue import waiting_room
 
     headers = {"Cache-Control": "private, no-store"}
-    if not local_admission.enabled():
+    if not (local_admission.enabled() or local_admission.timings_enabled()):
         raise HTTPException(404, "Not Found", headers=headers)
     return Response(
         content=local_admission.render(waiting_room.depth),

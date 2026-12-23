@@ -729,6 +729,7 @@ class Settings(BaseSettings):
     local_accel_admission_metrics_enabled: bool = Field(
         False, alias="LOCAL_ACCEL_ADMISSION_METRICS_ENABLED"
     )
+    local_accel_timings_enabled: bool = Field(False, alias="LOCAL_ACCEL_TIMINGS_ENABLED")
     local_accel_async_enabled: bool = Field(False, alias="LOCAL_ACCEL_ASYNC_ENABLED")
     local_accel_queue_max: int = Field(2, ge=1, le=128, alias="LOCAL_ACCEL_QUEUE_MAX")
     local_accel_queue_max_wait_sec: int = Field(
