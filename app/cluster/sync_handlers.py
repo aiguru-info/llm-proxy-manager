@@ -42,70 +42,50 @@ def _parse_iso_or_none(v):
         return None
 
 
-async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
-    """v3.7.15 — merge incoming blocked_ips. Returns True if any
-    row was inserted, updated, or tombstoned (so the caller can
-    invalidate the ip_block middleware cache).
+def _block_timestamp(value):
+    """Block rows use offset-free UTC on disk, including after a peer round trip."""
+    if isinstance(value, (datetime, str)):
+        try:
+            return _parse_iso_naive_utc(value)
+        except OverflowError:
+            return None
+    return None
 
-    LWW semantics:
-      - peer.deleted_at non-null + > local.deleted_at → propagate tombstone
-      - peer.added_at > local.added_at AND peer.deleted_at is null →
-        re-arm (clears local tombstone if any)
-      - otherwise no-op
-    """
+
+async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
+    """Compare the latest action on each side. Removal wins an exact tie."""
     from app.models.db import BlockedIp
 
     changed = False
-    for r in rows:
-        ip = (r.get("ip") or "").strip()
-        if not ip:
+    for row in rows:
+        ip = (row.get("ip") or "").strip()
+        added = _block_timestamp(row.get("added_at"))
+        removed = _block_timestamp(row.get("deleted_at"))
+        # A malformed removal must not turn into a request to reinstate a block.
+        if not ip or added is None or (row.get("deleted_at") is not None and removed is None):
             continue
-        peer_added_at = _parse_iso_or_none(r.get("added_at"))
-        peer_deleted_at = _parse_iso_or_none(r.get("deleted_at"))
-        # v4.4.24 (BUG-080) — .limit(1) so a duplicate row can never raise
-        # MultipleResultsFound and abort the whole apply_sync transaction.
-        # See BUG-079: a single duplicate in provider_ai_review silently
-        # broke cluster sync for ~6 days. Same defensive pattern the
-        # external-usage + node-auth-state handlers already used.
         result = await db.execute(select(BlockedIp).where(BlockedIp.ip == ip).limit(1))
         existing = result.scalar_one_or_none()
         if existing is None:
-            db.add(
-                BlockedIp(
-                    ip=ip,
-                    reason=r.get("reason"),
-                    added_by=r.get("added_by"),
-                    added_at=peer_added_at,
-                    deleted_at=peer_deleted_at,
-                )
-            )
-            # Only counts as "changed cache state" if the row is live
-            if peer_deleted_at is None:
-                changed = True
+            existing = BlockedIp(ip=ip)
+            db.add(existing)
+            # A new tombstone does not affect the cached set of live blocks.
+            changed |= removed is None
         else:
-            # Tombstone propagation: peer says deleted, local doesn't
-            # know yet (or is older). Adopt the tombstone.
-            if peer_deleted_at and (
-                existing.deleted_at is None or peer_deleted_at > existing.deleted_at
+            local = _block_timestamp(existing.deleted_at) or _block_timestamp(existing.added_at)
+            incoming = removed or added
+            if local is not None and (incoming, removed is not None) <= (
+                local,
+                existing.deleted_at is not None,
             ):
-                existing.deleted_at = peer_deleted_at
-                changed = True
-            # Re-arm: peer's added_at is newer than ours AND peer has
-            # no tombstone — clear local tombstone, update fields.
-            elif (
-                peer_added_at
-                and peer_deleted_at is None
-                and (existing.added_at is None or peer_added_at > existing.added_at)
-            ):
-                if existing.deleted_at is not None:
-                    existing.deleted_at = None
-                    changed = True
-                if existing.reason != r.get("reason"):
-                    existing.reason = r.get("reason")
-                    changed = True
-                if existing.added_by != r.get("added_by"):
-                    existing.added_by = r.get("added_by")
-                    changed = True
+                continue
+            changed = True
+
+        # Keep the winning timestamp and metadata together for subsequent peer deliveries.
+        existing.added_at = added
+        existing.deleted_at = removed
+        existing.reason = row.get("reason")
+        existing.added_by = row.get("added_by")
     return changed
 
 

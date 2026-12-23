@@ -31,8 +31,9 @@ def _parse_iso_or_none(v):
 
 logger = logging.getLogger(__name__)
 
-# Each review read/merge must see the preceding commit in this worker.
+# Each section below must see the preceding delivery committed in this worker.
 # A separate lock per table keeps unrelated sync sections independent.
+_block_sync_lock = asyncio.Lock()
 _key_review_lock = asyncio.Lock()
 _provider_review_lock = asyncio.Lock()
 
@@ -638,9 +639,10 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     # added_at / captured_at. Tracks whether the block-list mutated
     # so we can invalidate the middleware cache after commit
     # (BUG-018 fix).
-    blocked_ips_changed = await _apply_blocked_ips(db, payload.get("blocked_ips", []))
-    if not await _section_commit("blocked_ips"):
-        blocked_ips_changed = False
+    async with _block_sync_lock:
+        blocked_ips_changed = await _apply_blocked_ips(db, payload.get("blocked_ips", []))
+        if not await _section_commit("blocked_ips"):
+            blocked_ips_changed = False
     if ai_reviews := payload.get("api_key_ai_reviews", []):
         async with _key_review_lock:
             await _apply_ai_reviews(db, ai_reviews)
