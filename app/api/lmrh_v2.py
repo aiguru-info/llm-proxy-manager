@@ -36,7 +36,10 @@ from datetime import timezone as timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import MutableHeaders
+from starlette.types import Message, Receive, Scope, Send
 
 from app.auth.keys import ApiKeyRecord, presented_api_key, resolve_api_key_dep, stream_key_active
 from app.config import settings
@@ -45,7 +48,25 @@ from app.models.db import ApiKey
 from app.routing.lmrh import snapshot as snap_mod
 from app.routing.lmrh.types import BUILTIN_DIMENSIONS
 
-router = APIRouter(tags=["lmrh-v2"])
+_PRIVATE_HEADERS = {"Cache-Control": "private, no-store", "Vary": "Authorization, X-API-Key"}
+
+
+class _DiscoveryRoute(APIRoute):
+    """Apply the same private cache policy when a dependency or handler fails."""
+
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_response(message: Message) -> None:
+            if message["type"] == "http.response.start" and message["status"] >= 400:
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = _PRIVATE_HEADERS["Cache-Control"]
+                if headers.get("Vary") != _PRIVATE_HEADERS["Vary"]:
+                    headers.add_vary_header(_PRIVATE_HEADERS["Vary"])
+            await send(message)
+
+        await super().handle(scope, receive, send_response)
+
+
+router = APIRouter(tags=["lmrh-v2"], route_class=_DiscoveryRoute)
 
 # ── Feature flag gate ─────────────────────────────────────────────────
 
@@ -202,9 +223,6 @@ def _render_provider(p: snap_mod._ProviderSnap) -> dict:
             "weekly_resets_at": p.subscription_quota.weekly_resets_at,
         }
     return out
-
-
-_PRIVATE_HEADERS = {"Cache-Control": "private, no-store", "Vary": "Authorization, X-API-Key"}
 
 
 def _private_response(response: Response) -> None:

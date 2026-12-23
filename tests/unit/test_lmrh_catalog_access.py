@@ -198,3 +198,55 @@ async def test_stream_ignores_hidden_changes_and_sends_visible_updates(discovery
     assert (await db.get(ApiKey, key.id)).total_requests == initial_calls
     with pytest.raises(StopAsyncIteration):
         await anext(stream.body_iterator)
+
+
+@pytest.mark.parametrize("path", ["providers", "providers/missing", "quotes", "health", "stream"])
+async def test_missing_key_is_private_on_discovery_routes(discovery, path):
+    client, *_ = discovery
+    response = await client.get(f"/lmrh/{path}")
+    assert response.status_code == 401
+    _assert_private(response)
+    assert "no-store" in response.headers["cache-control"]
+
+
+async def test_quote_errors_are_private(discovery, monkeypatch):
+    from app.routing import router
+
+    client, _, _, owner, _ = discovery
+
+    async def unavailable(*args, **kwargs):
+        raise RuntimeError("No eligible provider")
+
+    monkeypatch.setattr(router, "select_provider", unavailable)
+    for params, status in [
+        ({}, 400),
+        ({"model": "fixture", "has_tools": "invalid"}, 422),
+        ({"model": "fixture"}, 503),
+    ]:
+        response = await client.get("/lmrh/quotes", headers=owner, params=params)
+        assert response.status_code == status
+        _assert_private(response)
+        assert "no-store" in response.headers["cache-control"]
+
+
+async def test_quota_error_retains_retry_time_and_key_scope(discovery, monkeypatch):
+    client, _, _, owner, other = discovery
+    monkeypatch.setattr(lmrh_v2, "DEFAULT_PROVIDERS_RPM", 1)
+    first = await client.get("/lmrh/providers", headers=owner)
+    assert first.status_code == 200 and "no-cache" in first.headers["cache-control"]
+    denied = await client.get("/lmrh/health", headers=owner)
+    assert denied.status_code == 429
+    _assert_private(denied)
+    assert "no-store" in denied.headers["cache-control"]
+    assert 0 < int(denied.headers["retry-after"]) <= 60
+    assert (await client.get("/lmrh/health", headers=other)).status_code == 200
+
+
+async def test_disabled_discovery_is_private_without_hiding_public_metadata(discovery, monkeypatch):
+    client, _, _, owner, _ = discovery
+    monkeypatch.setattr(settings, "lmrh_v2_node_override", "off")
+    reply = await client.get("/lmrh/providers", headers=owner)
+    assert reply.status_code == 404
+    _assert_private(reply)
+    assert "no-store" in reply.headers["cache-control"]
+    assert (await client.get("/.well-known/lmrh-config")).status_code == 200
