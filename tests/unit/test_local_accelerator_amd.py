@@ -47,6 +47,7 @@ def test_selected_card_and_admission_boundary(card, monkeypatch):
         ("vendor", "0x1234"),
         ("mem_info_vram_used", "unknown"),
         ("mem_info_vram_total", "0"),
+        ("mem_info_vram_total", str(2**64)),
         ("mem_info_vram_used", "-1"),
         ("mem_info_vram_used", str(8193 * 1024**2)),
         ("mem_info_vram_total", None),
