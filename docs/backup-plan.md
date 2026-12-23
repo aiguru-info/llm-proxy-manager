@@ -1,27 +1,112 @@
 # Backup / snapshot / rollback plan
 
-> **2026-09-16 — the `sqlite3` CLI is NOT in the image.** Every snippet below
-> that shells out to `sqlite3 ... ".backup ..."` fails with
-> `exec: "sqlite3": executable file not found in $PATH`. That includes the
-> rollback procedure, so it would have failed at the worst possible moment.
->
-> Use Python's online-backup API instead — same WAL-aware, self-consistent
-> semantics, and `python3` *is* in the image:
->
-> ```python
-> # run inside the container: docker exec -w /app llm-proxy2 python3 -
-> import sqlite3
-> s = sqlite3.connect("file:/app/data/llmproxy.db?mode=ro", uri=True)
-> d = sqlite3.connect("/app/data/llmproxy.db.snap.bak")
-> with d:
->     s.backup(d)
-> print(list(sqlite3.connect("/app/data/llmproxy.db.snap.bak").execute(
->     "PRAGMA integrity_check;"))[0][0])
-> ```
->
-> Then `docker cp` it out to `/home/dblagbro/backups/` as before. Verified
-> this way on both nodes 2026-09-16 (`integrity_check: ok`, 47 MB / 42 MB).
-> The `docker cp` and rollback steps below are still correct.
+## SQLite recovery for a current gateway
+
+Use a separate recovery point for each node. An image rollback replaces
+code only. Peer synchronization cannot reconstruct the local database.
+
+### Take an online snapshot
+
+Use the authorized backup service for routine copies. For a separately
+approved manual snapshot, verify the host, running image, mounts, service
+user and database path. Set `GATEWAY_ID` to the verified full container ID.
+This example assumes the default SQLite path on a private writable data
+volume. Check space for a second database, journal growth and continuing
+traffic first. Defer if storage is degraded or replacement is scheduled.
+
+The image includes Python. Pass the script through standard input with
+`docker exec -i`. Without `-i`, Python can exit successfully without reading
+the script. Require both a successful exit and a fresh `SNAPSHOT_OK` receipt.
+
+```bash
+docker exec -i -w /app "${GATEWAY_ID:?verify the gateway container first}" python3 - <<'PY'
+import hashlib
+import os
+import sqlite3
+import tempfile
+import time
+from contextlib import closing
+from pathlib import Path
+
+os.umask(0o077)
+source = Path("/app/data/llmproxy.db")
+if source.is_symlink() or not source.is_file():
+    raise SystemExit("Check the configured database path")
+before = source.stat()
+deadline = time.monotonic() + 600
+
+def check_time(*_):
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Snapshot copy exceeded its time budget")
+
+with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
+    tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"users", "api_keys", "cluster_peers"} <= tables:
+        raise SystemExit("Unexpected database schema")
+    folder = Path(tempfile.mkdtemp(prefix="snapshot-", dir=source.parent))
+    copy = folder / "gateway.db"
+    with closing(sqlite3.connect(copy)) as dst:
+        src.backup(dst, pages=256, progress=check_time)
+
+if not os.path.samestat(before, source.stat()):
+    raise SystemExit("Source changed during backup")
+with closing(sqlite3.connect(copy.as_uri() + "?mode=ro", uri=True)) as check:
+    if check.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+        raise SystemExit("Integrity check failed")
+    if check.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise SystemExit("Foreign key check failed")
+with copy.open("rb") as stream:
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+print("SNAPSHOT_OK", copy, copy.stat().st_size, digest)
+PY
+```
+
+Treat any incomplete output as unverified. Keep the staging directory
+private. Check the container identity again and use the approved backup
+process to transfer the completed file to independent restricted storage.
+Compare its size and SHA-256 with the receipt after transfer. Record node,
+UTC capture window, image, database identity, storage location and restore
+result in the private inventory. A file on the source volume alone cannot
+protect against losing that volume. Apply the approved retention policy
+to staging files after independent verification.
+
+### Verify recovery and plan the switch
+
+A structurally valid database can still be stale. For example, a key
+revocation may be committed only in the write-ahead log. Copying just the
+main file can leave the same row count and an enabled key. Verify the
+digest against the original capture receipt. A digest computed only at
+the destination cannot establish freshness.
+
+1. Restore a working copy into a fresh isolated volume with the correct
+   service ownership. Preserve the original backup. Check the digest before
+   opening the copy. Run both SQLite checks above and compare expected
+   schema and application counts with the capture record.
+2. Boot the matching image against the copy with restricted runtime settings,
+   no external network, no peer access and no published ports. Verify
+   readiness, version, expected users, administrator access restrictions and
+   a second startup. Keep credentials and row contents out of reports.
+3. For an authorized data recovery, pause traffic and peer writes to the
+   affected node. Quiesce every writer and preserve the original volume
+   including its WAL and shared-memory files. Never copy a database over
+   an open file or combine a restored file with old journal files. Switch
+   only the affected service to the verified replacement volume. Keep
+   the original volume and image available for backout.
+4. Keep traffic and replication paused while reconciling changes since
+   capture. Check an independent record for revoked keys, disabled accounts,
+   role changes and invalidated sessions. Verify the intended access state
+   on the isolated copy with approved test identities. Never try recovered
+   credentials. If a change cannot be reconciled, keep the copy isolated.
+5. Recheck identity, mounts, integrity, access and readiness before allowing
+   traffic or replication. Stop on drift or failed checks and preserve both
+   copies for review. Reverting after new writes requires reconciling those
+   writes first.
+
+## Historical release records
+
+The following records describe earlier releases and their original topology.
+Use the current procedure above for SQLite backups and recovery. Historical
+versions, locations and migration commands are specific to those releases.
 
 Pre-remediation backup procedure. Per the QA process, **no fix phase begins
 until this plan is reviewed.** Written for the v4.3.0 QA-pass remediation
@@ -63,21 +148,13 @@ The 2026-05-27 deep QA pass surfaced BUG-079..083 (see `docs/bug-log.md`). The r
 
 This is the new requirement vs the v4.3.0 plan. The data fix HARD-DELETES rows; we need point-in-time recovery.
 
-```bash
-# Each peer node — snapshot the affected table before delete.
-# Run inside the container OR copy the WAL-aware DB file.
-sudo docker exec llm-proxy2 sqlite3 /app/data/llmproxy.db \
-    ".backup /app/data/llmproxy.db.pre-v4424.bak"
-# Then docker cp it out to the host for redundancy:
-sudo docker cp llm-proxy2:/app/data/llmproxy.db.pre-v4424.bak \
-    /home/dblagbro/backups/llmproxy.db.pre-v4424.www1.$(date -Iseconds).bak
-```
+Use the [online snapshot procedure](#take-an-online-snapshot) on each affected node.
 
 Do this on **all 3 nodes** before the data fix runs. Total per-node footprint is ~30 MB.
 
 #### 3. Application state
 
-- `data/` directory in the container hosts the SQLite DB. The container restart writes WAL → DB; the snapshot above is post-checkpoint and self-consistent.
+- `data/` directory in the container hosts the SQLite DB. The online backup includes committed WAL changes.
 - Cron sentinels under `/home/dblagbro/log/*.done` should NOT be backed up — they're per-session and re-arming is intentional.
 
 ### Schema-migration backup (when v4.4.25 ships)
@@ -104,13 +181,9 @@ COMMIT;
 If the v4.4.24 deploy goes wrong:
 
 1. **Code rollback** — `sudo docker pull dblagbro/llm-proxy2:v4.4.23 && sudo docker tag dblagbro/llm-proxy2:v4.4.23 llm-proxy2:latest && sudo docker compose -f /home/dblagbro/docker/docker-compose.yml --project-directory /home/dblagbro/docker up -d --force-recreate --no-deps llm-proxy2`. The tag pins the binary state.
-2. **Data rollback** — if the hard-delete of duplicates introduced a real problem, restore the per-node snapshot taken in step #2 above. Procedure:
-   ```bash
-   sudo docker exec llm-proxy2 cp /app/data/llmproxy.db /app/data/llmproxy.db.corrupted
-   sudo docker cp /home/dblagbro/backups/llmproxy.db.pre-v4424.<NODE>.<TS>.bak llm-proxy2:/app/data/llmproxy.db
-   sudo docker compose restart llm-proxy2  # forces SQLAlchemy to reload the file
-   ```
-   Restore verification: re-run the duplicate-detection query; should match the pre-fix count.
+2. **Data rollback** requires a verified snapshot and a quiesced gateway.
+   Follow [the recovery checks](#verify-recovery-and-plan-the-switch) before
+   comparing the duplicate count with the pre-fix count.
 
 ### Restore verification
 
