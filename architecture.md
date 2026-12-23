@@ -150,6 +150,12 @@ the separate inference timeout.
 
 ## Accelerator observations
 
+Within the cache window, concurrent readers on one event loop share a
+pending GPU, RAM and backend observation. Each reader can cancel its own
+wait. The last reader to leave cancels unfinished work. Forced probes
+start independently. A residency change detaches the pending observation
+so new readers cannot join it.
+
 The probe orders concurrent reads by start sequence and uses a monotonic
 cache age. Its public timestamp remains wall-clock time. Residency changes
 invalidate the generation. A late probe cannot republish an older device

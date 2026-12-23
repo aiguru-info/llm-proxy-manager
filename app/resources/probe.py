@@ -6,7 +6,8 @@ import error degrades the snapshot and is recorded on ``degraded`` — the
 caller never sees an exception.
 
 Cached for ``LOCAL_ACCEL_PROBE_CACHE_SEC`` (default 2s) so a dashboard
-poll does not shell out on every request.
+poll does not shell out on every request. Concurrent readers on the same
+event loop share a pending observation within this window unless forced.
 
 Gated by ``LOCAL_ACCEL_ENABLED``. When false this is a complete no-op
 (G6 in the 5.23 spec): no subprocess, no HTTP, no Prometheus writes.
@@ -79,11 +80,22 @@ class HostSnapshot:
         return asdict(self)
 
 
+@dataclass
+class _PendingProbe:
+    started: float
+    task: asyncio.Task[HostSnapshot]
+    readers: int = 0
+
+
+_pending: _PendingProbe | None = None
+
+
 def reset_probe_cache() -> None:
     """Discard cached and outstanding observations across a residency change."""
-    global _CACHE, _cache_generation
+    global _CACHE, _cache_generation, _pending
     _cache_generation += 1
     _CACHE = None
+    _pending = None
 
 
 def _cache_ttl_sec() -> float:
@@ -457,7 +469,7 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
     When ``LOCAL_ACCEL_ENABLED`` is false, returns an empty disabled
     snapshot and does not read GPU telemetry or contact Ollama.
     """
-    global _CACHE
+    global _pending
     if not bool(getattr(settings, "local_accel_enabled", False)):
         return _disabled_snapshot()
 
@@ -472,7 +484,38 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
         if started - cached_at < ttl:
             return snap
 
-    order = next(_probe_order)
+    if force or ttl <= 0:
+        return await _read_snapshot(generation, next(_probe_order), started, sample_swap)
+
+    # Reserve the start order before scheduling, so a forced read can overtake us.
+    pending = _pending
+    if (
+        pending is None
+        or pending.task.done()
+        or pending.task.get_loop() is not asyncio.get_running_loop()
+        or started - pending.started >= ttl
+    ):
+        read = _read_snapshot(generation, next(_probe_order), started, sample_swap)
+        pending = _PendingProbe(started, asyncio.create_task(read))
+        _pending = pending
+
+    pending.readers += 1
+    try:
+        return await asyncio.shield(pending.task)
+    finally:
+        pending.readers -= 1
+        if not pending.readers:
+            if _pending is pending:
+                _pending = None
+            if not pending.task.done():
+                pending.task.cancel()
+                await asyncio.gather(pending.task, return_exceptions=True)
+
+
+async def _read_snapshot(
+    generation: int, order: int, started: float, sample_swap: bool
+) -> HostSnapshot:
+    global _CACHE
     now = time.time()
     gpus, gpu_deg = await asyncio.to_thread(_probe_gpus)
     ram_total, ram_avail, swap_total, swap_used, ram_deg = await asyncio.to_thread(_probe_ram)

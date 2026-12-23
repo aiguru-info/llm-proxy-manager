@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.30 (unreleased)
+
+- Share GPU, RAM and backend checks when concurrent callers request a
+  local accelerator reading. Forced refreshes still take a new reading.
+  Cancelling one request leaves other readers connected.
+
 ### v5.23.29 (unreleased)
 
 - Warn at startup when the gateway receives an empty or default
