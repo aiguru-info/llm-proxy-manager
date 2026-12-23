@@ -63,7 +63,8 @@ def test_explicit_retry_after_overrides_default():
     assert exc.retry_after_sec == 45
     llmp = exc.body()["llmp"]
     assert llmp["requested_model"] == "qwen3-coder:30b"
-    assert llmp["resident_model"] == "coder"
+    assert exc.resident_model == "coder"
+    assert llmp["resident_model"] is None
     assert llmp["remedy"] == "Close memory-heavy applications."
 
 
@@ -99,3 +100,21 @@ def test_contract_table_matches_spec_status_rule():
             assert status == 429
         else:
             assert status == 503, code
+
+
+@pytest.mark.parametrize("code", ["queue_full", "ram_watermark", "model_loading"])
+def test_only_the_admin_inventory_can_report_a_resident_model(code):
+    exc = resource_unavailable(
+        code,
+        "Try again later.",
+        requested_model="requested",
+        resident_model="another-session",
+        extra={"resident_model": "another-session"},
+    )
+    for body in (exc.body(), exc.to_http_exception().detail):
+        assert body["llmp"]["resident_model"] is None
+        assert body["llmp"]["requested_model"] == "requested"
+    response = exc.to_response()
+    assert b"another-session" not in response.body
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["retry-after"] == str(exc.retry_after_sec)
