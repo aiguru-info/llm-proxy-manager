@@ -128,7 +128,7 @@ def record_queued() -> None:
 
 def record_refusal(exc: ResourceUnavailable) -> None:
     """Fill in the live queue depth even when decision counters are off."""
-    if exc.accelerator != "local":  # Separate CPU batch capacity.
+    if not exc.batch_capacity:
         exc.queue_depth = waiting_room.depth
         _record_decision("reject", exc.code)
 

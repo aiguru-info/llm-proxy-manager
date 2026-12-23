@@ -117,7 +117,7 @@ def accepted(request, rid):
             "Cache-Control": "private, no-store",
             "Location": poll,
             "Retry-After": "5",
-            "X-LLMP-Accelerator": "local-gpu-0",
+            "X-LLMP-Accelerator": "local",
             "X-LLMP-Queue-Depth": str(waiting_room.depth),
         },
     )
