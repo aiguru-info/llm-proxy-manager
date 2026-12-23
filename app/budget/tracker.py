@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import func, update
+from sqlalchemy import case, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import ApiKey
@@ -71,27 +71,41 @@ async def check_budget_pre_request(db: AsyncSession, key: ApiKey) -> BudgetStatu
     if day_ts is not None and day_ts.tzinfo is None:
         day_ts = day_ts.replace(tzinfo=UTC)
 
+    # A parallel request can reset a bucket and record a charge between key
+    # lookup and this write. Compare the stored times again under the write lock.
+    if hour_ts != current_hour or day_ts != current_day:
+        hour = current_hour.replace(tzinfo=None)
+        day = current_day.replace(tzinfo=None)
+        old_hour = ApiKey.hour_bucket_ts.is_(None) | (ApiKey.hour_bucket_ts < hour)
+        old_day = ApiKey.day_bucket_ts.is_(None) | (ApiKey.day_bucket_ts < day)
+        current = await db.scalar(
+            update(ApiKey)
+            .where(
+                ApiKey.id == key.id,
+                ApiKey.key_hash == key.key_hash,
+                ApiKey.enabled.is_(True),
+                ApiKey.deleted_at.is_(None),
+            )
+            .values(
+                hour_bucket_ts=case((old_hour, hour), else_=ApiKey.hour_bucket_ts),
+                hour_cost_usd=case((old_hour, 0.0), else_=ApiKey.hour_cost_usd),
+                day_bucket_ts=case((old_day, day), else_=ApiKey.day_bucket_ts),
+                day_cost_usd=case((old_day, 0.0), else_=ApiKey.day_cost_usd),
+            )
+            .returning(ApiKey)
+            .execution_options(
+                populate_existing=True,
+                synchronize_session=False,
+                proxy_write_operation="budget_reset",
+            )
+        )
+        if current is None:
+            raise HTTPException(401, "Invalid or disabled API key")
+        key = current
+        # Leave commit to the caller so a failed admission can still roll back.
+
     hour_cost = float(key.hour_cost_usd or 0.0)
     day_cost = float(key.day_cost_usd or 0.0)
-
-    # Reset stale buckets
-    reset_kwargs: dict = {}
-    if hour_ts is None or hour_ts != current_hour:
-        hour_cost = 0.0
-        reset_kwargs["hour_bucket_ts"] = current_hour.replace(tzinfo=None)
-        reset_kwargs["hour_cost_usd"] = 0.0
-    if day_ts is None or day_ts != current_day:
-        day_cost = 0.0
-        reset_kwargs["day_bucket_ts"] = current_day.replace(tzinfo=None)
-        reset_kwargs["day_cost_usd"] = 0.0
-    if reset_kwargs:
-        await db.execute(
-            update(ApiKey)
-            .where(ApiKey.id == key.id)
-            .values(**reset_kwargs)
-            .execution_options(proxy_write_operation="budget_reset")
-        )
-        # leave commit to the outer verify_api_key caller
 
     # Hourly burst cap — 429 (retriable)
     if key.hourly_cap_usd is not None and hour_cost >= key.hourly_cap_usd:

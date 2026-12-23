@@ -491,6 +491,9 @@ Daily and concurrent limits still apply independently after the minute check.
 ## API key verification under SQLite contention
 
 The gateway commits the request count and any budget resets before dispatch.
+When a key snapshot needs a reset, SQLite checks both interval timestamps
+in the update. Each counter resets only if its interval is missing or older.
+The returned row supplies the current totals for admission and warnings.
 SQLite BUSY and LOCKED errors during verification roll the transaction back
 and return 503. The gateway does not repeat verification internally because
 an in-memory rate limit may already have counted the attempt.
