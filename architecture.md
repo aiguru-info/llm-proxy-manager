@@ -2,6 +2,14 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Internal Messages calls
+
+The assistant, integration chat, both review workers and tool probes use
+one HTTP client helper for the gateway's own Messages endpoint. It pins
+the IPv4 loopback address, ignores environment proxies and rejects
+redirects. Callers keep their own timeouts, authorization and source
+headers. This choice is independent of the upstream provider transport.
+
 ## Local queue deadline
 
 A single monotonic deadline covers creation lock contention, persistence,

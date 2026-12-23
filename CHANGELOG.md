@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.15 (unreleased)
+
+- Send internal Messages calls directly to the local gateway. Keep error
+  bodies and exception details out of call diagnostics and user errors.
+
 ### v5.23.14 (unreleased)
 
 - Count time spent creating a queued local Run toward its wait limit.

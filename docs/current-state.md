@@ -1,3 +1,11 @@
+# Internal gateway requests (5.23.15 candidate)
+
+The internal Messages client expects the gateway on port 3000 of the
+same network namespace. It uses IPv4 loopback regardless of proxy
+settings. When a self-call fails, consult the HTTP status or exception
+type. Failed tool probes no longer save response excerpts. Existing
+records are unchanged. No optional worker is enabled by this change.
+
 # Local queue time limits (5.23.14 candidate)
 
 The local wait limit includes saving the Run. A timeout while waiting to

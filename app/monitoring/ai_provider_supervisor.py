@@ -24,7 +24,7 @@ import json
 import logging
 import random
 
-import httpx
+from app.utils.internal_messages import post_internal_messages
 
 logger = logging.getLogger(__name__)
 
@@ -149,30 +149,25 @@ async def classify_with_llm(provider_name: str, provider_type: str, stats: dict)
     # slow-routing regression (a slow routing path would still warn).
     timeout_sec = float(getattr(settings, "ai_provider_supervisor_http_timeout_sec", 90.0))
     try:
-        async with httpx.AsyncClient(timeout=timeout_sec, verify=False) as client:
-            resp = await client.post(
-                "http://localhost:3000/v1/messages",
-                json={
-                    "model": model,
-                    "max_tokens": 400,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "Content-Type": "application/json",
-                    # Recursion guard — these requests are tagged so they
-                    # appear in activity_log with internal_source set;
-                    # operator dashboards / filters can exclude them.
-                    "X-Internal-Source": "ai_provider_supervisor",
-                },
-            )
+        resp = await post_internal_messages(
+            timeout=timeout_sec,
+            json={
+                "model": model,
+                "max_tokens": 400,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+                # Recursion guard — these requests are tagged so they
+                # appear in activity_log with internal_source set;
+                # operator dashboards / filters can exclude them.
+                "X-Internal-Source": "ai_provider_supervisor",
+            },
+        )
         if resp.status_code != 200:
-            logger.warning(
-                "ai_provider_supervisor.llm_http_error status=%d body=%s",
-                resp.status_code,
-                resp.text[:200],
-            )
+            logger.warning("ai_provider_supervisor.llm_http_error status=%d", resp.status_code)
             return None
         body = resp.json()
         content = body.get("content") or []
@@ -181,7 +176,7 @@ async def classify_with_llm(provider_name: str, provider_type: str, stats: dict)
         text = content[0].get("text", "") if isinstance(content[0], dict) else ""
         return parse_llm_response(text)
     except Exception as exc:
-        logger.warning("ai_provider_supervisor.llm_call_failed err=%r", exc)
+        logger.warning("ai_provider_supervisor.llm_call_failed error_type=%s", type(exc).__name__)
         return None
 
 
