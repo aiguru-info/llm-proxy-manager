@@ -1,3 +1,10 @@
+# Run rate limits (5.23.52 candidate)
+
+A throttled Run can record a delay and wait without holding its
+conversation read open. The rate and retry interval are unchanged.
+After a wait, a cancelled, transferred or expired Run cannot announce
+a new call from its old worker.
+
 # Run creation retries (5.23.51 candidate)
 
 For retries of POST /v1/runs, use the same API key, idempotency_key

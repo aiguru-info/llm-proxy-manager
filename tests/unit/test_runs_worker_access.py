@@ -139,11 +139,15 @@ async def test_waiting_does_not_preserve_permission(job, monkeypatch, changed):
             await change(target.values(owner_node_id="other"))
         else:
             await change(target.values(status="cancelled"))
+        return True
 
     monkeypatch.setattr(worker, "_wait_for_rate_limit_slot", after_wait)
     await asyncio.wait_for(worker._drive(job.rid), 5)
     job.call.assert_not_awaited()
     assert await status(job) == ("running" if changed == "transferred" else "cancelled")
+    async with AsyncSessionLocal() as db:
+        events = (await db.scalars(select(RunEvent.kind).where(RunEvent.run_id == job.rid))).all()
+    assert "model_call_start" not in events
 
 
 async def test_revoke_while_choosing_summary_model_prevents_both_calls(job, monkeypatch):
@@ -671,3 +675,39 @@ async def test_timeout_and_failover_are_delivered_as_one_committed_batch(job, mo
         assert consumer.empty()
     finally:
         channel.unsubscribe(consumer)
+
+
+@pytest.mark.parametrize("outcome", ["delayed", "expired", "unavailable"])
+async def test_rate_wait_releases_read_before_notice(job, monkeypatch, outcome):
+    from app.runs import rate_limit
+
+    reads = []
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Run, job.rid)
+        ctx = worker._ctx_from_row(row)
+
+        async def pause(run_id, *, emit_callback):
+            reads.append(db.in_transaction())
+            await emit_callback({"attempt": 1, "retry_after_ms": 1000})
+            reads.append(db.in_transaction())
+            if outcome == "expired":
+                await change(update(Run).where(Run.id == run_id).values(deadline_ts=1))
+            if outcome == "unavailable":
+                await revoke(job)
+                raise RuntimeError("rate check unavailable")
+            return {"attempt": 1}
+
+        monkeypatch.setattr(rate_limit, "acquire", pause)
+        if outcome == "delayed":
+            await worker._step_running(db, row, job.rid, ctx, set())
+            job.call.assert_awaited_once()
+        else:
+            with pytest.raises(worker._RunChanged):
+                await worker._step_running(db, row, job.rid, ctx, set())
+            job.call.assert_not_awaited()
+
+    assert reads == [False, False]
+    async with AsyncSessionLocal() as db:
+        events = (await db.scalars(select(RunEvent.kind).where(RunEvent.run_id == job.rid))).all()
+    assert events.count("rate_limited") == 1
+    assert events.count("model_call_start") == int(outcome == "delayed")

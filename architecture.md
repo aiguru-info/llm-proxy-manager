@@ -225,6 +225,14 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Rate limit waits
+
+The worker ends the conversation read transaction before requesting a
+slot. The first delay notice owns a short transaction. If the slot
+required waiting or the check failed, the worker rechecks the key,
+owner, running status and deadline before starting provider selection.
+The existing check before each provider attempt still applies.
+
 ## Run creation retries
 
 A SQLite transaction claims the API key and request ID pair and stores
