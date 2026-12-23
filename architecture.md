@@ -10,6 +10,19 @@ describes recognized syntax independently of hardware, provider availability
 and operator settings. Runtime registrations stay in the registry.
 A built-in takes precedence over an older registration with the same name.
 
+### Registration and replication
+
+The registration service checks all bounded alternatives in one lookup.
+The worker serializes allocation, removal and the corresponding peer sync
+section. A successful change invalidates that worker's warning cache.
+
+A claim in `lmrh_dims` carries the last removal it observed in the nullable
+`renewed_after` column. The newer observed removal takes precedence. A claim
+that observed a particular removal outranks the removal itself. Within
+one generation, the earliest registration wins. The node identifier and
+claim fields break exact ties. Peers can receive removals before the
+corresponding registrations. They keep these markers to reject late copies.
+
 ## Local admission metrics
 
 An HTTP request owns one admission decision. Its first local reservation,

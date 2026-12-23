@@ -1,3 +1,20 @@
+# Custom routing registrations (5.23.21 candidate)
+
+Retries keep the same assigned name for an application and key. Reusing
+a retired name starts a new registration. Existing duplicate records and
+older long names stay in place. The service allocates new names of at most
+64 characters. A full suffix range returns 409.
+
+Startup adds the nullable `lmrh_dims.renewed_after` column through
+`init_db()`. Older gateways ignore it and retain their old merge behavior.
+During a rolling change or rollback, pause registration and deletion of
+custom dimensions until all peers run the same version. Let peer updates
+settle and check the registry on each node before reopening changes.
+For rollback keep the column and the pre-upgrade recovery point. If the
+registries disagree, reconcile them before allowing new registrations.
+The lock is local to a worker. Independent peers can still choose the
+same name concurrently. The losing caller can retry after synchronization.
+
 # Routing hint discovery (5.23.20 candidate)
 
 Clients can discover `accelerator` and `residency` in the well-known

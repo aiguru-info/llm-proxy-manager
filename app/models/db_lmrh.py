@@ -6,9 +6,21 @@ Split out from ``db.py`` in v4.4.11. Owns:
 - ``LmrhProposal`` — operator-reviewed dim proposals.
 """
 
+import asyncio
+
 from sqlalchemy import JSON, Column, Float, Integer, String, Text
 
 from app.models.db_base import Base
+
+# Registration, retirement and incoming sync share one transaction boundary
+# per worker. The warning middleware only caches a committed revision.
+dimension_lock = asyncio.Lock()
+dimension_revision = 0
+
+
+def dimensions_changed() -> None:
+    global dimension_revision
+    dimension_revision += 1
 
 
 class LmrhDim(Base):
@@ -43,6 +55,9 @@ class LmrhDim(Base):
     # (v2.8.2) and ApiKey (v3.0.20). Stores Unix-epoch float for parity
     # with registered_at.
     deleted_at = Column(Float, nullable=True)
+    # A renewed claim supersedes the exact removal it observed. Older
+    # peers omit this field and retain their original claim precedence.
+    renewed_after = Column(Float, nullable=True)
 
 
 class LmrhProposal(Base):

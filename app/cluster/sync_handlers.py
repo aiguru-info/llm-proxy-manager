@@ -203,6 +203,95 @@ async def _apply_provider_ai_reviews(db: AsyncSession, rows: list[dict]) -> None
                 existing.applied_action = r["applied_action"]
 
 
+def _dimension_rank(row) -> tuple:
+    """A new claim must have observed the last removal to outrank it.
+
+    Within the same generation the original, earliest claim still wins.
+    Break timestamp ties identically on both nodes, including legacy peers
+    without a node identifier.
+    """
+    return (
+        row.deleted_at or row.renewed_after or 0.0,
+        row.deleted_at is None,
+        -row.registered_at,
+        row.registered_by_node or "",
+        row.owner_key_id or "",
+        row.owner_app or "",
+        row.requested_name or "",
+        row.kind or "",
+        row.value_type or "",
+        row.semantics or "",
+        json.dumps(row.examples or [], sort_keys=True),
+    )
+
+
+def _dimension_from_peer(data):
+    import math
+
+    from app.models.db import LmrhDim
+
+    try:
+        stamp = float(data["registered_at"])
+        prior = float(data["renewed_after"]) if data.get("renewed_after") is not None else None
+        removed = float(data["deleted_at"]) if data.get("deleted_at") is not None else None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(stamp) or stamp <= 0:
+        return None
+    if prior is not None and not 0 < prior < stamp:
+        return None
+    if removed is not None and not 0 < removed < math.inf:
+        return None
+    return LmrhDim(
+        name=data["name"],
+        owner_app=data.get("owner_app"),
+        owner_key_id=data.get("owner_key_id"),
+        semantics=data.get("semantics"),
+        value_type=data.get("value_type"),
+        kind=data.get("kind") or "advisory",
+        examples=data.get("examples") or [],
+        requested_name=data.get("requested_name"),
+        registered_at=stamp,
+        registered_by_node=data.get("registered_by_node"),
+        renewed_after=prior,
+        deleted_at=removed,
+    )
+
+
+async def _apply_dimensions(db: AsyncSession, rows: list[dict]) -> bool:
+    """Merge claims and removals, including removals delivered before a claim."""
+    from app.models.db import LmrhDim
+
+    incoming = {}
+    for data in rows:
+        if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"]:
+            continue
+        claim = _dimension_from_peer(data)
+        if claim is None:
+            continue
+        best = incoming.get(claim.name)
+        if best is None or _dimension_rank(claim) > _dimension_rank(best):
+            incoming[claim.name] = claim
+
+    local = {}
+    for names in batched(incoming, 400):
+        current = await db.scalars(
+            select(LmrhDim).where(LmrhDim.name.in_(names)).execution_options(populate_existing=True)
+        )
+        local.update((row.name, row) for row in current)
+    changed = False
+    for name, claim in incoming.items():
+        if name not in local:
+            db.add(claim)
+        elif _dimension_rank(claim) > _dimension_rank(local[name]):
+            with db.no_autoflush:
+                await db.merge(claim)
+        else:
+            continue
+        changed = True
+    return changed
+
+
 async def _apply_caller_memory(db: AsyncSession, rows: list[dict]) -> None:
     """v3.8.7 (#267) Phase 2 — merge incoming caller_memory rows.
 
