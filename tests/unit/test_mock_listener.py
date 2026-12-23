@@ -12,6 +12,7 @@ from tests.mock_llm_server import start_mock_server
 
 def test_two_registrations_use_distinct_local_listeners(monkeypatch):
     monkeypatch.setattr(targets, "LIVE_TARGET_IS_SHARED", False)
+    monkeypatch.setattr(targets, "_EPHEMERAL_REQUESTED", True)
     admin = Mock()
     admin.post.return_value.status_code = 200
     admin.post.return_value.json.side_effect = [{"id": "first"}, {"id": "second"}]
@@ -37,6 +38,7 @@ def test_registration_failure_releases_the_listener(monkeypatch):
     from tests import mock_llm_server
 
     monkeypatch.setattr(targets, "LIVE_TARGET_IS_SHARED", False)
+    monkeypatch.setattr(targets, "_EPHEMERAL_REQUESTED", True)
     server = start_mock_server()
     monkeypatch.setattr(mock_llm_server, "start_mock_server", lambda: server)
     admin = Mock()

@@ -1,7 +1,4 @@
-"""Exercise bulk release only on a disposable gateway with a single mock lock.
-
-The shared target and its LLMPROXY_TEST_ADMIN_PASS are never needed here.
-"""
+"""Exercise bulk release only on a disposable gateway with a single mock lock."""
 
 from playwright.sync_api import expect
 

@@ -1,21 +1,4 @@
-"""v5.22.16 — the test suite must not touch production unless asked to.
-
-``tests/conftest.py`` defines ``BASE_URL`` as
-``https://www.voipguru.org/llm-proxy2`` — production — and its session
-fixtures authenticate there as admin, with several creating and deleting API
-keys. So ``pytest tests/unit`` on an operator's machine was quietly writing to
-the live deployment. It was not obvious precisely because it *worked*: on a
-box that can reach production, those tests pass.
-
-The same fixtures are the stated blocker on CI gating the full suite. On a
-clean runner they fail rather than skip — no route to voipguru, no admin
-password — so a real regression is indistinguishable from "no deployment
-here", and the whole suite stays non-gating.
-
-One fix serves both: require an explicit opt-in and SKIP without it. Unit runs
-become self-contained, CI can gate the suite, and writing to production
-becomes a deliberate act rather than a side effect of running the tests.
-"""
+"""Default to no target and reserve all sign-in for disposable runs."""
 
 import os
 from pathlib import Path
@@ -82,36 +65,48 @@ class TestOptInGate:
         with pytest.raises(pytest.skip.Exception):
             ct.require_live_deployment()
 
-    def test_gate_allows_when_opted_in(self, monkeypatch):
-        monkeypatch.setenv("LLMPROXY_TEST_LIVE", "1")
+    def test_gate_requires_both_settings_and_never_allows_shared_sign_in(self, monkeypatch):
         import importlib
 
         import tests.conftest as ct
 
-        importlib.reload(ct)
-        ct.require_live_deployment()  # must not raise
+        try:
+            with monkeypatch.context() as scoped:
+                scoped.setenv("LLMPROXY_TEST_LIVE", "1")
+                scoped.setenv("LLMPROXY_TEST_ADMIN_PASS", "unused")
+                scoped.delenv("LLMPROXY_TEST_BASE_URL", raising=False)
+                importlib.reload(ct)
+                with pytest.raises(pytest.skip.Exception):
+                    ct.require_live_deployment()
+                scoped.setenv("LLMPROXY_TEST_BASE_URL", "https://proxy.invalid/llm-proxy2/")
+                importlib.reload(ct)
+                ct.require_live_deployment()
+                assert ct.LIVE_TARGET_IS_SHARED
+                assert ct.ADMIN_PASS is None
+                with pytest.raises(pytest.skip.Exception):
+                    ct._api_session()
+        finally:
+            importlib.reload(ct)
 
     def test_skip_message_names_the_target(self):
-        """An operator who opts in should see which deployment they are about
-        to write to."""
-        src = _conftest_src()
-        assert "LLMPROXY_TEST_BASE_URL" in src
-        assert "{BASE_URL}" in src
+        """Describe the explicit shared target option."""
+        import tests.conftest as ct
+
+        assert "LLMPROXY_TEST_BASE_URL" in ct._LIVE_SKIP_REASON
+        assert ct.BASE_URL not in ct._LIVE_SKIP_REASON
 
 
 class TestSessionFinishPurge:
-    def test_purge_honours_the_master_switch(self):
-        """The purge POSTs to production. It already had its own flag; it must
-        also respect the one switch that governs touching the deployment."""
-        src = _conftest_src()
-        finish = src.split("def pytest_sessionfinish", 1)[1].split("def ", 1)[0]
-        assert "LLMPROXY_TEST_PURGE_LIVE" in finish
-        assert "LIVE_TESTS_ENABLED" in finish
+    def test_finished_tests_never_purge_shared_state(self):
+        import tests.conftest as ct
+
+        assert not hasattr(ct, "pytest_sessionfinish")
+        assert "LLMPROXY_TEST_PURGE_LIVE" not in _conftest_src()
 
 
 class TestDefaultIsSafe:
     def test_env_is_not_set_in_this_run(self):
         """Sanity: this suite itself is running in the safe default mode."""
         assert os.environ.get("LLMPROXY_TEST_LIVE") != "1", (
-            "this test run has live access enabled — it may be writing to the production deployment"
+            "this unit run must use the default target settings"
         )

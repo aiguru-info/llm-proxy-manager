@@ -115,15 +115,9 @@ def test_no_warning_at_or_below_4_markers(caplog):
 
 
 def test_conftest_admin_pass_not_in_plaintext():
-    """The plaintext admin password was committed in tests/conftest.py
-    for the lifetime of the public repo. v4.4.29 moves it to an env
-    var with a documented dev-default fallback so no real credential
-    sits in source any longer."""
+    """Keep credentials out of source and generate them only for isolated runs."""
     src = Path("tests/conftest.py").read_text()
     assert "REMOVED-CREDENTIAL-ROTATED-20260828" not in src, (
         "plaintext production admin password must not be in source"
     )
-    # Env var must be the source of truth
-    assert "LLMPROXY_TEST_ADMIN_PASS" in src, (
-        "ADMIN_PASS must read from LLMPROXY_TEST_ADMIN_PASS env var"
-    )
+    assert "ADMIN_PASS = uuid.uuid4().hex if _EPHEMERAL_REQUESTED else None" in src

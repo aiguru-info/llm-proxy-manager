@@ -20,15 +20,20 @@ tests use a mock transport and never generate gateway traffic.
   `LLMPROXY_TEST_EPHEMERAL=1` to use a disposable gateway. The mock provider
   uses an OS-assigned loopback port and registers that exact address. It
   stores synthetic requests in memory until teardown.
-- A shared target requires separate authorization, `LLMPROXY_TEST_LIVE=1`
-  and an explicit `LLMPROXY_TEST_BASE_URL`. Review each selected test for
-  writes before using a shared service. For an authorized container target,
-  the mock binds the configured Docker bridge address. The HTTP endpoints
-  for inspecting received inputs and changing replies are loopback only.
-  HTTPS clients verify the server certificate. For a private test issuer,
-  use the test browser’s trust store and point `REQUESTS_CA_BUNDLE` at the
-  approved CA bundle for Python. Keep trust settings local to the test
-  environment. Never supply production credentials to these tests.
+- Shared checks require separate authorization for the specific proxy,
+  both `LLMPROXY_TEST_LIVE=1` and `LLMPROXY_TEST_BASE_URL`, and an
+  explicit HTTPS origin at the root or under `/llm-proxy2/`. HTTP is
+  accepted only on the IPv4 or IPv6 loopback literal. Leave credentials,
+  query strings and fragments out of the URL.
+- Only the four anonymous tests in `test_auth.py::TestUnauthorized` can run
+  on a shared gateway. They check the public health summary and expect
+  HTTP 401 for providers, settings and keys. Each GET uses a fresh client
+  with redirects and ambient credentials disabled. For a private issuer,
+  point `REQUESTS_CA_BUNDLE` at the approved local CA bundle.
+- Use the disposable target for sign-in, browser tests, mock registration
+  and all writes. Shared checks do not change routing, reset breakers or
+  purge test records, even with `--run-real`. Tests for other services are
+  outside this suite. Never supply production credentials.
 - **`tests/known_failures.txt` is empty** (since v5.22.37) and must stay empty. Its header also
   records the few tests that fail only inside the production image. The original integration triage is
   archived in [the test history](recovery/integration-triage-history.txt).

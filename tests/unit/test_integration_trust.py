@@ -1,4 +1,4 @@
-"""The test client must authenticate the service before a shared sign-in."""
+"""The test client must verify the service before a disposable sign-in."""
 
 import ast
 from pathlib import Path
@@ -13,6 +13,8 @@ import tests.conftest as targets
 def test_admin_login_keeps_the_selected_trust_store(monkeypatch, bundle):
     # Observe the effective setting handed to the adapter. No network requests.
     monkeypatch.setattr(targets, "LIVE_TESTS_ENABLED", True)
+    monkeypatch.setattr(targets, "LIVE_TARGET_IS_SHARED", False)
+    monkeypatch.setattr(targets, "_EPHEMERAL_REQUESTED", True)
     monkeypatch.setattr(targets, "BASE_URL", "https://test.invalid")
     monkeypatch.setattr(targets, "ADMIN_PASS", "")
     monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
