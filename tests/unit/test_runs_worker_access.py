@@ -505,3 +505,121 @@ async def test_tool_write_failure_does_not_publish_or_resume(pending, monkeypatc
         assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == pending.rid))
     assert pending.wakes == pending.starts == []
     assert event_bus.get(pending.rid) is None
+
+
+@pytest.mark.parametrize("step", ["queued", "expired", "text", "tool", "failure"])
+async def test_stale_worker_cannot_replace_cancellation(job, step, monkeypatch):
+    from app.runs import event_bus, replication
+
+    monkeypatch.setattr(event_bus, "_CHANNELS", {})
+    if step == "queued":
+        await change(update(Run).where(Run.id == job.rid).values(status="queued"))
+    elif step == "expired":
+        await change(update(Run).where(Run.id == job.rid).values(deadline_ts=time.time() - 1))
+    async with AsyncSessionLocal() as db:
+        stale = await db.get(Run, job.rid)
+        ctx = worker._ctx_from_row(stale)
+        async with AsyncSessionLocal() as caller:
+            await worker.cancel_once(caller, await caller.get(Run, job.rid))
+
+        with pytest.raises(worker._RunChanged):
+            if step == "queued":
+                await worker._step_queued(db, stale, ctx)
+            elif step == "expired":
+                await worker._step_check_deadline(db, stale, ctx)
+            elif step == "failure":
+                monkeypatch.setattr(worker, "_check_attempt", AsyncMock())
+                await worker._fail_run(db, stale, ctx, "error", worker.ErrorKind.PROVIDER)
+            else:
+                await worker._append_assistant_message(db, job.rid, "late")
+                if step == "text":
+                    blocks = [{"type": "text", "text": "late"}]
+                    await worker._handle_terminal_text(db, stale, blocks)
+                else:
+                    tool = {"id": "late", "name": "example", "input": {}}
+                    await worker._handle_tool_use(db, stale, tool)
+
+        assert (await db.get(Run, job.rid)).status == "cancelled"
+        kinds = await db.scalars(select(RunEvent.kind).where(RunEvent.run_id == job.rid))
+        assert kinds.all() == ["cancelled"]
+        messages = await db.scalars(select(RunMessage.seq).where(RunMessage.run_id == job.rid))
+        assert messages.all() == [1]
+        replication.replicate.assert_not_awaited()
+
+
+@pytest.mark.parametrize("newer", ["transfer", "key", "turn", "deadline", "disabled", "scope"])
+async def test_worker_rechecks_owner_step_and_permission_on_write(job, newer):
+    changes = {
+        "transfer": {"owner_node_id": "other"},
+        "key": {"api_key_id": "changed"},
+        "turn": {"updated_at": 22},
+        "deadline": {"deadline_ts": time.time() - 1},
+    }
+    async with AsyncSessionLocal() as db:
+        stale = await db.get(Run, job.rid)
+        if newer == "disabled":
+            await revoke(job)
+        elif newer == "scope":
+            await change(update(ApiKey).where(ApiKey.id == job.key).values(allowed_paths=[]))
+        else:
+            await change(update(Run).where(Run.id == job.rid).values(**changes[newer]))
+        await worker._append_assistant_message(db, job.rid, "late")
+        with pytest.raises(worker._RunChanged):
+            await worker._handle_terminal_text(db, stale, [{"type": "text", "text": "late"}])
+        assert (await db.get(Run, job.rid)).status == "running"
+        assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == job.rid))
+        messages = await db.scalars(select(RunMessage.seq).where(RunMessage.run_id == job.rid))
+        assert messages.all() == [1]
+
+
+@pytest.mark.parametrize("with_tool", [True, False])
+async def test_peer_gets_complete_committed_step(job, monkeypatch, with_tool):
+    from app.runs import event_bus, replication
+
+    monkeypatch.setattr(event_bus, "_CHANNELS", {})
+    snapshots = []
+
+    async def inspect(run, *, terminal):
+        async with AsyncSessionLocal() as peer_read:
+            row = await peer_read.get(Run, run.id)
+            event = await peer_read.scalar(select(RunEvent).where(RunEvent.run_id == run.id))
+            snapshots.append(
+                (
+                    row.status == run.status,
+                    row.result_text == run.result_text,
+                    row.current_tool_use_id == run.current_tool_use_id,
+                    event is not None,
+                    terminal,
+                )
+            )
+
+    monkeypatch.setattr(replication, "replicate", inspect)
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Run, job.rid)
+        if with_tool:
+            tool = {"id": "pending", "name": "example", "input": {"flag": True}}
+            await worker._handle_tool_use(db, row, tool)
+            assert row.current_tool_use_id == "pending"
+        else:
+            await worker._handle_terminal_text(db, row, [{"type": "text", "text": "ok"}])
+            assert row.result_text == "ok"
+        assert snapshots == [(True, True, True, True, not with_tool)]
+        delivered = event_bus.get(job.rid).replay_since(0)
+        assert len(delivered) == 1
+        assert delivered[0].kind == ("tool_use_requested" if with_tool else "completed")
+
+
+async def test_failed_worker_commit_neither_publishes_nor_replicates(job, monkeypatch):
+    from app.runs import event_bus, replication
+
+    monkeypatch.setattr(event_bus, "_CHANNELS", {})
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Run, job.rid)
+        monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("commit failed")))
+        with pytest.raises(RuntimeError, match="commit failed"):
+            await worker._handle_terminal_text(db, row, [{"type": "text", "text": "answer"}])
+        await db.rollback()
+        assert (await db.get(Run, job.rid)).status == "running"
+        assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == job.rid))
+        assert event_bus.get(job.rid) is None
+        replication.replicate.assert_not_awaited()

@@ -225,6 +225,15 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run worker transitions
+
+The worker claims a step before flushing an assistant message. It
+matches the Run, API key, owner, status, update time and deadline. An
+eligible writer commits the state, message and transition event in one
+transaction. Only then does it publish the event and send the complete
+Run to the peer. Delivery uses the existing retry policy. The database
+write lock is released before the network call.
+
 ## Run tool replies
 
 The owner claims the pending step with a conditional update before
