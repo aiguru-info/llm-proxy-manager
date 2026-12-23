@@ -50,6 +50,13 @@ For Grok providers with an open or recovering breaker, the administrator attenti
 
 The gateway marks only background Grok checks with `skip_if_busy`. An authenticated bridge may return 409 with the exact `bridge_busy` detail before submission. Only a marked check accepts that signal as neutral. The bridge still verifies the session and applies rate limits. Ordinary chats, explicit tests and other conflicts retain their normal handling.
 
+## Optional local accelerator
+
+An administrator can opt into model transitions on one dedicated Ollama backend.
+A process-local lock serializes transitions. The gateway checks the observed
+model list before declaring a transition complete. Use a single worker per
+managed backend. See the [design and limits](docs/5.23-local-accelerator-orchestration-backpressure-design.md).
+
 ## Overview
 
 FastAPI proxy that accepts Anthropic (`/v1/messages`), OpenAI (`/v1/chat/completions`)
