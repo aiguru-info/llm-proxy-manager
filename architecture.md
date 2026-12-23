@@ -104,6 +104,13 @@ the IPv4 loopback address, ignores environment proxies and rejects
 redirects. Callers keep their own timeouts, authorization and source
 headers. This choice is independent of the upstream provider transport.
 
+## Startup configuration
+
+The advisory check runs before database initialization. It compares the
+runtime setting with the default defined by the settings model, ignoring
+surrounding whitespace for this check only. The check logs fixed guidance
+and leaves the actual value untouched.
+
 ## Dashboard key visibility
 
 The signed-in layout holds the bulk display choice in memory. The layout
