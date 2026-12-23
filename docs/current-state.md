@@ -1,3 +1,15 @@
+# Subscription reset estimates (5.23.43 candidate)
+
+The dashboard and provider attention panel show administrators a reset
+estimate when a subscription probe supplies two consistent times. The
+gateway still uses its configured retry schedule. With default settings
+the delay increases from 10 minutes to 20 and then 30. Other health
+checks and routing rules can affect the actual retry.
+
+Estimates are local to one gateway. The display clears on a new probe
+without a usable estimate, a successful request, reset or restart.
+After rollback the earlier dashboard and diagnostic behavior return.
+
 # My Compliance (5.23.42 candidate)
 
 My Compliance requests a separate summary for ordinary users. Only an

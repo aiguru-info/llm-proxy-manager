@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.43 (unreleased)
+
+- Show the estimated ChatGPT subscription reset to administrators
+  alongside the existing retry estimate. Keep the configured probe
+  schedule, including the cap during long rate-limit streaks.
+- Record a fixed category for subscription probe rate limits and keep
+  the response body out of activity history.
+
 ### v5.23.42 (unreleased)
 
 - Limit policy notes, operator IDs and fleet totals to administrators.

@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.cluster.transport import peer_http_options
 from app.models.database import get_db
@@ -815,7 +816,6 @@ async def usage_report_csv(
     )
 
 
-@router.get("/probe-state")
 async def probe_state(
     _: AdminUser = Depends(require_admin),
 ):
@@ -857,6 +857,11 @@ async def probe_state(
         "providers_in_backoff": get_backoff_state(),
         "as_of": datetime.now(UTC).isoformat(),
     }
+
+
+router.add_api_route(
+    "/probe-state", probe_state, methods=["GET"], route_class_override=PrivateResponseRoute
+)
 
 
 @router.get("/conversation-id-stats")

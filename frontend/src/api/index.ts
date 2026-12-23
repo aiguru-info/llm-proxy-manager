@@ -43,6 +43,7 @@ export interface AttentionItem {
   breaker_state: string
   last_probe?: 'timeout'
   retry_in_sec: number | null
+  usage_resets_at?: number
   billing_url: string | null
   bridge_login_url: string | null
   last_error: string | null
@@ -535,7 +536,7 @@ export const monitoringApi = {
   // widget (v3.5.6+). See docs/refactor-log.md R3 entry for the v3.3.3
   // back-off design rationale.
   probeState: () => api.get<{
-    providers_in_backoff: Record<string, { consecutive_rate_limits: number; backoff_remaining_sec: number }>
+    providers_in_backoff: Record<string, { consecutive_rate_limits: number; backoff_remaining_sec: number; usage_resets_at?: number }>
     as_of: string
   }>('/api/monitoring/probe-state'),
   // v3.0.73 — cache-stats rollup. Reads cache_read/creation tokens from
