@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.45 (unreleased)
+
+- Concurrent requests to cancel a Run now record one cancellation and
+  notify live listeners after commit. A late cancel preserves terminal
+  results and timestamps.
+
 ### v5.23.44 (unreleased)
 
 - For local queue requests only, consider the matching model among

@@ -220,6 +220,14 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run cancellation
+
+The owner process uses a conditional update scoped to the Run, API key
+and owner. Only an active row can transition to cancelled. The winning
+writer appends the event in the same transaction and notifies live
+listeners after commit. A competing cancellation reads the resulting
+state. A change of owner or key invalidates the earlier lookup.
+
 ## Run responses
 
 The local queue sets the same policy on its acceptance and replay

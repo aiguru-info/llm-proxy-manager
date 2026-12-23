@@ -1,3 +1,11 @@
+# Run cancellation (5.23.45 candidate)
+
+An active Run records one cancellation when multiple clients try to
+cancel it at once. Live listeners receive the same event as polling
+clients. Retry on the current owner if the Run changes ownership during
+the request. This change requires no schema or configuration updates.
+Older versions can still duplicate cancellation events.
+
 # Local queue provider selection (5.23.44 candidate)
 
 The queue can select a matching default from the final eligible providers

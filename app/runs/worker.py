@@ -163,19 +163,63 @@ async def _persist_transition(db: AsyncSession, run: Run, transition) -> None:
         run.error_message = transition.error_message
     if transition.turns_used != (run.model_calls or 0):
         run.model_calls = transition.turns_used
-    # R5: schedule cluster replication. Non-terminal pushes debounce 250ms;
-    # terminal pushes sync-ack with 2s timeout + background retry. Fire after
-    # the row is fully mutated so the snapshot reflects the post-transition
-    # state. The replicate call is non-blocking (returns immediately for
-    # debounced; awaits ack window for terminal — caller already committed).
+    await _replicate_transition(run, terminal=transition.status.terminal)
+
+
+async def _replicate_transition(run: Run, *, terminal: bool) -> None:
     try:
         from app.runs.replication import replicate
 
-        await replicate(run, terminal=transition.status.terminal)
+        await replicate(run, terminal=terminal)
     except Exception as e:
         # Replication failure must not break the run loop — peers reconcile
         # via the periodic /cluster/sync push as a safety net.
         logger.info("runs.replication.skip run=%s err=%s", run.id, e)
+
+
+async def cancel_once(db: AsyncSession, run: Run, *, from_worker: bool = False) -> Run | None:
+    """Commit a single cancellation and notify the owner process after commit."""
+    from sqlalchemy import func, update
+
+    from app.runs import event_bus
+    from app.runs.local_accelerator import cancel, is_local_run
+
+    ctx = _ctx_from_row(run)
+    if ctx.status.terminal:
+        return run
+
+    now = _now()
+    transition = advance(ctx, EventKind.CANCEL, now)
+    scope = (
+        Run.id == run.id,
+        Run.api_key_id == run.api_key_id,
+        Run.owner_node_id == run.owner_node_id,
+    )
+    # A second caller can have read the same active state. Only the writer
+    # that changes an active row may append an event or interrupt a task.
+    active = [state.value for state in RunStatus if not state.terminal]
+    claimed = await db.scalar(
+        update(Run)
+        .where(*scope, Run.status.in_(active))
+        .values(status=transition.status.value, updated_at=now, completed_at=now)
+        .returning(Run)
+        .execution_options(populate_existing=True, synchronize_session=False)
+    )
+    if claimed is None:
+        return await db.scalar(select(Run).where(*scope).execution_options(populate_existing=True))
+
+    run_id = claimed.id
+    last = await db.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run_id))
+    seq = (last or 0) + 1
+    db.add(RunEvent(run_id=run_id, seq=seq, kind="cancelled", payload={}, ts=now))
+    await db.commit()
+    event_bus.publish(run_id, seq=seq, kind="cancelled", payload={}, ts=now)
+    if is_local_run(claimed):
+        cancel(run_id)
+    wake(run_id)
+    if from_worker:
+        await _replicate_transition(claimed, terminal=True)
+    return claimed
 
 
 async def _load_messages(db: AsyncSession, run_id: str) -> list[dict]:
@@ -823,9 +867,7 @@ async def _drive(run_id: str) -> None:
                 return
 
             if not ctx.status.terminal and not _key_allows_run(row):
-                await _persist_transition(db, run, advance(ctx, EventKind.CANCEL, _now()))
-                await _emit(db, run.id, "cancelled", {})
-                await db.commit()
+                await cancel_once(db, run, from_worker=True)
                 _cleanup()
                 return
 
