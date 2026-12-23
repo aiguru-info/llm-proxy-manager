@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.16 (unreleased)
+
+- Require direct routes for local model traffic. Keep local requests and
+  model lookups on the selected backend. Close the client after streaming
+  or cancellation. Ordinary hosted calls retain their proxy settings.
+
 ### v5.23.15 (unreleased)
 
 - Send internal Messages calls directly to the local gateway. Keep error

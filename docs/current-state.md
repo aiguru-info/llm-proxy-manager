@@ -1,3 +1,12 @@
+# Local provider connections (5.23.16 candidate)
+
+Check the gateway process environment before using a local provider.
+If a proxy applies, confirm that the operator permits a direct route
+and configure exact host exclusions for both model and discovery
+requests. An incomplete exclusion can leave the provider ineligible.
+See [local connections](5.23-local-accelerator-orchestration-backpressure-design.md#local-connections).
+No provider is enabled automatically.
+
 # Internal gateway requests (5.23.15 candidate)
 
 The internal Messages client expects the gateway on port 3000 of the

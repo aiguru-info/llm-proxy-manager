@@ -2,6 +2,17 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Local model transport
+
+Provider selection checks process proxy settings before admitting
+local-only requests, batch traffic and models on the managed backend.
+The request owns its direct HTTP clients through the last streamed byte.
+Local probes use a separate short-lived client. The Ollama adapter can
+also request model details through a shared synchronous client. Its HTTP
+hooks consult a context variable scoped to the local call and reject a
+different origin or a redirect. The hooks carry no endpoint or key data.
+Ordinary hosted calls keep their existing transport.
+
 ## Internal Messages calls
 
 The assistant, integration chat, both review workers and tool probes use

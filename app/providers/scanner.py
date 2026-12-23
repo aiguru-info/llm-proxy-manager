@@ -11,7 +11,10 @@ import litellm
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.db import ModelCapability, Provider
+from app.providers.local_transport import local_transport_ready, probe_completion
+from app.providers.ollama_endpoint import ollama_endpoint
 from app.routing.capability_inference import infer_capability_profile
 
 logger = logging.getLogger(__name__)
@@ -87,6 +90,9 @@ async def scan_provider_models(db: AsyncSession, provider: Provider) -> list[dic
 
 async def _fetch_model_list(provider: Provider) -> list[str]:
     """Fetch model IDs from provider API."""
+    if not local_transport_ready(provider):
+        logger.warning("Local model discovery needs a direct connection. Check NO_PROXY.")
+        return []
     try:
         match provider.provider_type:
             case "anthropic":
@@ -304,7 +310,11 @@ async def _fetch_google_models(provider: Provider) -> list[str]:
 
 
 async def _fetch_ollama_models(provider: Provider) -> list[str]:
-    base = provider.base_url or "http://localhost:11434"
+    base = (
+        ollama_endpoint(provider)
+        if settings.local_accel_enabled
+        else provider.base_url or "http://localhost:11434"
+    )
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.get(f"{base.rstrip('/')}/api/tags")
         resp.raise_for_status()
@@ -323,6 +333,14 @@ def _vertex_default_models() -> list[str]:
 
 async def test_provider(provider: Provider) -> dict:
     """Send a minimal test request to verify provider is reachable."""
+    if not local_transport_ready(provider):
+        return {
+            "success": False,
+            "error": "Local model requests require a direct connection. Check NO_PROXY.",
+            "billing_error": False,
+            "hint": "local_proxy_not_excluded",
+        }
+
     from app.routing.circuit_breaker import is_billing_error, record_failure, record_success
     from app.routing.router import build_litellm_kwargs, build_litellm_model
 
@@ -396,7 +414,9 @@ async def test_provider(provider: Provider) -> dict:
         model = build_litellm_model(provider, model_override=chat_model)
 
     try:
-        result = await litellm.acompletion(
+        result = await probe_completion(
+            litellm.acompletion,
+            provider,
             model=model,
             messages=[{"role": "user", "content": "Reply with: OK"}],
             max_tokens=5,
