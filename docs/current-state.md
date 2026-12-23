@@ -1,3 +1,10 @@
+# Run progress and recovery events (5.23.49 candidate)
+
+A failed write no longer announces progress or closes a local job stream
+with an outcome missing from the database. After a disconnect, resume
+with the last event ID. The gateway can replay the committed events.
+This change requires no configuration or schema update.
+
 # Run worker transitions (5.23.48 candidate)
 
 A queued or active worker discards its pending write if another request

@@ -225,6 +225,14 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run event delivery
+
+Each progress writer stages an event alongside its database changes.
+The commit helper publishes the batch in sequence order after commit.
+A rollback leaves the in-memory channel unchanged. A timeout and its
+failover notice share a transaction. Startup recovery commits its batch
+before starting the recovered workers.
+
 ## Run worker transitions
 
 The worker claims a step before flushing an assistant message. It

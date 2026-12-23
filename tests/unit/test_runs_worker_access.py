@@ -623,3 +623,51 @@ async def test_failed_worker_commit_neither_publishes_nor_replicates(job, monkey
         assert not await db.scalar(select(RunEvent).where(RunEvent.run_id == job.rid))
         assert event_bus.get(job.rid) is None
         replication.replicate.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["completed", "expired", "model_call_start", "run_recovered"])
+async def test_rejected_progress_is_never_visible(job, monkeypatch, kind):
+    from app.runs import event_bus
+
+    monkeypatch.setattr(event_bus, "_CHANNELS", {})
+    channel = event_bus.get_or_create(job.rid)
+    consumer = await channel.subscribe()
+    try:
+        async with AsyncSessionLocal() as db:
+            event = await worker._stage_event(db, job.rid, kind, {})
+            assert not channel.closed and channel.replay_since(0) == []
+            monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("commit failed")))
+            with pytest.raises(RuntimeError, match="commit failed"):
+                await worker._commit_events(db, event)
+            await db.rollback()
+        assert not channel.closed and consumer.empty()
+        async with AsyncSessionLocal() as db:
+            await worker.cancel_once(db, await db.get(Run, job.rid))
+        assert [ev.kind for ev in channel.replay_since(0)] == ["cancelled"]
+        assert consumer.get_nowait().kind == "cancelled"
+        assert consumer.get_nowait() is None and consumer.empty()
+    finally:
+        channel.unsubscribe(consumer)
+
+
+async def test_timeout_and_failover_are_delivered_as_one_committed_batch(job, monkeypatch):
+    from app.runs import event_bus
+
+    monkeypatch.setattr(event_bus, "_CHANNELS", {})
+    channel = event_bus.get_or_create(job.rid)
+    consumer = await channel.subscribe()
+    try:
+        async with AsyncSessionLocal() as db:
+            first = await worker._stage_event(db, job.rid, "model_call_end", {"status": "timeout"})
+            second = await worker._stage_event(db, job.rid, "provider_failed", {"will_retry": True})
+            assert channel.replay_since(0) == [] and consumer.empty()
+            await worker._commit_events(db, first, second)
+        async with AsyncSessionLocal() as db:
+            query = select(RunEvent).where(RunEvent.run_id == job.rid).order_by(RunEvent.seq)
+            stored = [(row.seq, row.kind) for row in (await db.scalars(query)).all()]
+        assert stored == [(1, "model_call_end"), (2, "provider_failed")]
+        assert [(ev.seq, ev.kind) for ev in channel.replay_since(0)] == stored
+        assert [consumer.get_nowait().seq for _ in stored] == [1, 2]
+        assert consumer.empty()
+    finally:
+        channel.unsubscribe(consumer)

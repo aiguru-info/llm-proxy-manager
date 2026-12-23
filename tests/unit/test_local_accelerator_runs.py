@@ -324,16 +324,16 @@ async def test_slow_creation_cannot_restart_the_queue_deadline(client, monkeypat
     from app.runs import worker
 
     client, _, _ = client
-    emit = worker._emit
+    stage = worker._stage_event
 
     async def slow_insert(db, run_id, kind, payload):
         if kind == "model_loading":
             await asyncio.sleep(0.2)
-        await emit(db, run_id, kind, payload)
+        return await stage(db, run_id, kind, payload)
 
     prepare = AsyncMock()
     infer = AsyncMock(return_value=("late", 1, 1))
-    monkeypatch.setattr(worker, "_emit", slow_insert)
+    monkeypatch.setattr(worker, "_stage_event", slow_insert)
     monkeypatch.setattr(local, "authorize", AsyncMock())
     monkeypatch.setattr(local, "_prepare_model", prepare)
     monkeypatch.setattr(local, "infer", infer)

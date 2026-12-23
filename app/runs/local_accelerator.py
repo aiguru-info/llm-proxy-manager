@@ -33,7 +33,7 @@ def is_local_run(run):
 
 
 async def _finish(run_id, status, *, result=None, error=None):
-    from app.runs.worker import _emit
+    from app.runs.worker import _commit_events, _stage_event
 
     now = time.time()
     values = dict(status=status, updated_at=now, completed_at=now, error_kind=error)
@@ -59,8 +59,8 @@ async def _finish(run_id, status, *, result=None, error=None):
                 .where(ApiKey.id == key_id)
                 .values(total_tokens=ApiKey.total_tokens + result[1] + result[2])
             )
-        await _emit(db, run_id, status, {"reason": error} if error else {})
-        await db.commit()
+        event = await _stage_event(db, run_id, status, {"reason": error} if error else {})
+        await _commit_events(db, event)
 
 
 async def _prepare_model(pin):
@@ -154,7 +154,7 @@ async def replay(db, key_id, path, idempotency_key):
 
 
 async def enqueue(db, pin: Pin, messages, max_tokens, hint, *, idempotency_key, timeout, eta):
-    from app.runs.worker import _emit
+    from app.runs.worker import _commit_events, _stage_event
 
     node = settings.cluster_node_id or "local"
     idem = _idem_id(node, pin.path, idempotency_key) if idempotency_key else None
@@ -197,8 +197,10 @@ async def enqueue(db, pin: Pin, messages, max_tokens, hint, *, idempotency_key, 
                         created_at=now,
                     )
                 )
-            await _emit(db, run_id, "model_loading", {"progress_pct": None, "eta_sec": eta})
-            await db.commit()
+            event = await _stage_event(
+                db, run_id, "model_loading", {"progress_pct": None, "eta_sec": eta}
+            )
+            await _commit_events(db, event)
             ticket.mark_queued()
             task = asyncio.create_task(
                 _drive(run_id, pin, messages, max_tokens, hint, ticket, deadline)
