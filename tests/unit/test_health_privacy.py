@@ -35,7 +35,17 @@ async def health_client(monkeypatch):
         await engine.dispose()
 
 
-async def test_public_and_private_health_across_role_changes(health_client, monkeypatch):
+@pytest.mark.parametrize("timing_enabled", [False, True])
+async def test_public_and_private_health_across_role_changes(
+    health_client, monkeypatch, timing_enabled
+):
+    from app.models import database
+
+    timings = Mock()
+    timings.snapshot.return_value = [
+        {"operation": "key_usage", "phase": "execute_busy", "bucket": "lt_100ms", "count": 1}
+    ]
+    monkeypatch.setattr(database, "sqlite_write_timings", timings if timing_enabled else None)
     client, sessions = health_client
     pool = Mock(return_value={"checked_out": 0})
     sync = Mock(return_value={"attempts_1h": 4})
@@ -65,10 +75,13 @@ async def test_public_and_private_health_across_role_changes(health_client, monk
         for snapshot in (workers, oauth, pool, sync):
             snapshot.assert_not_called()
 
+        timings.snapshot.assert_not_called()
         response = await client.get(path)
         assert response.status_code == 200
         assert response.headers["cache-control"] == "private, no-store"
+        expected_timing = {"sqliteWriteTimings": timings.snapshot.return_value}
         assert response.json() == {
+            **(expected_timing if timing_enabled else {}),
             **summary,
             "nodeId": cluster.settings.cluster_node_id,
             "dbPool": pool.return_value,
@@ -85,6 +98,7 @@ async def test_public_and_private_health_across_role_changes(health_client, monk
         assert (await client.get(path)).status_code == 401
         for snapshot in (workers, oauth, pool, sync):
             snapshot.assert_called_once()
+        assert timings.snapshot.call_count == int(timing_enabled)
 
 
 async def test_diagnostics_do_not_echo_database_errors(monkeypatch):

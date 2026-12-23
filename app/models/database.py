@@ -14,6 +14,7 @@ from app.config import default_database_url, settings
 # See _user_edit_stamp.py for design rationale.
 from app.models import _user_edit_stamp  # noqa: F401
 from app.models.db import Base
+from app.models.sqlite_timing import install as install_write_timings
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,12 @@ engine = create_async_engine(
     max_overflow=0,
     pool_timeout=10.0,
     pool_recycle=-1,
+)
+
+
+# Startup-only, process-local diagnostics for the admin health view.
+sqlite_write_timings = install_write_timings(
+    engine.sync_engine, enabled=settings.sqlite_write_timings_enabled
 )
 
 

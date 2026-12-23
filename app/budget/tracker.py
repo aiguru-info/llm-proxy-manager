@@ -85,7 +85,12 @@ async def check_budget_pre_request(db: AsyncSession, key: ApiKey) -> BudgetStatu
         reset_kwargs["day_bucket_ts"] = current_day.replace(tzinfo=None)
         reset_kwargs["day_cost_usd"] = 0.0
     if reset_kwargs:
-        await db.execute(update(ApiKey).where(ApiKey.id == key.id).values(**reset_kwargs))
+        await db.execute(
+            update(ApiKey)
+            .where(ApiKey.id == key.id)
+            .values(**reset_kwargs)
+            .execution_options(proxy_write_operation="budget_reset")
+        )
         # leave commit to the outer verify_api_key caller
 
     # Hourly burst cap — 429 (retriable)

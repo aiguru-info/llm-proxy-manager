@@ -74,10 +74,11 @@ async def health():
 @router.get("/cluster/health")
 async def health_diagnostics(response: Response, _: AdminUser = Depends(require_admin)):
     """Live diagnostics for the currently authorized dashboard administrator."""
+    from app.models.database import sqlite_write_timings
     from app.monitoring.worker_heartbeat import snapshot_all as _workers_snapshot
 
     response.headers["Cache-Control"] = "private, no-store"
-    return {
+    diagnostics = {
         **await health(),
         "circuitBreakers": get_all_states(),
         "dbPool": _db_pool_snapshot(),
@@ -86,6 +87,10 @@ async def health_diagnostics(response: Response, _: AdminUser = Depends(require_
         "clusterSync": _cluster_sync_snapshot(),
         "oauthAccounts": await _oauth_accounts_snapshot(),
     }
+    # Keep this separate from pool statistics consumed by the metrics sampler.
+    if sqlite_write_timings is not None:
+        diagnostics["sqliteWriteTimings"] = sqlite_write_timings.snapshot()
+    return diagnostics
 
 
 def _db_pool_snapshot() -> dict:
