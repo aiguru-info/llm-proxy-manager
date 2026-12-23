@@ -122,7 +122,9 @@ async def test_collect_snapshot_uses_configured_vram_when_smi_missing(monkeypatc
     assert snap.ollama_ok is True
     assert snap.ollama_models[0].name == "coder"
     body = snapshot_as_api(snap)
-    assert body["accelerators"][0]["resident_models"][0]["name"] == "coder"
+    assert body["accelerators"][0]["state"] == "unobserved"
+    assert body["accelerators"][0]["resident_models"] == []
+    assert body["ollama"]["models"][0]["name"] == "coder"
 
 
 def test_nvidia_smi_missing_returns_empty(monkeypatch):

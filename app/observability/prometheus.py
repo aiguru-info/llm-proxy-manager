@@ -203,12 +203,12 @@ LOCAL_MODEL_SWAPS_TOTAL = Counter(
 )
 LOCAL_VRAM_USED_BYTES = Gauge(
     "llmp_local_vram_used_bytes",
-    "Observed VRAM used bytes per local accelerator (0 when unknown).",
+    "Observed VRAM used bytes per local accelerator. Unknown readings are absent.",
     ["accelerator"],
 )
 LOCAL_RAM_AVAILABLE_BYTES = Gauge(
     "llmp_local_ram_available_bytes",
-    "Host RAM available bytes from the local accelerator probe.",
+    "Host RAM available bytes from the local accelerator probe. NaN when unknown.",
 )
 
 SERVICE_INFO = Info("llm_proxy_service", "Service metadata.")
@@ -335,6 +335,8 @@ def observe_local_accelerator(snap) -> None:
     try:
         if not getattr(snap, "enabled", False):
             return
+        # Replace the complete inventory. A vanished card must not retain its last value.
+        LOCAL_VRAM_USED_BYTES.clear()
         for gpu in getattr(snap, "gpus", []) or []:
             used_mb = getattr(gpu, "vram_used_mb", None)
             if used_mb is None:
@@ -343,8 +345,8 @@ def observe_local_accelerator(snap) -> None:
                 accelerator=getattr(gpu, "accelerator_id", "local-gpu-0"),
             ).set(int(used_mb) * 1024 * 1024)
         avail = getattr(snap, "ram_available_mb", None)
-        if avail is not None:
-            LOCAL_RAM_AVAILABLE_BYTES.set(int(avail) * 1024 * 1024)
+        available_bytes = int(avail) * 1024 * 1024 if avail is not None else float("nan")
+        LOCAL_RAM_AVAILABLE_BYTES.set(available_bytes)
     except Exception:
         pass
 

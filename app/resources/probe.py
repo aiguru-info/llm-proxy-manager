@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
+from itertools import count
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -32,7 +33,9 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 # Snapshot cache. Tests reset via ``reset_probe_cache()``.
-_CACHE: tuple[float, HostSnapshot] | None = None
+# Start order distinguishes overlapping probes even on a coarse system clock.
+_probe_order = count()
+_CACHE: tuple[int, float, HostSnapshot] | None = None
 _cache_generation = 0
 _LOGGED_MISSING: set[str] = set()
 
@@ -448,12 +451,14 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
         return _disabled_snapshot()
 
     generation = _cache_generation
-    now = time.time()
+    started = time.monotonic()
     if not force and _CACHE is not None:
-        cached_at, snap = _CACHE
-        if now - cached_at < _cache_ttl_sec():
+        _, cached_at, snap = _CACHE
+        if started - cached_at < _cache_ttl_sec():
             return snap
 
+    order = next(_probe_order)
+    now = time.time()
     gpus, gpu_deg = await asyncio.to_thread(_probe_gpus)
     ram_total, ram_avail, swap_total, swap_used, ram_deg = await asyncio.to_thread(_probe_ram)
     models, ollama_deg, ollama_ok = await _probe_ollama_ps(_ollama_url())
@@ -477,11 +482,14 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
         snap.ollama_ok = False
         snap.degraded.append("residency_changed")
         return snap
+    if _CACHE is not None and order < _CACHE[0]:
+        # A newer probe already completed. Do not restore its predecessor's readings.
+        return _CACHE[2]
     if snap.ollama_ok:
         from app.resources.residency import residency
 
         residency.confirm_interrupted_load([model.name for model in snap.ollama_models])
-    _CACHE = (now, snap)
+    _CACHE = (order, started, snap)
     _publish_metrics(snap)
     return snap
 
@@ -495,23 +503,75 @@ def _publish_metrics(snap: HostSnapshot) -> None:
         pass
 
 
+def observed_accelerator(snapshot: HostSnapshot, model: str) -> str:
+    """A local endpoint alone cannot substantiate a specific GPU hint."""
+    from app.resources.residency import model_tag, residency
+
+    if (
+        not snapshot.enabled
+        or not snapshot.ollama_ok
+        or len(snapshot.gpus) != 1
+        or len(snapshot.ollama_models) != 1
+        or residency.lock.locked()
+        or residency.transition == "error"
+    ):
+        return "local"
+    try:
+        endpoint = urlsplit(settings.local_accel_ollama_url)
+        if endpoint.scheme not in {"http", "https"} or endpoint.hostname not in {
+            "localhost",
+            "127.0.0.1",
+            "::1",
+        }:
+            return "local"
+    except ValueError:
+        return "local"
+    gpu = snapshot.gpus[0]
+    row = snapshot.ollama_models[0]
+    if (
+        gpu.source not in {"nvml", "nvidia-smi", "amdgpu"}
+        or (gpu.vram_total_mb or 0) <= 0
+        or model_tag(row.name) != model_tag(model)
+        or not 0 < (row.size_vram_mb or 0) <= gpu.vram_total_mb
+    ):
+        return "local"
+    return gpu.accelerator_id
+
+
+def _display_origin() -> str | None:
+    """Limit administrator telemetry to the backend origin."""
+    try:
+        url = urlsplit(_ollama_url())
+        if url.scheme not in {"http", "https"} or not url.hostname:
+            return None
+        host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
+        port = f":{url.port}" if url.port is not None else ""
+        return f"{url.scheme}://{host}{port}"
+    except ValueError:
+        return None
+
+
 def snapshot_as_api(snap: HostSnapshot) -> dict[str, Any]:
     """Shape returned by ``GET /api/local/accelerators``."""
+    models = [
+        {"name": m.name, "size_mb": m.size_mb, "size_vram_mb": m.size_vram_mb}
+        for m in snap.ollama_models
+    ]
+    placement = (
+        observed_accelerator(snap, snap.ollama_models[0].name) if snap.ollama_models else None
+    )
     accelerators = []
     for gpu in snap.gpus:
         accelerators.append(
             {
                 "id": gpu.accelerator_id,
                 "name": gpu.name,
-                "state": "observed",
+                "state": "unobserved" if gpu.source in {"none", "configured"} else "observed",
                 "vram_total_mb": gpu.vram_total_mb,
                 "vram_used_mb": gpu.vram_used_mb,
                 "vram_free_mb": gpu.vram_free_mb,
                 "source": gpu.source,
-                "resident_models": [
-                    {"name": m.name, "size_mb": m.size_mb, "size_vram_mb": m.size_vram_mb}
-                    for m in snap.ollama_models
-                ],
+                "resident_models": models if gpu.accelerator_id == placement else [],
             }
         )
     if snap.enabled and not accelerators:
@@ -524,10 +584,7 @@ def snapshot_as_api(snap: HostSnapshot) -> dict[str, Any]:
                 "vram_used_mb": None,
                 "vram_free_mb": None,
                 "source": "none",
-                "resident_models": [
-                    {"name": m.name, "size_mb": m.size_mb, "size_vram_mb": m.size_vram_mb}
-                    for m in snap.ollama_models
-                ],
+                "resident_models": [],
             }
         )
     return {
@@ -543,15 +600,11 @@ def snapshot_as_api(snap: HostSnapshot) -> dict[str, Any]:
         },
         "ollama": {
             "ok": snap.ollama_ok,
-            "url": _ollama_url() if snap.enabled else None,
-            "models": [
-                {"name": m.name, "size_mb": m.size_mb, "size_vram_mb": m.size_vram_mb}
-                for m in snap.ollama_models
-            ],
+            "url": _display_origin() if snap.enabled else None,
+            "models": models,
         },
         "degraded": list(snap.degraded),
         "note": (
-            "Read-only telemetry. Resource admission is a later 5.23 slice. "
-            "Not MCP capability-signalling back-pressure."
+            "Read-only telemetry. Resource admission and MCP signalling are configured separately."
         ),
     }

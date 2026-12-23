@@ -15,9 +15,13 @@ from app.providers.ollama_endpoint import ollama_endpoint
 from app.resources.batch_capacity import admit_batch
 from app.resources.errors import ResourceUnavailable, resource_unavailable
 from app.resources.hysteresis import swap_policy
-from app.resources.probe import HostSnapshot, collect_snapshot, reset_probe_cache
+from app.resources.probe import (
+    HostSnapshot,
+    collect_snapshot,
+    observed_accelerator,
+    reset_probe_cache,
+)
 from app.resources.residency import model_tag, residency
-from app.resources.routing import observed_accelerator
 
 
 @dataclass(frozen=True)

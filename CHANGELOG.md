@@ -2,6 +2,13 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.13 (unreleased)
+
+- Align accelerator reporting with routing evidence. An older in-flight
+  probe cannot replace newer readings. Drop missing VRAM readings and
+  report unavailable RAM as NaN. Show only the backend origin in the
+  administrator response.
+
 ### v5.23.11 (unreleased)
 
 - Preserve API key deletions across reordered peer deliveries. Commit
