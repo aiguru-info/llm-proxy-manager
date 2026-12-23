@@ -40,9 +40,17 @@ See the [original dashboard triage](recovery/dashboard-triage-history.txt).
 ## How to run
 - Run `make lint` using the development dependencies. It checks both lint and
   formatting across `app/` and `tests/` with Ruff 0.17.6.
-- After building the gateway, run `make test-gateway-container GATEWAY_IMAGE=<local-image>`
-  on a Docker host. It starts and replaces a gateway using its image-local
-  account and checks that both containers see the same stored data and log marker.
+- From the clean checkout used for a build, run
+  `make check-gateway-source GATEWAY_IMAGE=<local-image>` on a Docker host.
+  It pins the local image ID and compares every Python file under `app/` by name
+  and content with `/app/app` in a stopped container. Extra packaged files, including
+  stale bytecode, fail the check. It starts no process inside the image and mounts
+  no volumes. If it fails, check the selected revision and rebuild from a clean
+  context. Check the frontend, dependencies and image layers separately.
+- `make test-gateway-container GATEWAY_IMAGE=<local-image>` first performs the same
+  source check. It then starts and replaces the gateway by that ID using its
+  image-local account. Both must report the checkout version and see the same
+  stored data and log marker.
 - Import smoke: `python -c "import app.main"`.
 - Focused area: `pytest tests/unit/test_<...>.py -q`.
 
