@@ -1,3 +1,11 @@
+# Queued Run recovery (5.23.32 candidate)
+
+After a restart, ordinary queued Runs with time left and current
+permission can start under their original IDs. Review outstanding jobs
+before upgrading. Expired jobs finish without a model call. A retry with
+the original idempotency key within the replay window returns the same
+Run. Local accelerator requests still expire on restart.
+
 # Run worker permissions (5.23.31 candidate)
 
 A background Run checks that its key still permits `/v1/runs` before

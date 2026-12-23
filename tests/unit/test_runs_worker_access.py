@@ -218,3 +218,61 @@ async def test_revocation_on_failover_prevents_the_next_provider(job, monkeypatc
     await worker._drive(job.rid)
     job.call.assert_awaited_once()
     assert await status(job) == "cancelled"
+
+
+@pytest.mark.parametrize(
+    "case, expected, resumed",
+    [
+        ("fresh", "completed", 1),
+        ("expired", "expired", 1),
+        ("disabled", "cancelled", 1),
+        ("other-node", "queued", 0),
+        ("local", "expired", 0),
+        ("finished", "completed", 0),
+    ],
+)
+async def test_recovery_handles_committed_queue_once(job, case, expected, resumed):
+    from app.runs.local_accelerator import LOCAL_STEP
+
+    changes = {"status": "queued"}
+    if case == "expired":
+        changes["deadline_ts"] = time.time() - 5
+    elif case == "disabled":
+        await revoke(job)
+    elif case == "other-node":
+        changes["owner_node_id"] = "other"
+    elif case == "local":
+        changes["current_step"] = LOCAL_STEP
+    elif case == "finished":
+        changes["status"] = "completed"
+    await change(update(Run).where(Run.id == job.rid).values(**changes))
+
+    assert await worker.recover_orphans() == resumed
+    if resumed:
+        await asyncio.wait_for(worker._TASKS[job.rid], 5)
+    assert await status(job) == expected
+    assert await worker.recover_orphans() == 0
+    assert job.call.await_count == int(case == "fresh")
+    async with AsyncSessionLocal() as db:
+        events = await db.scalars(
+            select(RunEvent).where(RunEvent.run_id == job.rid, RunEvent.kind == "run_recovered")
+        )
+        rows = events.all()
+        assert len(rows) == resumed
+        if resumed:
+            assert rows[0].payload["prior_status"] == "queued"
+            assert rows[0].payload["via"] == "recovery_sweep"
+
+
+async def test_recovery_leaves_a_live_worker_alone(job, monkeypatch):
+    waiter = asyncio.create_task(asyncio.Event().wait())
+    monkeypatch.setitem(worker._TASKS, job.rid, waiter)
+    try:
+        assert await worker.recover_orphans() == 0
+        assert worker._TASKS[job.rid] is waiter
+        job.call.assert_not_awaited()
+        async with AsyncSessionLocal() as db:
+            assert not (await db.scalars(select(RunEvent).where(RunEvent.run_id == job.rid))).all()
+    finally:
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)

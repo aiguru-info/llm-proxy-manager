@@ -56,9 +56,19 @@ a replacement job.
 
 ## Recovery
 
-**On proxy restart:** the lifespan hook scans `runs WHERE owner_node_id =
-this_node AND status IN ('running','requires_tool')` and relaunches a worker
-per row. Each emits a `run_recovered` event with `via: "recovery_sweep"`.
+Before an upgrade, review outstanding jobs. A queued ordinary Run that
+was saved before its worker started can begin after a restart. Cancel
+unwanted jobs before the maintenance window.
+
+On startup each node recovers its own queued, running and tool-waiting
+Runs. It skips active workers. Each recovered job emits a `run_recovered`
+event with `via: "recovery_sweep"` and its prior status. The original
+deadline still applies. An expired queued job makes no model call.
+Use the original Run ID to check progress. Retrying a create with the
+same key and idempotency value within the replay window returns that ID.
+
+Local accelerator requests keep their input in process memory. An
+interrupted local queue entry expires with `worker_restarted`.
 
 If a run was mid-model-call when the proxy died, the worker restarts from
 the persisted message history. The in-flight call is lost (no record of
