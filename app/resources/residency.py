@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from app.config import settings
+from app.resources.probe import reset_probe_cache
 
 
 class ResidencyError(RuntimeError):
@@ -65,6 +66,7 @@ class ResidencyManager:
         async with self.lock:
             self.desired = target
             self.transition = None
+            reset_probe_cache()
             try:
                 async with asyncio.timeout(240):
                     models = await self._models(client)
@@ -90,6 +92,8 @@ class ResidencyManager:
             except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, ResidencyError):
                 self.transition = "error"
                 raise ResidencyError("Ollama could not confirm the requested residency") from None
+            finally:
+                reset_probe_cache()
             self.transition = None
             return self.status(models, True)
 
@@ -104,6 +108,10 @@ async def set_local_residency(model: str | None) -> dict:
         and settings.local_accel_backend == "ollama"
     ):
         raise PermissionError("Local residency control is disabled")
+    from app.resources.admission import local_requests_in_flight
+
+    if local_requests_in_flight():
+        raise ResidencyBusy("Active local inference must drain before changing residency")
     async with httpx.AsyncClient(
         base_url=settings.local_accel_ollama_url.rstrip("/") + "/", timeout=240
     ) as client:

@@ -14,6 +14,7 @@ Gated by ``LOCAL_ACCEL_ENABLED``. When false this is a complete no-op
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 # Snapshot cache. Tests reset via ``reset_probe_cache()``.
 _CACHE: tuple[float, HostSnapshot] | None = None
+_cache_generation = 0
 _LOGGED_MISSING: set[str] = set()
 
 
@@ -70,8 +72,9 @@ class HostSnapshot:
 
 
 def reset_probe_cache() -> None:
-    """Test helper — drop the in-process snapshot cache."""
-    global _CACHE
+    """Discard cached and outstanding observations across a residency change."""
+    global _CACHE, _cache_generation
+    _cache_generation += 1
     _CACHE = None
 
 
@@ -351,7 +354,9 @@ async def _probe_ollama_ps(base_url: str) -> tuple[list[OllamaResident], list[st
     except Exception:
         return [], ["ollama_unreachable"], False
     models: list[OllamaResident] = []
-    for m in data.get("models") or []:
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        return [], ["ollama_invalid_snapshot"], False
+    for m in data["models"]:
         if not isinstance(m, dict):
             continue
         name = str(m.get("name") or m.get("model") or "")
@@ -388,14 +393,15 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
     if not bool(getattr(settings, "local_accel_enabled", False)):
         return _disabled_snapshot()
 
+    generation = _cache_generation
     now = time.time()
     if not force and _CACHE is not None:
         cached_at, snap = _CACHE
         if now - cached_at < _cache_ttl_sec():
             return snap
 
-    gpus, gpu_deg = _probe_gpus()
-    ram_total, ram_avail, swap_total, swap_used, ram_deg = _probe_ram()
+    gpus, gpu_deg = await asyncio.to_thread(_probe_gpus)
+    ram_total, ram_avail, swap_total, swap_used, ram_deg = await asyncio.to_thread(_probe_ram)
     models, ollama_deg, ollama_ok = await _probe_ollama_ps(_ollama_url())
 
     snap = HostSnapshot(
@@ -411,6 +417,12 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
         ollama_models=models,
         degraded=gpu_deg + ram_deg + ollama_deg,
     )
+    if generation != _cache_generation:
+        # A residency transition overlapped this probe. Its model list is obsolete.
+        snap.ollama_models = []
+        snap.ollama_ok = False
+        snap.degraded.append("residency_changed")
+        return snap
     _CACHE = (now, snap)
     _publish_metrics(snap)
     return snap

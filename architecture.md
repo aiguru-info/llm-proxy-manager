@@ -371,11 +371,13 @@ app/
 │   └── recover.py           Phase 7 — registry-based back-pressure recovery;
 │                              reconstructs missing content from upstream when marker survives
 │
-├── resources/               v5.23 — local accelerator telemetry (read-only).
+├── resources/               v5.23 candidate: local accelerator telemetry and optional control.
 │   │                          Resource admission, not MCP capability back-pressure.
-│   │                          LOCAL_ACCEL_ENABLED=false is a complete no-op.
+│   │                          Unobserved profiles cannot satisfy required local/warm hints.
 │   ├── probe.py             NVML / nvidia-smi / RAM / Ollama GET /api/ps snapshot
-│   └── (later)              residency, admission, queue, lifecycle
+│   ├── residency.py         exclusive observed operator transitions; invalidates probe cache
+│   ├── admission.py         holds each active local model reservation through response completion
+│   └── hysteresis.py        dwell after completed inference, cooldown, swap budget and affinity
 │
 ├── monitoring/
 │   ├── helpers.py                  record_outcome() — shared success/failure metrics recorder
@@ -979,3 +981,12 @@ See [candidate evidence, limits and recovery](docs/whisper-4.3.1-security.md).
 ## Account change delivery
 
 The Users page checks the pending peer count on edit, reset, removal, bulk removal and account restoration. A warning describes the last unconfirmed write. Dismissal does not trigger delivery. A disconnected peer may still accept an old session until it receives a newer account record through signed replication.
+
+### Local device hints
+
+The configured Ollama endpoint can report local residency independently
+of GPU availability. The router advertises a named GPU only for a
+loopback backend with one observed GPU and a single matching resident
+model reporting positive VRAM use. A required device is checked again
+before dispatch. This is evidence of placement at observation time.
+It does not guarantee full offload or predict future placement.

@@ -1,19 +1,20 @@
-"""Accelerator admission decisions (v5.23 slice 4 skeleton).
-
-No residency state machine and no request-pipeline hook yet. When
-``LOCAL_ACCEL_ENABLED`` is false this is a complete no-op (spec G6):
-``evaluate()`` always returns ``Admit``.
-
-The refusal *shape* lives in ``errors.py`` so later slices can wire
-``select_provider_with_503`` without inventing a second 429/503 contract.
-"""
+"""Resource admission for requests to the configured local Ollama backend."""
 
 from __future__ import annotations
 
+import hashlib
+import time
+from collections import Counter
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from app.config import settings
+from app.providers.ollama_endpoint import ollama_endpoint
 from app.resources.errors import ResourceUnavailable, resource_unavailable
+from app.resources.hysteresis import swap_policy
+from app.resources.probe import HostSnapshot, collect_snapshot, reset_probe_cache
+from app.resources.residency import model_tag, residency
+from app.resources.routing import observed_accelerator
 
 
 @dataclass(frozen=True)
@@ -34,29 +35,192 @@ class AdmissionRequest:
 
 
 def admission_enabled() -> bool:
-    return bool(getattr(settings, "local_accel_enabled", False))
+    return settings.local_accel_enabled and settings.local_accel_admission_enabled
 
 
-def evaluate(req: AdmissionRequest) -> Decision:
-    """Return Admit or a ResourceUnavailable refusal.
-
-    Skeleton only: disabled → Admit. Enabled still Admits until the
-    residency machine (slice 3) and watermarks (rest of slice 4) land.
-    Tests exercise refusals via ``resource_unavailable()`` directly.
-    """
+def evaluate(req: AdmissionRequest, snap: HostSnapshot | None = None) -> Decision:
     if not admission_enabled():
         return Admit()
-    # Later: probe + residency + watermarks. Do not invent a load here.
-    _ = req
+    names = [m.name for m in snap.ollama_models] if snap else []
+    warm = any(model_tag(name) == model_tag(req.model) for name in names)
+
+    def refuse(code: str, reason: str) -> ResourceUnavailable:
+        return resource_unavailable(
+            code, reason, requested_model=req.model, resident_model=names[0] if names else None
+        )
+
+    ram_need = 0 if warm else req.estimated_ram_mb
+    if snap is None or snap.ram_available_mb is None or ram_need is None:
+        return refuse("ram_watermark", "Available RAM or the cold model RAM estimate is unknown.")
+    if snap.ram_available_mb < ram_need + settings.local_accel_ram_reserve_mb:
+        return refuse("ram_watermark", "Insufficient available RAM after the host reserve.")
+    if (
+        not snap.ollama_ok
+        or len(names) > 1
+        or residency.lock.locked()
+        or residency.transition == "error"
+    ):
+        return refuse("model_loading", "Exclusive backend residency is unavailable.")
+    if req.requires_warm and not warm:
+        return refuse("residency_not_warm", "The requested model is not resident.")
+    if not warm:
+        gpu = next((g for g in snap.gpus if g.accelerator_id == req.accelerator_id), None)
+        if (
+            gpu is None
+            or gpu.vram_free_mb is None
+            or req.estimated_vram_mb is None
+            or gpu.vram_free_mb < req.estimated_vram_mb + settings.local_accel_vram_headroom_mb
+        ):
+            return refuse("vram_exhausted", "Insufficient known free VRAM for the cold load.")
     return Admit()
 
 
-# Re-export so callers have one import surface.
-__all__ = [
-    "Admit",
-    "AdmissionRequest",
-    "Decision",
-    "admission_enabled",
-    "evaluate",
-    "resource_unavailable",
-]
+@dataclass
+class RequestSlot:
+    key_id: str | None = None
+    active: bool = True
+    conversation: bytes | None = None
+    model: str | None = None
+    cold_load: bool = False
+
+
+_slot: ContextVar[RequestSlot | None] = ContextVar("accelerator_request_slot", default=None)
+_in_flight: Counter[str] = Counter()
+_models_in_flight: Counter[str] = Counter()
+
+
+def local_requests_in_flight() -> int:
+    return _in_flight.total()
+
+
+class AcceleratorRequestScope:
+    """Keep a selected local request's slot through the last streamed response byte."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not (
+            settings.local_accel_enabled
+            and (settings.local_accel_admission_enabled or settings.local_accel_manage_residency)
+        ):
+            return await self.app(scope, receive, send)
+        from starlette._utils import get_route_path
+
+        if get_route_path(scope) not in {"/v1/messages", "/v1/chat/completions", "/v1/responses"}:
+            return await self.app(scope, receive, send)
+        conversation = dict(scope.get("headers", ())).get(b"x-conversation-id")
+        slot = RequestSlot(
+            conversation=hashlib.sha256(conversation).digest() if conversation else None
+        )
+        token = _slot.set(slot)
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            slot.active = False
+            if slot.key_id is not None:
+                _in_flight[slot.key_id] -= 1
+                if not _in_flight[slot.key_id]:
+                    del _in_flight[slot.key_id]
+            if slot.model is not None:
+                _models_in_flight[slot.model] -= 1
+                if not _models_in_flight[slot.model]:
+                    del _models_in_flight[slot.model]
+                if settings.local_accel_hysteresis_enabled:
+                    swap_policy.completed(slot.model, time.monotonic())
+            if slot.cold_load:
+                reset_probe_cache()
+            _slot.reset(token)
+
+
+async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None) -> None:
+    if not settings.local_accel_enabled or provider.provider_type != "ollama":
+        return
+    if ollama_endpoint(provider) != settings.local_accel_ollama_url.rstrip("/"):
+        return
+    model = litellm_model.removeprefix("ollama/")
+    dim = hint.get("residency") if hint else None
+    requires_warm = bool(dim and dim.required and dim.value == "warm")
+    device = hint.get("accelerator") if hint else None
+    named = bool(device and device.required and device.value.startswith("local-gpu-"))
+    fresh = await collect_snapshot(force=True) if requires_warm or named else None
+    if named and (fresh is None or observed_accelerator(fresh, model) != device.value):
+        raise resource_unavailable("accelerator_busy", "Requested GPU placement is unconfirmed.")
+    if requires_warm and not admission_enabled():
+        snap = fresh
+        if (
+            not snap.ollama_ok
+            or len(snap.ollama_models) != 1
+            or model_tag(snap.ollama_models[0].name) != model_tag(model)
+            or residency.lock.locked()
+            or residency.transition == "error"
+        ):
+            raise resource_unavailable("residency_not_warm", "The requested model is not resident.")
+    if not (settings.local_accel_admission_enabled or settings.local_accel_manage_residency):
+        return
+    slot = _slot.get()
+    if slot is None or not slot.active:
+        raise resource_unavailable(
+            "accelerator_busy", "Local inference requires an active request slot."
+        )
+    key_id = api_key_id or "anonymous"
+    if not admission_enabled():
+        # Manual eviction needs accurate occupancy even without optional memory limits.
+        if residency.lock.locked() or residency.transition == "error":
+            raise resource_unavailable(
+                "model_loading", "Exclusive backend residency is unavailable."
+            )
+        _reserve(slot, key_id, model)
+        return
+    sizes = settings.local_accel_model_memory.get(
+        model_tag(model)
+    ) or settings.local_accel_model_memory.get(model)
+    req = AdmissionRequest(
+        model=model,
+        requires_warm=requires_warm,
+        estimated_ram_mb=sizes.ram_mb if sizes else None,
+        estimated_vram_mb=sizes.vram_mb if sizes else None,
+    )
+    snap = fresh if fresh is not None else await collect_snapshot()
+    decision = evaluate(req, snap)
+    if isinstance(decision, ResourceUnavailable):
+        raise decision
+    if not slot.active:
+        raise resource_unavailable("accelerator_busy", "Local inference request ended.")
+    if slot.key_id is not None:
+        _reserve(slot, key_id, model)
+        return
+    if _in_flight.total() >= settings.local_accel_max_in_flight:
+        if _in_flight[key_id]:
+            raise resource_unavailable("queue_full", "Caller already occupies local capacity.")
+        raise resource_unavailable("accelerator_busy", "Local accelerator is at capacity.")
+    if settings.local_accel_hysteresis_enabled:
+        now = time.monotonic()
+        key = (key_id, slot.conversation or b"") if api_key_id else None
+        resident = snap.ollama_models[0].name if snap.ollama_models else None
+        swap_policy.observe(resident, now)
+        effort = hint.get("effort") if hint else None
+        allow_cold = bool(
+            dim and dim.value == "cold-ok" and effort and effort.required and effort.value == "high"
+        )
+        delay = swap_policy.delay(model, key, now, allow_cold=allow_cold)
+        if delay:
+            raise resource_unavailable(
+                "thrash_guard", "Local model switch deferred.", retry_after_sec=delay
+            )
+        swap_policy.remember(model, key, now)
+    _reserve(slot, key_id, model)
+    if not any(model_tag(row.name) == slot.model for row in snap.ollama_models):
+        slot.cold_load = True
+        reset_probe_cache()
+
+
+def _reserve(slot: RequestSlot, key_id: str, model: str) -> None:
+    tag = model_tag(model)
+    if any(other != tag for other in _models_in_flight):
+        raise resource_unavailable("accelerator_busy", "Another model is serving local inference.")
+    if slot.model is None:
+        slot.key_id = key_id
+        slot.model = tag
+        _in_flight[key_id] += 1
+        _models_in_flight[tag] += 1

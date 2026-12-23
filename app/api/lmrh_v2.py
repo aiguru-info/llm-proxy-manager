@@ -542,6 +542,15 @@ async def get_quotes(
         candidates.append(
             {
                 "rank": rank_pos,
+                **(
+                    {
+                        "accelerator": profile.accelerator,
+                        "residency": profile.residency,
+                        "predicted_load_ms": profile.predicted_load_ms,
+                    }
+                    if getattr(profile, "accelerator", None) is not None
+                    else {}
+                ),
                 "provider_id": provider.id,
                 "provider_name": provider.name,
                 "model_id": profile.model_id,

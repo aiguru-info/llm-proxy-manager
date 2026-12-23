@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-from pydantic import Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +10,12 @@ def default_database_url() -> str:
         database = Path.home() / ".llm-proxy" / "llmproxy.db"
         return f"sqlite+aiosqlite:///{database.as_posix()}"
     return "sqlite+aiosqlite:////app/data/llmproxy.db"
+
+
+class AcceleratorModelMemory(BaseModel):
+    cold_load_ms: int | None = Field(None, ge=0)
+    ram_mb: int = Field(ge=0)
+    vram_mb: int = Field(ge=0)
 
 
 class Settings(BaseSettings):
@@ -718,6 +724,18 @@ class Settings(BaseSettings):
     # signalling (docs/5.10-mcp-backpressure-design.md).
     local_accel_enabled: bool = Field(False, alias="LOCAL_ACCEL_ENABLED")
     local_accel_manage_residency: bool = Field(False, alias="LOCAL_ACCEL_MANAGE_RESIDENCY")
+    local_accel_admission_enabled: bool = Field(False, alias="LOCAL_ACCEL_ADMISSION_ENABLED")
+    local_accel_ram_reserve_mb: int = Field(6144, ge=0, alias="LOCAL_ACCEL_RAM_RESERVE_MB")
+    local_accel_vram_headroom_mb: int = Field(512, ge=0, alias="LOCAL_ACCEL_VRAM_HEADROOM_MB")
+    local_accel_max_in_flight: int = Field(1, ge=1, alias="LOCAL_ACCEL_MAX_IN_FLIGHT")
+    local_accel_model_memory: dict[str, AcceleratorModelMemory] = Field(
+        default_factory=dict, alias="LOCAL_ACCEL_MODEL_MEMORY"
+    )
+    local_accel_hysteresis_enabled: bool = Field(False, alias="LOCAL_ACCEL_HYSTERESIS_ENABLED")
+    local_accel_dwell_sec: int = Field(90, ge=0, alias="LOCAL_ACCEL_DWELL_SEC")
+    local_accel_cooldown_sec: int = Field(30, ge=0, alias="LOCAL_ACCEL_COOLDOWN_SEC")
+    local_accel_sticky_ttl_sec: int = Field(600, ge=0, alias="LOCAL_ACCEL_STICKY_TTL_SEC")
+    local_accel_max_swaps_per_hour: int = Field(6, ge=1, alias="LOCAL_ACCEL_MAX_SWAPS_PER_HOUR")
     local_accel_backend: str = Field("ollama", alias="LOCAL_ACCEL_BACKEND")
     local_accel_ollama_url: str = Field("http://127.0.0.1:11434", alias="LOCAL_ACCEL_OLLAMA_URL")
     local_accel_vram_total_mb: int = Field(0, alias="LOCAL_ACCEL_VRAM_TOTAL_MB")

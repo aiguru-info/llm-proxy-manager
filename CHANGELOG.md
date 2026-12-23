@@ -4,8 +4,13 @@ All notable changes since v2.7.6. Older history available in `git log`.
 
 ### v5.23.0 (unreleased)
 
+- Keep CPU-only Ollama residency local without claiming a GPU. Recheck
+  required device placement before dispatch.
+
 - Operators can opt into exclusive Ollama residency management on a single-worker backend.
 - Native Windows installations use a user-local SQLite path by default. The focused Windows workflow checks accelerator telemetry and model binding.
+
+- Optional admission checks distinguish caller limits (429) from insufficient host capacity (503). Residency hints, dwell time and affinity protect active models.
 
 ### Gateway 5.22.81 (unreleased)
 

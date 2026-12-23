@@ -159,3 +159,6 @@ class CapabilityProfile:
     # None means "no probe data yet" — router falls back to the binary
     # native_tools flag.
     tool_call_success_rate: float | None = None
+    accelerator: str | None = None
+    residency: str | None = None
+    predicted_load_ms: int | None = None
