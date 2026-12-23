@@ -77,6 +77,101 @@ def login(page: Page):
     raise last_err  # type: ignore[misc]
 
 
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Key visibility checks require a disposable gateway",
+)
+class TestKeyVisibility:
+    def open_page(self, page):
+        from urllib.parse import urlsplit
+
+        assert urlsplit(BASE_URL).hostname in ("127.0.0.1", "localhost")
+        item = {
+            "id": "sample",
+            "name": "Display test",
+            "key_type": "standard",
+            "key_prefix": "prefix",
+            "can_reveal": True,
+            "enabled": True,
+            "created_at": "2026-01-01T00:00:00Z",
+            "total_requests": 0,
+            "total_tokens": 0,
+            "total_cost_usd": 0,
+            "rate_limit_rpm": None,
+        }
+        page.route("**/api/keys", lambda route: route.fulfill(json=[item]))
+        page.add_init_script("""
+            const realFetch = window.fetch.bind(window);
+            window.reveals = 0;
+            window.pending = [];
+            window.fetch = async (url, options) => {
+                if (!String(url).endsWith('/api/keys/sample/reveal')) {
+                    return realFetch(url, options);
+                }
+                ++window.reveals;
+                if (window.hold) await new Promise(resolve => window.pending.push(resolve));
+                return Response.json({id: 'sample', raw_key: 'display-marker'});
+            };
+        """)
+        login(page)
+        page.evaluate("sessionStorage.setItem('apikeys.show_all', '1')")
+        page.goto(f"{BASE_URL}/keys")
+        page.get_by_text("Display test", exact=True).first.wait_for()
+        self.show = page.get_by_role("button", name="Show keys", exact=True)
+        self.hide = page.get_by_role("button", name="Hide keys", exact=True)
+        self.marker = page.get_by_text("display-marker", exact=True)
+        expect(self.show).to_be_visible()
+        assert page.evaluate("window.reveals") == 0
+
+    @pytest.mark.parametrize("bulk", [True, False])
+    def test_late_reply_stays_hidden(self, page, bulk):
+        self.open_page(page)
+        page.evaluate("window.hold = true")
+        if bulk:
+            self.show.click()
+        else:
+            page.get_by_title("Reveal full key").click()
+        page.wait_for_function("window.pending.length > 0")
+        if bulk:
+            self.hide.click()
+        else:
+            page.get_by_title("Hide key", exact=True).click()
+        page.evaluate("window.pending.splice(0).forEach(resolve => resolve())")
+        page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        expect(self.marker).to_have_count(0)
+        assert page.evaluate("window.reveals") == 1
+        page.evaluate("window.hold = false")
+        self.show.click()
+        expect(self.marker).to_be_visible()
+        assert page.evaluate("window.reveals") == 2
+        page.get_by_title("Hide key", exact=True).click()
+        expect(self.marker).to_have_count(0)
+
+    def test_visibility_lasts_only_within_signed_in_navigation(self, page):
+        self.open_page(page)
+        self.show.click()
+        expect(self.marker).to_be_visible()
+        page.get_by_role("link", name="Dashboard", exact=True).click()
+        expect(self.hide).to_have_count(0)
+        page.get_by_role("link", name="API Keys", exact=True).click()
+        expect(self.marker).to_be_visible()
+        assert page.evaluate("window.reveals") == 2
+        page.reload()
+        expect(self.show).to_be_visible()
+        expect(self.marker).to_have_count(0)
+        assert page.evaluate("window.reveals") == 0
+        self.show.click()
+        expect(self.marker).to_be_visible()
+        page.get_by_title("Sign out", exact=True).click()
+        page.wait_for_url("**/login")
+        login(page)
+        page.goto(f"{BASE_URL}/keys")
+        page.get_by_text("Display test", exact=True).first.wait_for()
+        expect(self.show).to_be_visible()
+        expect(self.marker).to_have_count(0)
+        assert page.evaluate("window.reveals") == 0
+
+
 def test_reset_and_sso_links_use_the_dashboard_mount(page):
     page.route(
         "**/api/auth/sso/config",
@@ -596,8 +691,10 @@ class TestLLMProxy2UI:
             page.locator('.fixed.inset-0 button:has-text("Create Key")').click()
             # Avoid dumping a DOM snapshot of the newly generated key on failure.
             page.get_by_text("Your New API Key", exact=True).wait_for(timeout=8_000)
-            page.get_by_text("reveal button on its row").wait_for()
+            page.get_by_text("Copy it to a secure location now.").wait_for()
+            page.get_by_text("Administrators can reveal a saved copy when available.").wait_for()
             page.get_by_role("button", name="I've saved the key — Done").click()
+            page.get_by_text("Your New API Key", exact=True).wait_for(state="detached")
             page.get_by_role("checkbox", name=f"Select {key_name}", exact=True).wait_for()
         finally:
             _delete_test_key(admin_session, key_name)

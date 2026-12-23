@@ -104,6 +104,13 @@ the IPv4 loopback address, ignores environment proxies and rejects
 redirects. Callers keep their own timeouts, authorization and source
 headers. This choice is independent of the upstream provider transport.
 
+## Dashboard key visibility
+
+The signed-in layout holds the bulk display choice in memory. The layout
+remounts when the user or role changes. Each displayed row owns its reveal
+request and returned value. Hiding the row unmounts its value component
+and discards pending results. The key list query stores only metadata.
+
 ## Private response headers
 
 The Runs, key management and integration routes share a response class

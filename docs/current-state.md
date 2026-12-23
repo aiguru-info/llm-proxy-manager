@@ -1,3 +1,11 @@
+# Dashboard key visibility (5.23.28 candidate)
+
+Administrators can reveal individual keys or choose Show keys for the
+current list. Hide works while a reply is pending. The bulk choice lasts
+during signed-in navigation. A new page load, sign-out, session expiry
+or change of user or role returns to prefixes. Key recovery and server
+authorization are unchanged.
+
 # Credential responses (5.23.27 candidate)
 
 Key management, integration chat, passphrase rotation and the administrator

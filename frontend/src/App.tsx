@@ -43,6 +43,7 @@ function AdminGate({ children }: { children: React.ReactNode }) {
 }
 
 function AppRoutes() {
+  const { user } = useAuth()
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -51,7 +52,7 @@ function AppRoutes() {
       <Route
         element={
           <RequireAuth>
-            <Layout />
+            <Layout key={JSON.stringify([user?.username, user?.role])} />
           </RequireAuth>
         }
       >
