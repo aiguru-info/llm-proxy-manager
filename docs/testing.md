@@ -73,6 +73,8 @@ See the [original dashboard triage](recovery/dashboard-triage-history.txt).
   stored data and log marker.
 - Import smoke: `python -c "import app.main"`.
 - Focused area: `pytest tests/unit/test_<...>.py -q`.
+- Run `pytest tests/unit/test_cursor_oauth_expiry_monitor.py -q` on its own to check
+  setup from an empty database. Each sweep test creates its own schema and warning history.
 
 ## CI gates (`.github/workflows/`)
 `ci.yml` runs on every push to `main` and every pull request to `main`. All four jobs block
