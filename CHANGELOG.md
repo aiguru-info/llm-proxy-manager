@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.55 (unreleased)
+
+- A final model lookup failure now reaches the caller without changing
+  provider defaults. Replacement warnings omit upstream and database details.
+
 ### v5.23.54 (unreleased)
 
 - Finished Runs release in-memory event history when the last listener

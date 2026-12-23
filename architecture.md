@@ -225,6 +225,14 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Model lookup retry budget
+
+A mapped replacement uses one of the same retries as a rate limit.
+The router checks the remaining budget before attempting any default
+update. With no retries left, the original error reaches the caller.
+A replacement has its own permission check before dispatch. Logging
+records the update count or failure category and omits exception text.
+
 ## Run channel lifetime
 
 The HTTP stream subscribes before checking the current status and
