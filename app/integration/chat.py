@@ -237,7 +237,7 @@ async def _provision_api_key(
     Clamps daily_budget_usd to integration_max_daily_budget_usd. Audits
     via activity_log.
     """
-    from app.auth.keys import generate_api_key
+    from app.auth.keys import issue_api_key
     from app.config import settings
     from app.models.db_apikey import ApiKey
     from app.monitoring.activity import log_event
@@ -254,7 +254,7 @@ async def _provision_api_key(
         mcp_tools_allow = None
     system_prompt_mcp_augmentation = bool(tool_input.get("system_prompt_mcp_augmentation", False))
 
-    raw_key, key_hash = generate_api_key()
+    raw_key, key_hash = issue_api_key()
     # Lazy import to keep module-load light
     from app.auth.key_encryption import encrypt_key
 
@@ -380,14 +380,8 @@ async def handle_chat(
         logger.warning("integration_chat.llm_failed error_type=%s", type(exc).__name__)
         raise HTTPException(503, "Management LLM unavailable.") from None
 
-    # Persist assistant turn (whatever blocks the LLM produced)
-    assistant_content = llm_resp.get("content") or []
-    session["messages"].append(
-        {
-            "role": "assistant",
-            "content": assistant_content,
-        }
-    )
+    assistant_turn = {"role": "assistant", "content": llm_resp.get("content") or []}
+    session["messages"].append(assistant_turn)
 
     # Did the LLM call the create_api_key tool?
     tool_call = _extract_tool_call(llm_resp)
@@ -395,6 +389,8 @@ async def handle_chat(
     provisioned: dict[str, Any] | None = None
 
     if tool_call is not None:
+        from app.auth.keys import KeyIssuanceUnavailable
+
         tool_use_id, tool_input = tool_call
         try:
             provisioned = await _provision_api_key(
@@ -411,6 +407,11 @@ async def handle_chat(
                     f"Daily budget: ${provisioned['daily_budget_usd']:.2f}. "
                     f"See ``provisioned.usage_instructions`` for details."
                 )
+        except KeyIssuanceUnavailable:
+            message = "No key was created. Ask an administrator to complete gateway setup."
+            # Keep an unfulfilled tool call or premature success out of the next turn.
+            assistant_turn["content"] = [{"type": "text", "text": message}]
+            raise HTTPException(503, message) from None
         except Exception:
             logger.error("integration_chat.provision_failed")
             provisioned = None

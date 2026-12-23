@@ -78,8 +78,11 @@ host SSH keys, tunnel service or vendor CLI.
 The gateway process reads `SECRET_KEY`. In the Compose example above,
 `LLM_PROXY_SECRET_KEY` supplies that value through the explicit mapping.
 Use a stable, randomly generated value from restricted configuration and
-keep a protected recovery copy. The startup check warns about blank and
-default values. It cannot verify the quality of a supplied secret.
+keep a protected recovery copy. If the setting is blank or still uses the
+development default, the gateway starts and existing API keys continue to
+work. New keys, including copies and integration chat requests to create
+one, return HTTP 503 until you configure the setting and restart. The
+startup check cannot verify the quality of a supplied secret.
 
 Before changing an existing installation, confirm which setting was used
 with its data and verify recovery in isolation. Replacing that setting can

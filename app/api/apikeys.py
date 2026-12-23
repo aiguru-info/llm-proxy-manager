@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.auth.key_encryption import decrypt_key, encrypt_key
-from app.auth.keys import generate_api_key
+from app.auth.keys import KeyIssuanceUnavailable, issue_api_key
 from app.auth.rate_limit_tiers import get_tier, list_tiers, tier_names
 from app.compliance import (
     KNOWN_COMPANIES,
@@ -182,7 +182,15 @@ async def create_key(
     db: AsyncSession = Depends(get_db),
     user: AdminUser = Depends(require_admin),
 ):
-    raw_key, key_hash = generate_api_key()
+    try:
+        raw_key, key_hash = issue_api_key()
+    except KeyIssuanceUnavailable:
+        raise HTTPException(
+            503,
+            "New API keys are unavailable. For a new installation, set a stable random "
+            "SECRET_KEY in restricted runtime configuration and restart the gateway. "
+            "For existing data, verify recovery before changing the setting.",
+        ) from None
     # v5.1.0 / Batch B2 — copy-from-existing. Populate any unset
     # cap/compliance fields from the source key. Operator UX: pick a
     # key from the dropdown, type a new name, hit Create — no need to

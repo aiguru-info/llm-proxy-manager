@@ -88,7 +88,7 @@ from app.api.users import router as users_router
 from app.auth.rate_limit_state import KeyConcurrencyScope
 from app.cluster.manager import get_cluster_status as get_cluster_status
 from app.cluster.manager import start_cluster
-from app.config import Settings, settings
+from app.config import settings
 from app.models import db_lmrh
 from app.models.database import AsyncSessionLocal, init_db
 from app.models.db import Provider
@@ -199,10 +199,10 @@ async def lifespan(app: FastAPI):
     # Wrappers can map different host variables to the process setting.
     # Warn without changing it. An existing database may need the original value.
     try:
-        if settings.secret_key.strip() in ("", Settings.model_fields["secret_key"].default):
+        if not settings.key_issuance_configured:
             logger.error(
                 "config.secret_key SECRET_KEY is blank or uses the development default. "
-                "Before issuing keys on a new installation, supply a stable random "
+                "New API key creation is blocked. For a new installation, supply a stable random "
                 "SECRET_KEY through restricted runtime configuration. "
                 "For existing data, verify recovery before changing this setting."
             )

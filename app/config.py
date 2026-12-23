@@ -754,5 +754,10 @@ class Settings(BaseSettings):
     local_accel_probe_cache_sec: float = Field(2.0, alias="LOCAL_ACCEL_PROBE_CACHE_SEC")
     local_accel_probe_interval_sec: int = Field(5, alias="LOCAL_ACCEL_PROBE_INTERVAL_SEC")
 
+    @property
+    def key_issuance_configured(self) -> bool:
+        """Check for a missing or stock setting without changing the recovery value."""
+        return self.secret_key.strip() not in ("", type(self).model_fields["secret_key"].default)
+
 
 settings = Settings()

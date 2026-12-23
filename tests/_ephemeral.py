@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -68,6 +69,8 @@ class EphemeralDeployment:
         self.log_path = os.path.join(self.tmpdir, "uvicorn.log")
 
         env = dict(os.environ)
+        # Never reuse an operator setting for a disposable test database.
+        env["SECRET_KEY"] = secrets.token_urlsafe(48)
         env["DATABASE_URL"] = f"sqlite+aiosqlite:///{self.tmpdir}/ephemeral.db"
         # A private instance must never join a cluster or talk to peers: its
         # HMAC key is unset and its DB is empty, so a sync push would either be
