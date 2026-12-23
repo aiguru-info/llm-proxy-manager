@@ -22,6 +22,7 @@ from app.resources.probe import (
     observed_accelerator,
     reset_probe_cache,
 )
+from app.resources.queue import waiting_room
 from app.resources.residency import model_tag, residency
 
 
@@ -118,7 +119,9 @@ def record_queued() -> None:
 
 
 def record_refusal(exc: ResourceUnavailable) -> None:
+    """Fill in the live queue depth even when decision counters are off."""
     if exc.accelerator != "local":  # Separate CPU batch capacity.
+        exc.queue_depth = waiting_room.depth
         _record_decision("reject", exc.code)
 
 

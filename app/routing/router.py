@@ -354,10 +354,10 @@ async def _key_metered_allowed(db: AsyncSession, key_id: str) -> bool:
     return val is not False
 
 
-def _cold_model_matches_other_requirements(
+def _unready_model_matches_other_requirements(
     profiles: list[CapabilityProfile], hint: LMRHHint | None
 ) -> bool:
-    """Diagnose a failed ranking without selecting or admitting a cold model."""
+    """Diagnose a residency mismatch without selecting a model or starting a load."""
     if hint is None:
         return False
     other = [
@@ -367,8 +367,14 @@ def _cold_model_matches_other_requirements(
     ]
     if len(other) == len(hint.dimensions):
         return False
-    cold = [p for p in profiles if p.accelerator == "local" and p.residency == "cold"]
-    return bool(rank_candidates_with_scores(cold, LMRHHint(raw="", dimensions=other)))
+    # Only a confirmed cold model or an active transition supports a
+    # retry estimate. Leave unknown observations and other mismatches alone.
+    unready = [
+        p
+        for p in profiles
+        if p.accelerator == "local" and p.residency in {"cold", "loading", "unloading"}
+    ]
+    return bool(rank_candidates_with_scores(unready, LMRHHint(raw="", dimensions=other)))
 
 
 async def select_provider(
@@ -874,7 +880,7 @@ async def select_provider(
         if (
             not dry_run
             and settings.local_accel_enabled
-            and _cold_model_matches_other_requirements(profiles, hint)
+            and _unready_model_matches_other_requirements(profiles, hint)
         ):
             raise resource_unavailable("residency_not_warm", "The requested model is not resident.")
         raise RuntimeError(

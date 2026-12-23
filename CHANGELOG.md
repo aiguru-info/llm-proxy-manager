@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.22 (unreleased)
+
+- Return a retry delay when a warm-only request encounters an active
+  model load or unload. Include current wait depth in accelerator refusals
+  even when admission counters are off.
+
 ### v5.23.21 (unreleased)
 
 - Keep a custom routing name stable when a caller retries after a collision.
