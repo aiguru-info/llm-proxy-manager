@@ -1,3 +1,10 @@
+# Local retry timing (5.23.8 candidate)
+
+A model switch can be delayed by dwell time, cooldown, conversation
+affinity or the hourly switch limit. A fresh 90-second delay now reports
+90 seconds even on a fractional clock. A positive fraction left at the end
+still requires a one-second retry. No configuration change is needed.
+
 # One-slot batch servers (5.23.7 candidate)
 
 For an explicit local batch provider, set `extra_config.local_batch_single_slot`

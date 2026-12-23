@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.8 (unreleased)
+
+- Keep local model switching retry times within the configured delay when
+  the monotonic clock includes a fraction of a second.
+
 ### v5.23.7 (unreleased)
 
 - Add an optional single-request limit for local batch providers. Overlapping

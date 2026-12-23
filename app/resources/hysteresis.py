@@ -2,7 +2,6 @@
 
 import logging
 from collections import OrderedDict, deque
-from math import ceil
 
 from app.config import settings
 from app.resources.residency import model_tag
@@ -19,7 +18,7 @@ class SwapPolicy:
 
     def observe(self, model: str | None, now: float) -> None:
         model = model_tag(model) if model else None
-        while self.swaps and now - self.swaps[0] >= 3600:
+        while self.swaps and now >= self.swaps[0] + 3600:
             self.swaps.popleft()
         if model == self.resident:
             return
@@ -41,21 +40,27 @@ class SwapPolicy:
         self, model: str, key: tuple[str, bytes] | None, now: float, *, allow_cold: bool = False
     ) -> int:
         target = model_tag(model)
-        while self.swaps and now - self.swaps[0] >= 3600:
+        while self.swaps and now >= self.swaps[0] + 3600:
             self.swaps.popleft()
         if self.resident == target:
             return 0
-        waits = [0.0]
+        deadlines = [now]
         if len(self.swaps) >= settings.local_accel_max_swaps_per_hour:
-            waits.append(self.swaps[0] + 3600 - now)
+            deadlines.append(self.swaps[0] + 3600)
         if not allow_cold and self.resident and self.dwell_from is not None:
-            waits.append(self.dwell_from + settings.local_accel_dwell_sec - now)
+            deadlines.append(self.dwell_from + settings.local_accel_dwell_sec)
         if self.unloaded_at is not None:
-            waits.append(self.unloaded_at + settings.local_accel_cooldown_sec - now)
+            deadlines.append(self.unloaded_at + settings.local_accel_cooldown_sec)
         affinity = self.affinities.get(key) if key else None
         if affinity and affinity[0] == self.resident:
-            waits.append(affinity[1] - now)
-        return ceil(max(waits))
+            deadlines.append(affinity[1])
+
+        # Adding a duration and then subtracting the same fractional clock
+        # reading can turn 90 seconds into 90.00000000000001. Only round up
+        # if waiting the whole seconds would still leave us short.
+        deadline = max(deadlines)
+        seconds = int(deadline - now)
+        return seconds + 1 if now + seconds < deadline else seconds
 
     def completed(self, model: str, now: float) -> None:
         if self.resident == model_tag(model):

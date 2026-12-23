@@ -160,3 +160,43 @@ async def test_lmrh_required_warm_excludes_cold_and_remote(monkeypatch, snap):
     assert profiles[0].residency == "cold"
     assert profiles[0].predicted_load_ms is None
     assert score_candidate(profiles[0], hint)[0] == float("-inf")
+
+
+@pytest.mark.parametrize(
+    ("guard", "start", "duration"),
+    [
+        ("dwell", 64.000000004, 90),
+        ("cooldown", 30.000000001, 30),
+        ("affinity", 512.000000027, 600),
+        ("budget", 512.000000001, 3600),
+        # Subtracting this start at the preceding clock tick rounds to 3600.
+        ("budget", 64.000000021, 3600),
+    ],
+)
+def test_fractional_clock_retry_deadline(monkeypatch, guard, start, duration):
+    from math import nextafter
+
+    from app.resources.hysteresis import SwapPolicy
+
+    policy = SwapPolicy()
+    key = ("caller", b"session")
+    monkeypatch.setattr(settings, "local_accel_dwell_sec", 90)
+    monkeypatch.setattr(settings, "local_accel_cooldown_sec", 30)
+    monkeypatch.setattr(settings, "local_accel_sticky_ttl_sec", 600)
+    monkeypatch.setattr(settings, "local_accel_max_swaps_per_hour", 1)
+    policy.observe("first", start)
+    if guard == "cooldown":
+        policy.observe(None, start)
+    elif guard == "affinity":
+        policy.remember("first", key, start)
+    elif guard == "budget":
+        policy.observe("second", start)
+
+    deadline = start + duration
+    assert policy.delay("third", key, start) == duration
+    assert policy.delay("third", key, start + 0.25) == duration
+    last_tick = nextafter(deadline, start)
+    if guard == "budget":
+        policy.observe("second", last_tick)
+    assert policy.delay("third", key, last_tick) == 1
+    assert policy.delay("third", key, deadline) == 0
