@@ -13,12 +13,9 @@ file proves the path end-to-end through the real router + dispatch.
 """
 
 import requests
-import urllib3
 
-urllib3.disable_warnings()
-
-from tests.conftest import BASE_URL  # noqa: E402
-from tests.integration.conftest import collect_sse  # noqa: E402
+from tests.conftest import BASE_URL
+from tests.integration.conftest import collect_sse
 
 # A standard tool-using Anthropic conversation: assistant emits a
 # tool_use, the next user turn carries the matching tool_result. This
@@ -59,7 +56,6 @@ def _post(api_key: str, body: dict, stream: bool = False) -> requests.Response:
         f"{BASE_URL}/v1/messages",
         headers={"x-api-key": api_key, "Content-Type": "application/json"},
         json={**body, "stream": stream},
-        verify=False,
         timeout=60,
         stream=stream,
     )

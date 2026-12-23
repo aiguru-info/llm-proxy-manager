@@ -38,9 +38,7 @@ class TestApiKeyCRUD:
 
         # LLM call with the key — must reach the proxy (regardless of provider outcome)
         import requests
-        import urllib3
 
-        urllib3.disable_warnings()
         # claude-haiku-4-5-20251001 is a model registered on this cluster.
         # An unregistered model id can route to a substitute provider whose
         # dispatch hangs (see BUG-037), which made this test flap on a read
@@ -53,7 +51,6 @@ class TestApiKeyCRUD:
                 "max_tokens": 10,
                 "messages": [{"role": "user", "content": "ping"}],
             },
-            verify=False,
             timeout=30,
         )
         # 200 or a provider error — both mean auth passed
@@ -71,16 +68,13 @@ class TestApiKeyCRUD:
                 "max_tokens": 10,
                 "messages": [{"role": "user", "content": "ping"}],
             },
-            verify=False,
             timeout=10,
         )
         assert resp2.status_code == 401
 
     def test_missing_key_returns_401(self):
         import requests
-        import urllib3
 
-        urllib3.disable_warnings()
         r = requests.post(
             f"{BASE_URL}/v1/messages",
             headers={"Content-Type": "application/json"},
@@ -89,16 +83,13 @@ class TestApiKeyCRUD:
                 "max_tokens": 5,
                 "messages": [{"role": "user", "content": "hi"}],
             },
-            verify=False,
             timeout=10,
         )
         assert r.status_code == 401
 
     def test_invalid_key_returns_401(self):
         import requests
-        import urllib3
 
-        urllib3.disable_warnings()
         r = requests.post(
             f"{BASE_URL}/v1/messages",
             headers={"x-api-key": "llmp-invalid-key-xyz", "Content-Type": "application/json"},
@@ -107,7 +98,6 @@ class TestApiKeyCRUD:
                 "max_tokens": 5,
                 "messages": [{"role": "user", "content": "hi"}],
             },
-            verify=False,
             timeout=10,
         )
         assert r.status_code == 401

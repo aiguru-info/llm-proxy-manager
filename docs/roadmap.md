@@ -1,7 +1,7 @@
 # Roadmap — llm-proxy-v2
 
 Milestones with measurable acceptance criteria. Reconciles with `docs/remediation-plan.md`,
-`docs/recovery/01-current-state-assessment.md`, and the backlogs. Current focus: rescue → foundation.
+`docs/recovery/01-current-state-assessment.md`, and the backlogs. See [testing](testing.md) for the current CI gates.
 
 ## M1 — Recovery & stabilization (mostly done)
 **Goal:** stop the recurring node degradation; establish trustworthy live status.
@@ -21,9 +21,13 @@ Milestones with measurable acceptance criteria. Reconciles with `docs/remediatio
 ## M2 — Verified foundation
 **Goal:** a test suite you can trust; no doc drift.
 - [x] The unit exclusion list is empty and a failure in the full unit suite blocks CI.
-- [ ] Commit the 9 uncommitted test files; remove version-drift in `architecture.md`.
-- [ ] Consolidate duplicate docs (`bug-log.md`, `refactor-log.md` at root vs `docs/`) to one canonical
-      each (mirror the `docs/architecture.md`-pointer pattern).
+- [x] The nine missing tests were committed in `c7da1fc`. They include two
+      browser files. The browser job now runs all four previously omitted
+      files, including those two. A unit check compares the two job lists.
+- [x] [Architecture](../architecture.md) links to the deployment status.
+      The root [bug log](../bug-log.md) and [refactor log](../refactor-log.md)
+      contain the merged histories. Their earlier locations point to the
+      canonical files.
 
 ## M3 — Controlled implementation
 Feature work resumes only on the verified foundation. Draw items from `docs/remediation-plan.md`

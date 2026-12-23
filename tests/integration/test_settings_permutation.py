@@ -15,12 +15,9 @@ import time
 
 import pytest
 import requests
-import urllib3
 
-urllib3.disable_warnings()
-
-from tests.conftest import BASE_URL  # noqa: E402
-from tests.integration.conftest import collect_sse  # noqa: E402
+from tests.conftest import BASE_URL
+from tests.integration.conftest import collect_sse
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -31,7 +28,6 @@ def _post_messages(headers, body, stream=False, timeout=60):
         headers=headers,
         json=body,
         stream=stream,
-        verify=False,
         timeout=timeout,
     )
 
@@ -42,7 +38,6 @@ def _post_completions(headers, body, stream=False, timeout=60):
         headers=headers,
         json=body,
         stream=stream,
-        verify=False,
         timeout=timeout,
     )
 
@@ -195,7 +190,6 @@ class TestCircuitBreakerThreshold:
         resp = requests.post(
             f"{BASE_URL}/v1/messages",
             headers=headers,
-            verify=False,
             timeout=30,
             json={
                 "model": "gpt-4o",
@@ -244,7 +238,6 @@ class TestNativeThinkingBudget:
             resp = requests.post(
                 f"{BASE_URL}/v1/messages",
                 headers=headers,
-                verify=False,
                 timeout=60,
                 json={
                     "model": p.get("default_model", "gpt-4o"),
@@ -280,7 +273,6 @@ class TestNativeThinkingBudget:
                 resp = requests.post(
                     f"{BASE_URL}/v1/messages",
                     headers=headers,
-                    verify=False,
                     timeout=60,
                     json={
                         "model": p.get("default_model", "gpt-4o"),
@@ -326,7 +318,6 @@ class TestCoTRealProviders:
             resp = requests.post(
                 f"{BASE_URL}/v1/messages",
                 headers=headers,
-                verify=False,
                 timeout=120,
                 stream=True,
                 json={

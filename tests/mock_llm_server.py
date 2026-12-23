@@ -4,7 +4,7 @@ No external dependencies — uses Python stdlib http.server.
 
 Usage in fixtures:
     from tests.mock_llm_server import start_mock_server
-    srv = start_mock_server(port=9876)
+    srv = start_mock_server()
     srv.queue_response(type="text", content="Hello")
     received = srv.get_received()
     srv.stop()
@@ -16,12 +16,13 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from ipaddress import IPv4Address
 from typing import Any
 
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/received":
+        if self.server.local_controls and self.path == "/received":
             with self.server._lock:
                 data = list(self.server._received)
             self._json(200, data)
@@ -33,7 +34,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_DELETE(self):
-        if self.path == "/received":
+        if self.server.local_controls and self.path == "/received":
             with self.server._lock:
                 self.server._received.clear()
             self._json(200, {"cleared": True})
@@ -48,10 +49,10 @@ class _Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             body = {}
 
-        if self.path == "/control":
+        if self.server.local_controls and self.path == "/control":
             self.server._queue.put(body)
             self._json(200, {"queued": True})
-        elif self.path == "/received/clear":
+        elif self.server.local_controls and self.path == "/received/clear":
             with self.server._lock:
                 self.server._received.clear()
             self._json(200, {"cleared": True})
@@ -288,7 +289,7 @@ class MockServer:
         # to point a client at the mock should read this attribute
         # rather than hardcoding 9876.
         self.port = httpd.server_address[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.url = f"http://{httpd.server_address[0]}:{self.port}"
 
     def queue_response(self, **kwargs):
         self._httpd._queue.put(kwargs)
@@ -338,7 +339,7 @@ class MockServer:
         self._thread.join(timeout=5)
 
 
-def start_mock_server(port: int = 0) -> MockServer:
+def start_mock_server(port: int = 0, *, host: str = "127.0.0.1") -> MockServer:
     """v3.5.9 BUG-002 fix — accept ``port=0`` (default) to ask the OS
     for a free ephemeral port. Pre-fix the default 9876 collided when
     the integration suite ran sequentially without the prior server
@@ -348,7 +349,13 @@ def start_mock_server(port: int = 0) -> MockServer:
     The actually-bound port is on ``MockServer.port`` so callers know
     where to point clients.
     """
-    httpd = HTTPServer(("0.0.0.0", port), _Handler)
+    address = IPv4Address(host)
+    if address.is_unspecified:
+        raise ValueError("Select a specific interface for the test provider")
+    httpd = HTTPServer((str(address), port), _Handler)
+    # The gateway only needs inference and discovery. A bridge peer must never
+    # be able to read or clear another test's input or change its next reply.
+    httpd.local_controls = address.is_loopback
     httpd._queue: queue.Queue = queue.Queue()
     httpd._received: list = []
     httpd._lock = threading.Lock()
@@ -364,7 +371,7 @@ def start_mock_server(port: int = 0) -> MockServer:
 
     for _ in range(30):
         try:
-            with socket.create_connection(("127.0.0.1", bound_port), timeout=0.5):
+            with socket.create_connection((str(address), bound_port), timeout=0.5):
                 break
         except OSError:
             time.sleep(0.1)

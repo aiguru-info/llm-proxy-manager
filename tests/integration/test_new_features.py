@@ -12,11 +12,8 @@ import json
 import uuid
 
 import requests
-import urllib3
 
-urllib3.disable_warnings()
-
-from tests.conftest import BASE_URL  # noqa: E402
+from tests.conftest import BASE_URL
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -36,7 +33,6 @@ def _post(headers, body, stream=False):
         headers=headers,
         json={**body, "stream": stream},
         stream=stream,
-        verify=False,
         timeout=30,
     )
 

@@ -20,6 +20,7 @@ These pins are cheap and the properties are easy to lose one commit at a time.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 CONFTEST = Path("tests/conftest.py")
@@ -220,3 +221,10 @@ def test_ephemeral_integration_suite_has_no_deselections():
     assert "pytest -q -p no:cacheprovider tests/integration" in job
     assert "--deselect" not in job
     assert "DESELECT" not in job
+
+    # Every file routed out of the API job must run in the browser job.
+    ui = workflow.split("  playwright-ui:", 1)[1]
+    excluded = re.findall(r"--ignore=(tests/integration/\w+\.py)", job)
+    included = re.findall(r"^\s+(tests/integration/\w+\.py)", ui, re.MULTILINE)
+    assert excluded and sorted(excluded) == sorted(included)
+    assert "--deselect" not in ui
