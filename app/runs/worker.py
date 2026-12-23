@@ -803,9 +803,8 @@ async def _maybe_compact_run(db, run, run_id, messages):
     return await _load_messages(db, run_id), True
 
 
-async def _wait_for_rate_limit_slot(run):
-    """Block until acquire() returns a slot; emit ``rate_limited`` event
-    on first throttled attempt (R6 lock-in)."""
+async def _wait_for_rate_limit_slot(run) -> bool:
+    """Report whether the worker waited or the rate check was inconclusive."""
     try:
         from app.runs import rate_limit as _rl
 
@@ -814,9 +813,11 @@ async def _wait_for_rate_limit_slot(run):
                 event = await _stage_event(_rl_db, run.id, "rate_limited", payload)
                 await _commit_events(_rl_db, event)
 
-        await _rl.acquire(run.id, emit_callback=_emit_rl)
-    except Exception as e:
-        logger.info("runs.rate_limit.skip run=%s err=%s", run.id, e)
+        slot = await _rl.acquire(run.id, emit_callback=_emit_rl)
+        return slot["attempt"] > 0
+    except Exception:
+        logger.info("runs.rate_limit.skip run=%s", run.id)
+        return True
 
 
 async def _fail_run(db, run, ctx, exc, kind):
@@ -847,7 +848,11 @@ async def _step_running(db, run, run_id, ctx, excluded_provider_ids) -> str:
     call model → handle response (text completes; tool_use parks)."""
     messages = await _load_messages(db, run_id)
     messages, _did_compact = await _maybe_compact_run(db, run, run_id, messages)
-    await _wait_for_rate_limit_slot(run)
+    # Release the conversation read before a delay or its separate notice write.
+    await db.commit()
+    if await _wait_for_rate_limit_slot(run):
+        # A wait can outlast a key, the ownership claim or the Run itself.
+        await _check_attempt(db, run)
 
     try:
         resp, _pid, _model, _lat = await _call_model_once(
