@@ -47,6 +47,7 @@ from app.auth.keys import resolve_api_key_dep
 from app.config import settings
 from app.models.database import get_db
 from app.models.db import LmrhDim, LmrhProposal
+from app.routing.lmrh.types import BUILTIN_DIMENSIONS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/lmrh", tags=["lmrh"])
@@ -79,30 +80,7 @@ def _builtin_dim_names() -> set[str]:
     on every response). Same routing semantics as provider-hint — see
     app/routing/lmrh/score.py case "provider-hint" | "fallback-chain".
     """
-    return {
-        "task",
-        "safety-min",
-        "safety-max",
-        "refusal-rate",
-        "latency",
-        "cost",
-        "region",
-        "context-length",
-        "modality",
-        "accelerator",
-        "residency",
-        "max-ttft",
-        "max-cost-per-1k",
-        "effort",
-        "cascade",
-        "hedge",
-        "tenant",
-        "freshness",
-        "exclude",
-        "provider-hint",
-        "fallback-chain",
-        "cache",
-    }
+    return set(BUILTIN_DIMENSIONS)
 
 
 # ── Pydantic shapes ─────────────────────────────────────────────────────────
@@ -297,7 +275,7 @@ async def list_registry(db: AsyncSession = Depends(get_db)):
     )
     builtins = [
         {"name": n, "kind": "builtin", "semantics": "Defined by the LMRH 1.0 spec — see /lmrh.md."}
-        for n in sorted(_builtin_dim_names())
+        for n in BUILTIN_DIMENSIONS
     ]
     registered = [
         {
@@ -310,6 +288,7 @@ async def list_registry(db: AsyncSession = Depends(get_db)):
             "registered_at": d.registered_at,
         }
         for d in rows
+        if d.name not in BUILTIN_DIMENSIONS
     ]
     return {
         "version": "lmrh/1.1",
@@ -390,10 +369,12 @@ async def delete_dim(
     merge would otherwise resurrect the row from a peer that still had it).
     Built-in dims cannot be deleted."""
     nm = _norm(name)
-    if nm in _builtin_dim_names():
-        raise HTTPException(400, f"Cannot delete built-in dim {nm!r}.")
-    d = (await db.execute(select(LmrhDim).where(LmrhDim.name == nm))).scalar_one_or_none()
+    # A custom registration can predate promotion of its name to a built-in.
+    # An administrator can retire that old row without removing the built-in.
+    d = await db.get(LmrhDim, nm)
     if d is None or d.deleted_at is not None:
+        if nm in BUILTIN_DIMENSIONS:
+            raise HTTPException(400, f"Cannot delete built-in dim {nm!r}.")
         raise HTTPException(404, f"Dim {nm!r} not registered.")
     d.deleted_at = time.time()
     await db.commit()

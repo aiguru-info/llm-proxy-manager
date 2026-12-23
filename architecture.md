@@ -2,6 +2,14 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Routing hint discovery
+
+The built-in dimension names in `app/routing/lmrh/types.py` feed the
+well-known configuration, registry and unknown-hint check. Discovery
+describes recognized syntax independently of hardware, provider availability
+and operator settings. Runtime registrations stay in the registry.
+A built-in takes precedence over an older registration with the same name.
+
 ## Local admission metrics
 
 An HTTP request owns one admission decision. Its first local reservation,

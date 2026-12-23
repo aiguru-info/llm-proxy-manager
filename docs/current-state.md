@@ -1,3 +1,11 @@
+# Routing hint discovery (5.23.20 candidate)
+
+Clients can discover `accelerator` and `residency` in the well-known
+configuration. Use a quote to check a specific route when v2 is enabled.
+The `refuse-tolerance` preference is built in. If an older registration
+used that name, an administrator can still retire the stored record.
+The built-in continues to work.
+
 # Local admission metrics (5.23.19 candidate)
 
 Collection defaults off. An operator who needs counts on a gateway

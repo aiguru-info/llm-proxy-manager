@@ -9,6 +9,34 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# Recognition of these names is independent of which local devices, models
+# or runtime extensions an individual gateway has configured.
+BUILTIN_DIMENSIONS = (
+    "accelerator",
+    "cache",
+    "cascade",
+    "context-length",
+    "cost",
+    "effort",
+    "exclude",
+    "fallback-chain",
+    "freshness",
+    "hedge",
+    "latency",
+    "max-cost-per-1k",
+    "max-ttft",
+    "modality",
+    "provider-hint",
+    "refusal-rate",
+    "refuse-tolerance",
+    "region",
+    "residency",
+    "safety-max",
+    "safety-min",
+    "task",
+    "tenant",
+)
+
 # ── Dimension weights (higher = more influence on score) ─────────────────────
 
 WEIGHTS: dict[str, int] = {
