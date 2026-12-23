@@ -10,6 +10,12 @@ The last body message releases the place. Cancellation or an exception releases
 it through the same cleanup. Each gateway process tracks its own active requests.
 A detached task cannot retain or reopen an expired reservation.
 
+## Model switch deadlines
+
+The swap policy compares absolute deadlines from the monotonic clock.
+The latest active deadline controls the retry. Whole-second waits round
+up only when the proposed retry would arrive before that deadline.
+
 ## Warm model selection
 
 If ranking excludes every provider, the router checks whether an observed
