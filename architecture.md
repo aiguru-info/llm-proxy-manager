@@ -2,6 +2,14 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Concurrent HTTP requests
+
+The outer HTTP middleware owns a set of key IDs for each request. Verification
+checks the tier and reserves a place before charging minute and daily limits.
+The last body message releases the place. Cancellation or an exception releases
+it through the same cleanup. Each gateway process tracks its own active requests.
+A detached task cannot retain or reopen an expired reservation.
+
 ## Warm model selection
 
 If ranking excludes every provider, the router checks whether an observed

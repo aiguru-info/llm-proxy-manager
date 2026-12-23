@@ -1,3 +1,11 @@
+# API key concurrency (5.23.6 candidate)
+
+A free-tier key can have two active HTTP requests per gateway process.
+Streams count until the response finishes. Additional overlapping requests
+receive 429 with `Retry-After: 5` and do not use minute or daily quota.
+Other keys retain their own capacity. Unlimited keys have no tier cap.
+This limit does not coordinate multiple workers or reserve a model server.
+
 # Warm model requests (5.23.5 candidate)
 
 With local accelerator telemetry enabled, a request that requires a warm
