@@ -250,10 +250,13 @@ export const KNOWN_COMPANIES: CompanyChoice[] = [
   { id: 'amazon',    label: 'Amazon' },
 ]
 
-// v5.0.0 — /api/me/compliance response shape.
-// v5.0.8 — endpoint now returns one of two shapes depending on auth path:
-//   view="per_key"  (called with api_key)     — original per-key transparency
-//   view="system"   (called with session)     — admin operator's system-wide view
+export interface ComplianceSummary {
+  view: 'summary'
+  system_blocked_companies: string[]
+  compliance_disclaimer_url: string | null
+  policy_active_at: string
+}
+
 export interface PerKeyComplianceView {
   view: 'per_key'
   api_key_id: string
@@ -266,9 +269,7 @@ export interface PerKeyComplianceView {
   recent_substitutions_24h: number
   recent_451_count_24h: number
   last_policy_change: {
-    changed_at: string | null
-    reason: string | null
-    changed_by_user_id: string | null
+    changed_at: string
   } | null
   compliance_disclaimer_url: string | null
   policy_active_at: string
@@ -293,7 +294,7 @@ export interface SystemComplianceView {
   policy_active_at: string
 }
 
-export type MyComplianceResponse = PerKeyComplianceView | SystemComplianceView
+export type MyComplianceResponse = PerKeyComplianceView | SystemComplianceView | ComplianceSummary
 
 // v5.0.0 — compliance_events row.
 export type ComplianceEventType =

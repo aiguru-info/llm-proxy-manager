@@ -1,3 +1,15 @@
+# My Compliance (5.23.42 candidate)
+
+My Compliance requests a separate summary for ordinary users. Only an
+administrator can read notes, operator IDs and fleet totals. Users with
+an older tab may need a refresh. A new tab on an older gateway reports
+that the summary is unavailable. Upgrade both gateways before relying on
+these limits. Rolling back reinstates the previous access rules.
+
+A key retains its own policy and usage counts. Its last change includes
+only the time of a system or matching key policy edit, including removal.
+Provider edits, maintenance and proposed changes do not advance that date.
+
 # Local policy transactions (5.23.41 candidate)
 
 A failed audit insertion rolls back the setting or key edit, including

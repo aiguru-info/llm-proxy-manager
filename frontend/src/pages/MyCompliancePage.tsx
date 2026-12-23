@@ -1,11 +1,3 @@
-// v5.0.0 — MyCompliancePage. Compliance transparency view.
-// v5.0.8 — backend /api/me/compliance returns one of two shapes:
-//   view='per_key'  when called with an api_key — original behavior
-//                   (effective blocklist for THAT key + its 24h stats)
-//   view='system'   when called with a session cookie (admin UI nav)
-//                   — system-wide blocklist + fleet-wide 24h stats
-// This page renders both shapes. Pre-v5.0.8 it 401-looped on the admin
-// UI nav because the endpoint only accepted api_key auth.
 import { useQuery } from '@tanstack/react-query'
 import { ShieldCheck, AlertCircle, FileText, ExternalLink } from 'lucide-react'
 import { complianceApi } from '@/api'
@@ -49,13 +41,46 @@ const COMPLIANCE_HEADERS: Array<{ name: string; desc: string }> = [
 
 export function MyCompliancePage() {
   const { user } = useAuth()
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['my-compliance'],
-    queryFn: complianceApi.me,
+  const summary = user?.role !== 'admin'
+  const { data, isFetching, error } = useQuery({
+    queryKey: ['my-compliance', user?.role, user?.username],
+    queryFn: () => complianceApi.me(summary),
+    enabled: !!user,
+    gcTime: 0,
+    retry: false,
   })
 
-  if (isLoading) {
+  if (!user || isFetching) {
     return <div className="p-6 flex justify-center"><Spinner /></div>
+  }
+
+  // A gateway that predates summaries may return an error or a fallback page.
+  // Never substitute the more privileged overview.
+  if (summary) {
+    if (error || data?.view !== 'summary' || !Array.isArray(data.system_blocked_companies)) {
+      return <p role="alert" className="p-6">Compliance summary unavailable.</p>
+    }
+    return (
+      <div className="p-6 space-y-6 max-w-3xl">
+        <h1 className="text-xl font-bold">My Compliance</h1>
+        <Card>
+          <CardHeader><CardTitle>System restrictions</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            {data.system_blocked_companies.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {data.system_blocked_companies.map(id => (
+                  <Badge key={id} variant="warning">{companyLabel(id)}</Badge>
+                ))}
+              </div>
+            ) : (
+              <p>No companies are blocked system-wide.</p>
+            )}
+            <p className="text-sm">Individual API keys may have additional restrictions.</p>
+            <Disclaimer url={data.compliance_disclaimer_url} />
+          </CardContent>
+        </Card>
+      </div>
+    )
   }
 
   if (error) {
@@ -73,7 +98,9 @@ export function MyCompliancePage() {
     )
   }
 
-  if (!data) return null
+  if (data?.view !== 'system' && data?.view !== 'per_key') {
+    return <p role="alert" className="p-6">Compliance overview unavailable.</p>
+  }
 
   // Branch by view shape.
   const isSystemView = data.view === 'system'
@@ -241,38 +268,25 @@ export function MyCompliancePage() {
               <dd className="col-span-2 text-gray-900 dark:text-gray-100">
                 {formatTimeForUser(data.last_policy_change.changed_at, user)}
               </dd>
-              {isSystemView && 'scope' in data.last_policy_change && (
+              {data.view === 'system' && (
                 <>
                   <dt className="text-gray-400">Scope</dt>
                   <dd className="col-span-2 text-gray-900 dark:text-gray-100 font-mono">
                     {data.last_policy_change.scope}
                   </dd>
+                  <dt className="text-gray-400">By</dt>
+                  <dd className="col-span-2 text-gray-900 dark:text-gray-100">
+                    {data.last_policy_change.changed_by_user_id ?? 'unknown'}
+                  </dd>
+                  <dt className="text-gray-400">Reason</dt>
+                  <dd className="col-span-2 text-gray-900 dark:text-gray-100 whitespace-pre-wrap">
+                    {data.last_policy_change.reason ?? '(no reason recorded)'}
+                  </dd>
                 </>
               )}
-              <dt className="text-gray-400">By</dt>
-              <dd className="col-span-2 text-gray-900 dark:text-gray-100">
-                {data.last_policy_change.changed_by_user_id ?? 'unknown'}
-              </dd>
-              <dt className="text-gray-400">Reason</dt>
-              <dd className="col-span-2 text-gray-900 dark:text-gray-100 whitespace-pre-wrap">
-                {data.last_policy_change.reason ?? '(no reason recorded)'}
-              </dd>
             </dl>
           )}
-          {data.compliance_disclaimer_url && (
-            <p className="text-xs mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-              <a
-                href={data.compliance_disclaimer_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                Read the compliance disclaimer
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </p>
-          )}
+          <Disclaimer url={data.compliance_disclaimer_url} />
         </CardContent>
       </Card>
 
@@ -296,5 +310,23 @@ export function MyCompliancePage() {
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+function Disclaimer({ url }: { url: string | null }) {
+  if (!url) return null
+  return (
+    <p className="text-xs mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+      >
+        <FileText className="h-3.5 w-3.5" />
+        Read the compliance disclaimer
+        <ExternalLink className="h-3 w-3" />
+      </a>
+    </p>
   )
 }

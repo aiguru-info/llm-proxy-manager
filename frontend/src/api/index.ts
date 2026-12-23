@@ -351,7 +351,8 @@ function _complianceQs(q: ComplianceEventsQuery): string {
 }
 
 export const complianceApi = {
-  me: () => api.get<MyComplianceResponse>('/api/me/compliance'),
+  me: (summary = false) =>
+    api.get<MyComplianceResponse>(summary ? '/api/me/compliance/summary' : '/api/me/compliance'),
   events: (q: ComplianceEventsQuery = {}) =>
     api.get<{ events: ComplianceEvent[] }>(
       `/api/admin/compliance-events?${_complianceQs({ limit: 200, ...q })}`,

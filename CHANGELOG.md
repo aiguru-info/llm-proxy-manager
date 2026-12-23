@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.42 (unreleased)
+
+- Limit policy notes, operator IDs and fleet totals to administrators.
+  Signed-in users can read system restrictions. A key can read its own
+  policy, counts and the time of the last relevant policy change.
+
 ### v5.23.41 (unreleased)
 
 - Save local system and API key policy edits together with their audit

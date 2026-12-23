@@ -16,7 +16,8 @@ Endpoints:
   expiry monitor snapshot.
 - ``GET /api/admin/compliance-audit-worker`` (v5.0.2) — daily audit
   chain worker snapshot.
-- ``GET /api/me/compliance`` — per-key transparency view.
+- ``GET /api/me/compliance`` — key-specific data or an administrator overview.
+- ``GET /api/me/compliance/summary`` — signed-in dashboard policy summary.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ from app.compliance import (
 from app.compliance import (
     emit_event as emit_event,
 )
-from app.compliance.audit import policy_history_order
+from app.compliance.audit import last_key_policy_at, policy_history_order
 from app.compliance.policy import get_custom_companies
 from app.compliance.readiness import cluster_readiness
 from app.config import settings
@@ -485,39 +486,7 @@ async def admin_policy_snapshot(_: AdminUser = Depends(require_admin)):
 # ── User transparency view ───────────────────────────────────────────
 
 
-@router.get("/api/me/compliance")
-async def me_compliance(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-):
-    """Decision 24 — compliance transparency view.
-
-    v5.0.8 — dual auth: ACCEPT EITHER an api_key (Bearer header or
-    x-api-key) OR a session cookie. Pre-v5.0.8 required the api_key
-    path only, which forced an unnecessary 401 → login cycle for
-    admins who clicked the "My Compliance" link in the UI nav (their
-    session cookie didn't satisfy ``resolve_api_key_dep``).
-
-    Per-key mode (api_key present in headers): returns the calling
-    key's own effective blocklist, allowed_paths, 24h substitution
-    counts, etc. — the original v5.0.0 behavior.
-
-    Session mode (cookie present, no api_key in headers): returns the
-    SYSTEM-WIDE compliance posture — system blocklist, fleet-wide 24h
-    substitution + 451 counts across all keys, last policy change.
-    Useful for operators answering "what is this proxy enforcing
-    globally?" without picking a specific key.
-
-    If neither auth path works, 401.
-    """
-    from app.auth.admin import require_any_user
-    from app.auth.keys import presented_api_key, verify_api_key
-
-    # Try api_key path first.
-    raw_key = presented_api_key(
-        request.headers.get("x-api-key"), request.headers.get("authorization")
-    )
-
+def _system_companies() -> list[str]:
     system_block_raw = get_setting("compliance_system_blocked_companies", []) or []
     if isinstance(system_block_raw, str):
         try:
@@ -526,6 +495,35 @@ async def me_compliance(
             system_block_raw = []
     if not isinstance(system_block_raw, list):
         system_block_raw = []
+    return [str(x) for x in system_block_raw if x]
+
+
+@router.get("/api/me/compliance/summary")
+async def compliance_summary(request: Request):
+    """Return the system restrictions without reading any history or key records."""
+    from app.auth.admin import require_any_user
+
+    await require_any_user(request)
+    return {
+        "view": "summary",
+        "system_blocked_companies": _system_companies(),
+        "compliance_disclaimer_url": settings.compliance_disclaimer_url,
+        "policy_active_at": datetime.utcnow().isoformat() + "Z",
+    }
+
+
+@router.get("/api/me/compliance")
+async def me_compliance(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Prefer a presented key over cookies. Reserve the full overview for admins."""
+    from app.auth.admin import require_any_user
+    from app.auth.keys import presented_api_key, verify_api_key
+
+    raw_key = presented_api_key(
+        request.headers.get("x-api-key"), request.headers.get("authorization")
+    )
     since = datetime.utcnow() - timedelta(hours=24)
 
     if raw_key:
@@ -551,43 +549,30 @@ async def me_compliance(
                 ComplianceEvent.created_at >= since,
             )
         )
-        last_change_rs = await db.execute(
-            select(CompliancePolicyChange)
-            .where(
-                (CompliancePolicyChange.scope == "system")
-                | (CompliancePolicyChange.target_id == key.id)
-            )
-            .order_by(CompliancePolicyChange.id.desc())
-            .limit(1)
-        )
-        last_change = last_change_rs.scalar_one_or_none()
-        last_change_payload = None
-        if last_change:
-            last_change_payload = {
-                "changed_at": (
-                    last_change.changed_at.isoformat() + "Z" if last_change.changed_at else None
-                ),
-                "reason": last_change.reason,
-                "changed_by_user_id": last_change.changed_by_user_id,
-            }
+        changed_at = await last_key_policy_at(db, key.id)
         return {
             "view": "per_key",
             "api_key_id": key.id,
             "api_key_name": key.name,
             "per_key_blocked_companies": list(key.blocked_companies or []),
-            "system_blocked_companies": [str(x) for x in system_block_raw if x],
+            "system_blocked_companies": _system_companies(),
             "effective_blocked_companies": sorted(blocklist),
             "allowed_paths": list(key.allowed_paths) if key.allowed_paths else None,
             "debug_echo_enabled": bool(key.debug_echo_enabled),
             "recent_substitutions_24h": int(subs_rs.scalar() or 0),
             "recent_451_count_24h": int(refusals_rs.scalar() or 0),
-            "last_policy_change": last_change_payload,
+            "last_policy_change": {"changed_at": changed_at.isoformat() + "Z"}
+            if changed_at
+            else None,
             "compliance_disclaimer_url": settings.compliance_disclaimer_url,
             "policy_active_at": datetime.utcnow().isoformat() + "Z",
         }
 
-    # Session-cookie path — system-wide view for the admin UI.
+    # Older dashboards expect fleet counters and cannot render a partial response.
     user = await require_any_user(request)
+    if user.role != "admin":
+        raise HTTPException(403, "Refresh the dashboard to view system restrictions.")
+    system_companies = _system_companies()
     subs_rs = await db.execute(
         select(func.count(ComplianceEvent.id)).where(
             ComplianceEvent.event_type.in_(
@@ -612,7 +597,7 @@ async def me_compliance(
         )
     )
     last_change_rs = await db.execute(
-        select(CompliancePolicyChange).order_by(CompliancePolicyChange.id.desc()).limit(1)
+        select(CompliancePolicyChange).order_by(*policy_history_order()).limit(1)
     )
     last_change = last_change_rs.scalar_one_or_none()
     last_change_payload = None
@@ -629,8 +614,8 @@ async def me_compliance(
         "view": "system",
         "viewer_username": user.username,
         "viewer_role": user.role,
-        "system_blocked_companies": [str(x) for x in system_block_raw if x],
-        "effective_blocked_companies": [str(x) for x in system_block_raw if x],
+        "system_blocked_companies": system_companies,
+        "effective_blocked_companies": system_companies,
         "keys_with_per_key_policy": int(keys_with_policy_rs.scalar() or 0),
         "fleet_recent_substitutions_24h": int(subs_rs.scalar() or 0),
         "fleet_recent_451_count_24h": int(refusals_rs.scalar() or 0),
