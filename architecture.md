@@ -2,6 +2,14 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Accelerator observations
+
+The probe orders concurrent reads by start sequence and uses a monotonic
+cache age. Its public timestamp remains wall-clock time. Residency changes
+invalidate the generation. A late probe cannot republish an older device
+inventory. The administrator view and routing share the same placement
+check. The backend model list survives when no single GPU can be confirmed.
+
 ## Peer API key deletions
 
 A receiver keeps a disabled record for a valid deletion even on first

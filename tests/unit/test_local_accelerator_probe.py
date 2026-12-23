@@ -102,7 +102,9 @@ class TestFailSoft:
         assert snap.ollama_ok is True
         assert snap.ollama_models[0].name == "coder"
         body = snapshot_as_api(snap)
-        assert body["accelerators"][0]["resident_models"][0]["name"] == "coder"
+        assert body["accelerators"][0]["state"] == "unobserved"
+        assert body["accelerators"][0]["resident_models"] == []
+        assert body["ollama"]["models"][0]["name"] == "coder"
 
     @pytest.mark.asyncio
     async def test_nvml_wins_over_nvidia_smi(self, monkeypatch):

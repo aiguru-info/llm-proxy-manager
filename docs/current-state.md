@@ -1,3 +1,12 @@
+# Local accelerator observations (5.23.13 candidate)
+
+Use the administrator response's `ollama.models` for the backend inventory.
+A card lists a resident model only when the gateway can identify the
+device. A configured VRAM total alone leaves the device unobserved. The
+displayed URL includes only the backend origin. Missing VRAM samples drop
+out of the next successful scrape after a probe. Unavailable host RAM is
+NaN. A measured zero remains zero. The probe stays off by default.
+
 # Peer API key deletion (5.23.11 candidate)
 
 Use the same receiver version on both peers. Review the key section on
