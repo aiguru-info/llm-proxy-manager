@@ -23,6 +23,20 @@ one generation, the earliest registration wins. The node identifier and
 claim fields break exact ties. Peers can receive removals before the
 corresponding registrations. They keep these markers to reject late copies.
 
+## Optional host paging limit
+
+A positive `LOCAL_ACCEL_SWAP_ALERT_PAGES_SEC` adds an off-thread Linux
+counter read to fresh, enabled probes. The process updates the rate after
+discarding superseded observations. Forced probes within one second leave
+the last interval intact. Counter resets, missing inputs and gaps over
+30 seconds require a new baseline. The cache lifetime is capped at
+15 seconds while sampling.
+
+The local admission check evaluates available RAM first. Only a known
+rate above the configured limit triggers `host_swapping`. Only the
+administrator inventory includes this rate. The response uses
+`Cache-Control: private, no-store`.
+
 ## Required warm placement during model changes
 
 When ranking finds no match, the router can diagnose an observed model

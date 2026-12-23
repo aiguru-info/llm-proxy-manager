@@ -737,6 +737,7 @@ class Settings(BaseSettings):
     local_accel_sync_wait_max_sec: int = Field(20, ge=0, alias="LOCAL_ACCEL_SYNC_WAIT_MAX_SEC")
     local_accel_ram_reserve_mb: int = Field(6144, ge=0, alias="LOCAL_ACCEL_RAM_RESERVE_MB")
     local_accel_vram_headroom_mb: int = Field(512, ge=0, alias="LOCAL_ACCEL_VRAM_HEADROOM_MB")
+    local_accel_swap_alert_pages_sec: int = Field(0, ge=0, alias="LOCAL_ACCEL_SWAP_ALERT_PAGES_SEC")
     local_accel_max_in_flight: int = Field(1, ge=1, alias="LOCAL_ACCEL_MAX_IN_FLIGHT")
     local_accel_model_memory: dict[str, AcceleratorModelMemory] = Field(
         default_factory=dict, alias="LOCAL_ACCEL_MODEL_MEMORY"

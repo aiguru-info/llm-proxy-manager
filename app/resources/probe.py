@@ -30,6 +30,7 @@ import httpx
 
 from app.config import settings
 from app.providers.local_transport import direct_local_url
+from app.resources import paging
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ _probe_order = count()
 _CACHE: tuple[int, float, HostSnapshot] | None = None
 _cache_generation = 0
 _LOGGED_MISSING: set[str] = set()
+_swap_meter = paging.SwapMeter()
 
 
 @dataclass
@@ -71,6 +73,7 @@ class HostSnapshot:
     ollama_ok: bool = False
     ollama_models: list[OllamaResident] = field(default_factory=list)
     degraded: list[str] = field(default_factory=list)
+    swap_rate_pages_sec: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -455,9 +458,13 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
 
     generation = _cache_generation
     started = time.monotonic()
+    sample_swap = sys.platform == "linux" and settings.local_accel_swap_alert_pages_sec > 0
+    ttl = _cache_ttl_sec()
+    if sample_swap:
+        ttl = min(ttl, paging.MAX_SAMPLE_GAP_SEC / 2)
     if not force and _CACHE is not None:
         _, cached_at, snap = _CACHE
-        if started - cached_at < _cache_ttl_sec():
+        if started - cached_at < ttl:
             return snap
 
     order = next(_probe_order)
@@ -465,6 +472,7 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
     gpus, gpu_deg = await asyncio.to_thread(_probe_gpus)
     ram_total, ram_avail, swap_total, swap_used, ram_deg = await asyncio.to_thread(_probe_ram)
     models, ollama_deg, ollama_ok = await _probe_ollama_ps(_ollama_url())
+    swap_sample = await asyncio.to_thread(paging.read_swap_sample) if sample_swap else None
 
     snap = HostSnapshot(
         enabled=True,
@@ -474,7 +482,6 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
         ram_available_mb=ram_avail,
         swap_total_mb=swap_total,
         swap_used_mb=swap_used,
-        swap_rate_known=False,  # Windows has no sin/sout; never pretend
         ollama_ok=ollama_ok,
         ollama_models=models,
         degraded=gpu_deg + ram_deg + ollama_deg,
@@ -488,6 +495,8 @@ async def collect_snapshot(*, force: bool = False) -> HostSnapshot:
     if _CACHE is not None and order < _CACHE[0]:
         # A newer probe already completed. Do not restore its predecessor's readings.
         return _CACHE[2]
+    snap.swap_rate_pages_sec = _swap_meter.observe(swap_sample)
+    snap.swap_rate_known = snap.swap_rate_pages_sec is not None
     if snap.ollama_ok:
         from app.resources.residency import residency
 
@@ -600,6 +609,7 @@ def snapshot_as_api(snap: HostSnapshot) -> dict[str, Any]:
             "swap_total_mb": snap.swap_total_mb,
             "swap_used_mb": snap.swap_used_mb,
             "swap_rate_known": snap.swap_rate_known,
+            "swap_rate_pages_sec": snap.swap_rate_pages_sec,
         },
         "ollama": {
             "ok": snap.ollama_ok,

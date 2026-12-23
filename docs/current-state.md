@@ -1,3 +1,18 @@
+# Linux swap activity (5.23.23 candidate)
+
+The default `LOCAL_ACCEL_SWAP_ALERT_PAGES_SEC=0` disables the extra
+observation. A positive value sets a threshold in pages per second on
+the gateway host. Choose it for the host running local inference. Check
+the host scope before using a container or a separate backend machine.
+
+With local probes and admission enabled, a measured rate above the limit
+returns `503 host_swapping` with a 60-second retry for new local requests.
+Work already dispatched can finish. The first reading, an unavailable
+source or a Windows host leaves the rate unknown. Existing RAM and VRAM
+checks still apply. An administrator can inspect `host.swap_rate_known`
+and `host.swap_rate_pages_sec` on the private inventory. Set the limit
+back to zero and restart the gateway to disable the check.
+
 # Warm requests during a model change (5.23.22 candidate)
 
 A request requiring a warm model can receive `503 residency_not_warm`

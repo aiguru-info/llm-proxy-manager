@@ -63,6 +63,14 @@ def evaluate(req: AdmissionRequest, snap: HostSnapshot | None = None) -> Decisio
         return refuse("ram_watermark", "Available RAM or the cold model RAM estimate is unknown.")
     if snap.ram_available_mb < ram_need + settings.local_accel_ram_reserve_mb:
         return refuse("ram_watermark", "Insufficient available RAM after the host reserve.")
+    limit = settings.local_accel_swap_alert_pages_sec
+    if (
+        limit > 0
+        and snap.swap_rate_known
+        and snap.swap_rate_pages_sec is not None
+        and snap.swap_rate_pages_sec > limit
+    ):
+        return refuse("host_swapping", "Host paging activity is above the configured limit.")
     if (
         not snap.ollama_ok
         or len(names) > 1
