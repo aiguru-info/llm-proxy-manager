@@ -31,6 +31,7 @@ import random
 import httpx
 
 from app.providers.local_batch import is_local_batch
+from app.utils.internal_messages import post_internal_messages
 
 logger = logging.getLogger(__name__)
 
@@ -151,29 +152,27 @@ async def probe_one_model(db, provider, model_id: str) -> dict:
     called = parseable = correct_args = False
 
     try:
-        async with httpx.AsyncClient(timeout=45.0, verify=False) as client:
-            resp = await client.post(
-                "http://localhost:3000/v1/messages",
-                json={
-                    "model": model_id,
-                    "max_tokens": 300,
-                    "messages": [{"role": "user", "content": _PROBE_USER_MESSAGE}],
-                    "tools": _PROBE_TOOLS,
-                },
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "Content-Type": "application/json",
-                    # Tag so the probe's own activity_log row is filterable.
-                    "X-Internal-Source": "ai_tool_prober",
-                    # Pin routing to this provider so the probe actually
-                    # tests THIS provider, not whichever the router picks.
-                    "LLM-Hint": f"provider-hint={provider.name};require",
-                },
-            )
+        resp = await post_internal_messages(
+            timeout=45.0,
+            json={
+                "model": model_id,
+                "max_tokens": 300,
+                "messages": [{"role": "user", "content": _PROBE_USER_MESSAGE}],
+                "tools": _PROBE_TOOLS,
+            },
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+                # Tag so the probe's own activity_log row is filterable.
+                "X-Internal-Source": "ai_tool_prober",
+                # Pin routing to this provider so the probe actually
+                # tests THIS provider, not whichever the router picks.
+                "LLM-Hint": f"provider-hint={provider.name};require",
+            },
+        )
         if resp.status_code != 200:
-            error_text = f"http {resp.status_code}: {resp.text[:300]}"
-            excerpt = resp.text[:500]
+            error_text = f"http {resp.status_code}"
         else:
             body = resp.json()
             excerpt = json.dumps(body, default=str)[:500]
@@ -181,8 +180,8 @@ async def probe_one_model(db, provider, model_id: str) -> dict:
             # Best-effort tag: if response header indicates emulation,
             # record it. Otherwise default to "native".
             response_format = "emulated" if resp.headers.get("X-Emulation-Level") else "native"
-    except httpx.RequestError as exc:
-        error_text = f"network: {exc!s}"
+    except (httpx.HTTPError, ValueError) as exc:
+        error_text = type(exc).__name__
 
     row = ModelToolProbe(
         provider_id=provider.id,

@@ -53,10 +53,11 @@ def test_worker_uses_recursion_guard_header():
 
 
 def test_worker_calls_localhost_proxy():
-    """Self-call via http://localhost:3000/v1/messages so the call
-    routes through our own logic and lands in activity_log."""
+    """The worker must go through the gateway even when a proxy is configured."""
     src = Path("app/monitoring/ai_provider_supervisor.py").read_text()
-    assert "http://localhost:3000/v1/messages" in src
+    assert "await post_internal_messages(" in src
+    client = Path("app/utils/internal_messages.py").read_text()
+    assert "http://127.0.0.1:3000/v1/messages" in client
 
 
 def test_worker_no_op_when_disabled():

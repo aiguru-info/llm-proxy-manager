@@ -26,6 +26,7 @@ from app.airi.tools import (
     run_tool,
 )
 from app.config import settings
+from app.utils.internal_messages import post_internal_messages
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,6 @@ _PER_TURN_APPLY_CAP = 1
 # AIRI's own LLM call goes to the proxy itself. read=120s is generous for
 # a tool-using turn; connect=5s fails fast on a dead proxy.
 _LLM_TIMEOUT = httpx.Timeout(connect=5.0, read=120.0, write=10.0, pool=5.0)
-_PROXY_MESSAGES_URL = "http://localhost:3000/v1/messages"
 
 _SYSTEM_PROMPT = """You are AIRI (the AI Router Interface), the assistant embedded on \
 the Routing page of llm-proxy2 — an LLM-routing gateway. You are the conversational \
@@ -171,8 +171,8 @@ async def run_airi_turn(messages: list[dict], actor: str | None = None):  # noqa
         try:
             resp = await _call_llm(api_key, model, convo, llm_hint=_airi_llm_hint)
         except Exception as e:
-            logger.warning("airi.llm_call_failed err=%r", e)
-            yield ("error", {"message": f"AIRI could not reach a model: {e}"})
+            logger.warning("airi.llm_call_failed error_type=%s", type(e).__name__)
+            yield ("error", {"message": "AIRI could not reach a model."})
             return
 
         content = resp.get("content") or []
@@ -273,11 +273,10 @@ async def _call_llm(
         # ``llm-hint`` is the same header the /v1/messages handler
         # consumes (aliased as ``llm-hint`` in the FastAPI decl).
         headers["llm-hint"] = llm_hint
-    async with httpx.AsyncClient(timeout=_LLM_TIMEOUT) as client:
-        r = await client.post(
-            _PROXY_MESSAGES_URL,
-            json=body,
-            headers=headers,
-        )
+    r = await post_internal_messages(
+        timeout=_LLM_TIMEOUT,
+        json=body,
+        headers=headers,
+    )
     r.raise_for_status()
     return r.json()

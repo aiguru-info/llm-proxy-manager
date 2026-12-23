@@ -41,7 +41,7 @@ import logging
 import re
 from datetime import UTC, datetime, timedelta
 
-import httpx
+from app.utils.internal_messages import post_internal_messages
 
 logger = logging.getLogger(__name__)
 
@@ -303,34 +303,26 @@ async def classify_with_llm(
         return None
     prompt = build_prompt(stats, samples, api_key_name)
     try:
-        async with httpx.AsyncClient(timeout=30.0, verify=False) as client:
-            # Call our own proxy on localhost so we reuse routing/budget
-            # logic AND the call shows up in our own activity log
-            # (transparent to the operator).
-            resp = await client.post(
-                "http://localhost:3000/v1/messages",
-                json={
-                    "model": model,
-                    "max_tokens": 250,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-                headers={
-                    "x-api-key": api_key,
-                    "anthropic-version": "2023-06-01",
-                    "Content-Type": "application/json",
-                    # v3.7.15 — BUG-017: tag this request so its
-                    # activity-log row gets ``meta.internal_source =
-                    # "ai_rate_limiter"`` and the next review cycle
-                    # filters it out (no recursive amplification).
-                    "X-Internal-Source": "ai_rate_limiter",
-                },
-            )
+        resp = await post_internal_messages(
+            timeout=30.0,
+            json={
+                "model": model,
+                "max_tokens": 250,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+                # v3.7.15 — BUG-017: tag this request so its
+                # activity-log row gets ``meta.internal_source =
+                # "ai_rate_limiter"`` and the next review cycle
+                # filters it out (no recursive amplification).
+                "X-Internal-Source": "ai_rate_limiter",
+            },
+        )
         if resp.status_code != 200:
-            logger.warning(
-                "ai_rate_limiter.llm_http_error status=%d body=%s",
-                resp.status_code,
-                resp.text[:200],
-            )
+            logger.warning("ai_rate_limiter.llm_http_error status=%d", resp.status_code)
             return None
         body = resp.json()
         # Anthropic shape: content[0].text
@@ -340,7 +332,7 @@ async def classify_with_llm(
         text = content[0].get("text", "") if isinstance(content[0], dict) else ""
         return parse_llm_response(text)
     except Exception as exc:
-        logger.warning("ai_rate_limiter.llm_call_failed err=%r", exc)
+        logger.warning("ai_rate_limiter.llm_call_failed error_type=%s", type(exc).__name__)
         return None
 
 

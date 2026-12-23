@@ -23,7 +23,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-import httpx
+from app.utils.internal_messages import post_internal_messages
 
 logger = logging.getLogger(__name__)
 
@@ -189,27 +189,19 @@ async def _call_management_llm(messages: list[dict[str, Any]]) -> dict[str, Any]
         "tools": [_create_api_key_tool_schema()],
     }
 
-    async with httpx.AsyncClient(timeout=120.0, verify=False) as client:
-        resp = await client.post(
-            "http://localhost:3000/v1/messages",
-            json=body,
-            headers={
-                "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
-                "Content-Type": "application/json",
-                "X-Internal-Source": "integration_chat",
-            },
-        )
+    resp = await post_internal_messages(
+        timeout=120.0,
+        json=body,
+        headers={
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+            "X-Internal-Source": "integration_chat",
+        },
+    )
     if resp.status_code != 200:
-        logger.warning(
-            "integration_chat.llm_http_error status=%d body=%s",
-            resp.status_code,
-            resp.text[:300],
-        )
-        raise RuntimeError(
-            f"Management LLM returned {resp.status_code}; integration "
-            f"unavailable. Try again in a minute."
-        )
+        logger.warning("integration_chat.llm_http_error status=%d", resp.status_code)
+        raise RuntimeError(f"Management LLM returned {resp.status_code}. Try again in a minute.")
     return resp.json()
 
 
@@ -385,8 +377,8 @@ async def handle_chat(
     try:
         llm_resp = await _call_management_llm(session["messages"])
     except Exception as exc:
-        logger.warning("integration_chat.llm_failed err=%r", exc)
-        raise HTTPException(503, f"Management LLM unavailable: {exc}")
+        logger.warning("integration_chat.llm_failed error_type=%s", type(exc).__name__)
+        raise HTTPException(503, "Management LLM unavailable.") from None
 
     # Persist assistant turn (whatever blocks the LLM produced)
     assistant_content = llm_resp.get("content") or []
