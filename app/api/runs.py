@@ -466,7 +466,7 @@ async def get_events(
         # the DB replay, then release it BEFORE entering the long-lived
         # broker loop.
         _run_id_captured = run.id
-        _run_status_captured = run.status
+        from app.runs import event_bus
         from app.runs.local_accelerator import is_local_run
 
         _local_loading = is_local_run(run)
@@ -485,13 +485,28 @@ async def get_events(
                 )
 
         async def gen():
-            """Check each frame and release the database before waiting on a client."""
-            from app.runs import event_bus
+            """Register before replay and release even if the client leaves during a page."""
+            async with event_bus.listen(_run_id_captured) as listener:
+                async with aclosing(frames(listener)) as stream:
+                    async for frame in stream:
+                        yield frame
 
+        async def frames(listener):
+            # The Run may have finished since the access check, before we subscribed.
+            # Read status first so the following page includes any committed finish.
+            status = None
             # Fetch a bounded page at a time. A slow reader must not pin a connection.
             last_seen = resume_seq
             while True:
                 async with AsyncSessionLocal() as local_db:
+                    if status is None:
+                        status = await local_db.scalar(
+                            select(Run.status).where(
+                                Run.id == _run_id_captured, Run.api_key_id == key_record.id
+                            )
+                        )
+                        if status is None:
+                            return
                     page = (
                         await local_db.execute(
                             select(RunEvent.seq, RunEvent.kind, RunEvent.payload)
@@ -512,7 +527,7 @@ async def get_events(
                     break
 
             # If the run is already terminal, we're done - no live stream.
-            if _run_status_captured in (
+            if status in (
                 RunStatus.COMPLETED.value,
                 RunStatus.FAILED.value,
                 RunStatus.EXPIRED.value,
@@ -523,6 +538,7 @@ async def get_events(
             # Close the subscription promptly on disconnect or an access change.
             updates = event_bus.stream_events(
                 _run_id_captured,
+                listener=listener,
                 last_event_id=last_seen,
                 keepalive_sec=5.0 if _local_loading else 15.0,
             )

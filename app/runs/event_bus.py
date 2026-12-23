@@ -1,21 +1,9 @@
-"""In-memory event broker for the Run runtime (R4).
+"""Run event delivery within one process.
 
-One ``RunChannel`` per active run. Workers publish events; SSE clients
-subscribe. Each channel keeps a 1000-event ring buffer so clients can
-resume via ``Last-Event-ID`` after a brief disconnect without hitting the
-DB. The DB still receives every event (durability for cluster handoff
-in R5 and for ``GET /events?since_ms=`` after the channel is gone).
-
-Why in-memory: SSE delivery latency target is <100ms; DB-poll loops in R1
-were 1s. Multi-subscriber on a single run (e.g., the hub UI + a daemon
-both watching) gets a fan-out broker for free, and the broker scope is
-exactly per-run so memory cost is bounded by ``runs * 1000``.
-
-Lifecycle:
-  - Channel created lazily on first publish or first subscribe
-  - Channel closed when the worker emits a terminal event (completed,
-    failed, expired, cancelled). Subscribers receive a sentinel and the
-    SSE stream returns. Late subscribers re-fetch from DB.
+Live subscriptions have bounded queues. Direct subscribers can also
+replay the active channel's ring. HTTP clients resume from committed
+events, so a terminal channel can leave the registry when its last
+listener detaches.
 """
 
 from __future__ import annotations
@@ -24,6 +12,7 @@ import asyncio
 import logging
 from collections import deque
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -48,7 +37,7 @@ class _RunChannel:
     default).
     """
 
-    __slots__ = ("run_id", "_ring", "_subscribers", "_closed", "_lock")
+    __slots__ = ("run_id", "_ring", "_subscribers", "_closed")
 
     def __init__(self, run_id: str) -> None:
         self.run_id = run_id
@@ -56,12 +45,10 @@ class _RunChannel:
         self._ring: deque[Event] = deque(maxlen=RING_SIZE)
         self._subscribers: set[asyncio.Queue[Event | None]] = set()
         self._closed = False
-        self._lock = asyncio.Lock()
 
     def publish(self, event: Event) -> None:
         """Append to ring + fan out to live subscribers. Lossy on a slow
-        subscriber (queue full) — that subscriber falls back to ring
-        replay on reconnect via Last-Event-ID."""
+        subscriber (queue full). HTTP clients resume from saved history."""
         if self._closed:
             return
         self._ring.append(event)
@@ -81,6 +68,7 @@ class _RunChannel:
                     q.put_nowait(None)
                 except asyncio.QueueFull:
                     pass
+            drop(self.run_id)
 
     def replay_since(self, last_seq: int) -> list[Event]:
         """Return ring events with ``seq > last_seq``. O(n) but n ≤ 1000."""
@@ -95,6 +83,7 @@ class _RunChannel:
 
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subscribers.discard(q)
+        drop(self.run_id)
 
     def drained(self, q: asyncio.Queue) -> bool:
         """A closed or evicted subscription cannot receive another event."""
@@ -112,12 +101,7 @@ _CHANNELS: dict[str, _RunChannel] = {}
 
 
 def get_or_create(run_id: str) -> _RunChannel:
-    """Return the channel for ``run_id``, creating one if it doesn't exist.
-
-    A closed channel is RETURNED, not replaced — its ring buffer is the
-    canonical replay window for late SSE consumers. ``drop()`` is the
-    only path that removes a channel from the registry.
-    """
+    """Find or start a channel for this Run."""
     ch = _CHANNELS.get(run_id)
     if ch is None:
         ch = _RunChannel(run_id)
@@ -136,13 +120,28 @@ def publish(run_id: str, *, seq: int, kind: str, payload: dict, ts: float) -> No
     get_or_create(run_id).publish(Event(seq=seq, kind=kind, payload=payload, ts=ts))
 
 
+def publish_saved(run_id: str, *, seq: int, kind: str, payload: dict, ts: float) -> None:
+    """Only attached channels need a copy. A later reader uses the database."""
+    if run_id in _CHANNELS:
+        publish(run_id, seq=seq, kind=kind, payload=payload, ts=ts)
+
+
 def drop(run_id: str) -> None:
-    """Remove a closed channel from the registry. Called by maintenance
-    to bound memory; safe to omit (channels with no publishers and no
-    subscribers GC eventually)."""
+    """Release finished Runs and empty channels created only for a reader."""
     ch = _CHANNELS.get(run_id)
-    if ch is not None and ch.closed and not ch._subscribers:
+    if ch is not None and not ch._subscribers and (ch.closed or not ch._ring):
         _CHANNELS.pop(run_id, None)
+
+
+@asynccontextmanager
+async def listen(run_id: str) -> AsyncIterator[tuple[_RunChannel, asyncio.Queue]]:
+    """Start receiving before the caller reads history. Also clean up on early exit."""
+    ch = get_or_create(run_id)
+    q = await ch.subscribe()
+    try:
+        yield ch, q
+    finally:
+        ch.unsubscribe(q)
 
 
 # ── SSE consumer helper ─────────────────────────────────────────────────────
@@ -153,6 +152,7 @@ async def stream_events(
     *,
     last_event_id: int = 0,
     keepalive_sec: float = 15.0,
+    listener: tuple[_RunChannel, asyncio.Queue] | None = None,
 ) -> AsyncIterator[Event]:
     """Yield events for an SSE consumer.
 
@@ -165,14 +165,14 @@ async def stream_events(
     ``: keepalive\\n\\n`` line. Consumer filters those out of the wire
     output as needed.
     """
-    ch = get_or_create(run_id)
-    q = await ch.subscribe()
-    try:
-        # Yielding even one replay entry lets the producer finish the Run.
-        # Register first so that the queued tail survives a slow reader.
-        for ev in ch.replay_since(last_event_id):
-            yield ev
-            last_event_id = ev.seq
+    context = listen(run_id) if listener is None else nullcontext(listener)
+    async with context as (ch, q):
+        # HTTP callers subscribed before reading the database. Their queue
+        # already has the tail. Direct subscribers replay the active ring.
+        if listener is None:
+            for ev in ch.replay_since(last_event_id):
+                yield ev
+                last_event_id = ev.seq
 
         # A full queue can prevent the final sentinel from fitting.
         while not ch.drained(q):
@@ -188,5 +188,3 @@ async def stream_events(
                 continue
             yield ev
             last_event_id = ev.seq
-    finally:
-        ch.unsubscribe(q)

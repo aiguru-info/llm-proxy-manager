@@ -57,15 +57,41 @@ def test_ring_evicts_oldest_when_full():
     assert ch._ring[-1].seq == event_bus.RING_SIZE + 50
 
 
-def test_terminal_event_closes_channel_and_wakes_subscribers():
-    """A terminal kind closes the channel; new subscribers get None
-    sentinel via the queue + the channel is .closed."""
+@pytest.mark.parametrize("kind", ["completed", "failed", "expired", "cancelled"])
+def test_terminal_without_listeners_drops_channel(kind):
     from app.runs import event_bus
 
-    event_bus.publish("run_a", seq=1, kind="run_started", payload={}, ts=1.0)
-    event_bus.publish("run_a", seq=2, kind="completed", payload={"result_text": "ok"}, ts=2.0)
-    ch = event_bus.get("run_a")
-    assert ch.closed is True
+    for index in range(100):
+        rid = str(index)
+        event_bus.publish(rid, seq=1, kind="run_started", payload={}, ts=1)
+        event_bus.publish(rid, seq=2, kind=kind, payload={"result_text": "ok"}, ts=2)
+    assert not event_bus._CHANNELS
+
+
+@pytest.mark.asyncio
+async def test_release_only_after_last_listener_leaves():
+    from app.runs import event_bus
+
+    async with event_bus.listen("active") as (channel, first):
+        async with event_bus.listen("active") as (_, second):
+            event_bus.publish("active", seq=1, kind="completed", payload={}, ts=1)
+            assert channel.closed and event_bus.get("active") is channel
+            assert second.get_nowait().kind == "completed"
+            assert second.get_nowait() is None
+        assert event_bus.get("active") is channel
+        assert first.get_nowait().kind == "completed"
+        assert first.get_nowait() is None
+    assert event_bus.get("active") is None
+
+
+@pytest.mark.asyncio
+async def test_abandoned_replay_releases_empty_channel():
+    from app.runs import event_bus
+
+    with pytest.raises(asyncio.CancelledError):
+        async with event_bus.listen("empty"):
+            raise asyncio.CancelledError
+    assert event_bus.get("empty") is None
 
 
 @pytest.mark.asyncio
@@ -114,15 +140,12 @@ async def test_stream_events_resume_skips_already_seen():
 
     for i in range(10):
         event_bus.publish("run_a", seq=i + 1, kind="x", payload={"i": i}, ts=float(i))
-    event_bus.publish("run_a", seq=11, kind="completed", payload={"result_text": "ok"}, ts=11.0)
-
-    received = []
-    async for ev in event_bus.stream_events("run_a", last_event_id=5, keepalive_sec=0.5):
-        if ev.kind == "__keepalive__":
-            continue
-        received.append(ev.seq)
-        if ev.kind == "completed":
-            break
+    # The first listener still holds the ring while the second resumes.
+    async with event_bus.listen("run_a"):
+        event_bus.publish("run_a", seq=11, kind="completed", payload={}, ts=11)
+        stream = event_bus.stream_events("run_a", last_event_id=5, keepalive_sec=0.5)
+        received = [ev.seq async for ev in stream]
+    assert event_bus.get("run_a") is None
     assert received == [6, 7, 8, 9, 10, 11]
 
 
@@ -231,7 +254,7 @@ async def test_finish_during_replay_preserves_live_tail(kind):
     async with asyncio.timeout(1):
         seen = [(ev.seq, ev.kind) async for ev in stream]
     assert seen == [(3, "progress"), (4, "progress"), (5, kind)]
-    assert not event_bus.get("example")._subscribers
+    assert event_bus.get("example") is None
 
 
 @pytest.mark.asyncio
@@ -251,9 +274,8 @@ async def test_full_listener_exits_and_can_resume(monkeypatch, overflow):
     async with asyncio.timeout(1):
         seen = [ev.seq async for ev in stream]
     assert seen == [2, 3, 4, 5]
-    assert not event_bus.get("example")._subscribers
-    resumed = event_bus.stream_events("example", last_event_id=seen[-1])
-    assert [ev.seq async for ev in resumed] == ([6] if overflow else [])
+    # Reconnect through the authenticated history endpoint after this point.
+    assert event_bus.get("example") is None
 
 
 @pytest.mark.asyncio
