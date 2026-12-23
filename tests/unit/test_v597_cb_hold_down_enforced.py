@@ -26,12 +26,16 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _isolate_cb() -> Iterator[None]:
+def _isolate_cb(monkeypatch) -> Iterator[list[str]]:
     from app.routing import circuit_breaker as cb
 
     cb._local_states.clear()
     cb._provider_overrides.clear()
-    yield
+    # asyncio.run closes its loop immediately. Observe scheduling here
+    # without starting a database worker that can outlive the test.
+    scheduled: list[str] = []
+    monkeypatch.setattr(cb, "_schedule_auto_probe", scheduled.append)
+    yield scheduled
     cb._local_states.clear()
     cb._provider_overrides.clear()
 
@@ -53,7 +57,7 @@ def test_get_state_blocks_half_open_when_hold_down_pending() -> None:
     assert state == cb.CBState.OPEN, "CB transitioned to half-open while hold_down still pending"
 
 
-def test_get_state_transitions_when_both_thresholds_passed() -> None:
+def test_get_state_transitions_when_both_thresholds_passed(_isolate_cb) -> None:
     import time
 
     from app.routing import circuit_breaker as cb
@@ -66,9 +70,10 @@ def test_get_state_transitions_when_both_thresholds_passed() -> None:
 
     state = asyncio.run(cb.get_state("p1"))
     assert state == cb.CBState.HALF_OPEN
+    assert _isolate_cb == ["p1"]
 
 
-def test_get_state_respects_short_hold_down_for_transient() -> None:
+def test_get_state_respects_short_hold_down_for_transient(_isolate_cb) -> None:
     """A transient (single-cycle) failure has hold_down_until ≈
     opened_at + base. The timeout (60s) and hold_down should still
     cooperate — whichever is later wins."""
@@ -84,6 +89,7 @@ def test_get_state_respects_short_hold_down_for_transient() -> None:
 
     state = asyncio.run(cb.get_state("p1"))
     assert state == cb.CBState.HALF_OPEN
+    assert _isolate_cb == ["p1"]
 
 
 def test_billing_error_hold_down_now_enforced() -> None:

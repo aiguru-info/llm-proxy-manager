@@ -81,6 +81,11 @@ async def health_diagnostics(response: Response, _: AdminUser = Depends(require_
     diagnostics = {
         **await health(),
         "circuitBreakers": get_all_states(),
+        "breakerDefaults": {
+            "failureThreshold": settings.circuit_breaker_threshold,
+            "holdDownSec": settings.hold_down_sec,
+            "openTimeoutSec": settings.circuit_breaker_timeout_sec,
+        },
         "dbPool": _db_pool_snapshot(),
         "nodeId": settings.cluster_node_id,
         "workers": await _workers_snapshot(),

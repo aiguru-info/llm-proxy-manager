@@ -61,7 +61,7 @@ def classify_provider(
         return None
 
     hold_remaining = float((cb or {}).get("hold_down_remaining") or 0.0)
-    retry_in = hold_remaining
+    retry_in = max(hold_remaining, float((cb or {}).get("retry_in_sec") or 0.0))
     row: dict = {
         "provider_id": provider_id,
         "breaker_state": state,
@@ -88,7 +88,7 @@ def classify_provider(
             reason = REASON_AUTH
     elif backoff_remaining > 0:
         reason = REASON_RATE_LIMIT
-        retry_in = max(backoff_remaining, hold_remaining)
+        retry_in = max(backoff_remaining, retry_in)
     else:
         reason = REASON_UNREACHABLE
 

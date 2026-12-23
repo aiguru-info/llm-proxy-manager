@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Spinner } from '@/components/ui/Spinner'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/ui/Modal'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
-import { CircuitBreakerBadge } from '@/components/providers/CircuitBreakerBadge'
+import { BreakerDelay, CircuitBreakerBadge } from '@/components/providers/CircuitBreakerBadge'
 import { useToast } from '@/components/ui/Toast'
 import type { Provider } from '@/types'
 import { AttentionPanel } from '@/components/providers/AttentionPanel'
@@ -21,6 +21,13 @@ import { ordinal } from '@/utils/ordinal'
 import { ProviderForm, type ProviderFormState, emptyProviderForm, providerToForm, providerToDuplicateForm, OAUTH_PROVIDER_TYPES } from '@/components/providers/ProviderForm'
 import { clsx } from 'clsx'
 
+
+function breakerSetting(override: number | null, fallback?: number, unit = '') {
+  // Zero inherits the gateway value in the routing layer.
+  if (override) return String(override) + unit
+  if (fallback == null) return 'Global setting'
+  return String(fallback) + unit + ' (global)'
+}
 
 export function ProvidersPage() {
   const qc = useQueryClient()
@@ -39,6 +46,7 @@ export function ProvidersPage() {
 
   const { data: providers, isLoading } = useQuery({ queryKey: ['providers'], queryFn: providersApi.list, refetchInterval: 30_000 })
   const { data: health } = useGatewayHealth()
+  const defaults = health?.breakerDefaults
   // v3.0.6: per-provider metrics (24h window) shown inline on each card.
   // Lookup by provider_id; fall back to zeros when no data yet.
   const { data: metrics } = useQuery({
@@ -718,7 +726,9 @@ export function ProvidersPage() {
                         </Badge>
                       </span>
                     ) : (
-                      <CircuitBreakerBadge state={(cb?.state as 'closed' | 'open' | 'half-open') ?? 'closed'} />
+                      health?.circuitBreakers
+                        ? <CircuitBreakerBadge state={cb?.state ?? 'closed'} />
+                        : <Badge variant="muted">Status unavailable</Badge>
                     )}
                     {open ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
                   </div>
@@ -770,12 +780,15 @@ export function ProvidersPage() {
                       <div>
                         <p className="text-xs text-gray-400 mb-1">Hold-down</p>
                         <p className="text-gray-700 dark:text-gray-300">
-                          {cb?.hold_down_remaining ? <span className="text-amber-500">{Math.ceil(cb.hold_down_remaining)}s remaining</span> : p.hold_down_sec ? `${p.hold_down_sec}s` : `${120}s (global)`}
+                          {breakerSetting(p.hold_down_sec, defaults?.holdDownSec, 's')}
                         </p>
+                        <BreakerDelay breaker={cb} />
                       </div>
                       <div>
-                        <p className="text-xs text-gray-400 mb-1">Fail threshold</p>
-                        <p className="text-gray-700 dark:text-gray-300">{p.failure_threshold ?? '3 (global)'}</p>
+                        <p className="text-xs text-gray-400 mb-1">Failure threshold</p>
+                        <p className="text-gray-700 dark:text-gray-300">
+                          {breakerSetting(p.failure_threshold, defaults?.failureThreshold)}
+                        </p>
                       </div>
                     </div>
                     {!test?.success && test?.error && <p className="text-xs text-red-400 bg-red-900/10 rounded p-2">{test.error}</p>}
@@ -844,6 +857,7 @@ export function ProvidersPage() {
             </div>
           )}
           <ProviderForm
+            defaults={defaults}
             form={form}
             onChange={setForm}
             editing={!!editing}

@@ -1738,3 +1738,50 @@ class TestKeyboardAccessibility:
         )
         page.keyboard.press("Enter")
         page.wait_for_url(f"{BASE_URL}/providers", timeout=8_000)
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Breaker diagnostics checks require a disposable gateway",
+)
+class TestBreakerReadout:
+    def test_gateway_defaults_and_active_wait(self, page: Page, mock_server):
+        login(page)
+        snapshot = {
+            "breakerDefaults": {"failureThreshold": 1, "holdDownSec": 4, "openTimeoutSec": 95},
+            "circuitBreakers": {
+                mock_server["id"]: {
+                    "state": "open",
+                    "failures": 1,
+                    "hold_down_remaining": 0,
+                    "retry_in_sec": 90.1,
+                }
+            },
+        }
+        page.route("**/cluster/health", lambda route: route.fulfill(json=snapshot))
+        page.goto(f"{BASE_URL}/providers")
+        page.locator("div.cursor-pointer").first.click()
+        expect(page.get_by_text("1 (global)", exact=True)).to_be_visible()
+        expect(page.get_by_text("4s (global)", exact=True)).to_be_visible()
+        expect(page.get_by_text("Retry delay at last check 91s", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Add Provider").click()
+        expect(page.get_by_placeholder("1 (global)", exact=True)).to_be_visible()
+        expect(page.get_by_placeholder("4 (global)", exact=True)).to_be_visible()
+        expect(page.get_by_text("Minimum time before a retry", exact=False)).to_contain_text("95s")
+
+    def test_older_gateway_without_defaults(self, page: Page):
+        login(page)
+        page.route("**/cluster/health", lambda route: route.fulfill(json={"circuitBreakers": {}}))
+        page.goto(f"{BASE_URL}/providers")
+        page.locator("div.cursor-pointer").first.click()
+        expect(page.get_by_text("Global setting", exact=True)).to_have_count(2)
+        expect(page.get_by_text("120s (global)", exact=True)).to_have_count(0)
+        expect(page.get_by_text("3 (global)", exact=True)).to_have_count(0)
+
+    def test_rejected_diagnostics_show_no_cached_status(self, page: Page):
+        login(page)
+        page.route("**/cluster/health", lambda route: route.fulfill(status=503, json={}))
+        page.goto(f"{BASE_URL}/providers")
+        expect(page.get_by_text("Status unavailable", exact=True).first).to_be_visible()
+        page.locator("div.cursor-pointer").first.click()
+        expect(page.get_by_text("Global setting", exact=True)).to_have_count(2)
