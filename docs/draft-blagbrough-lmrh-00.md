@@ -399,7 +399,14 @@ subsequent requests.
 
 The handshake is idempotent for the same `(requested_name, owner_app,
 owner_key_id)` triple — repeated registration returns the existing record
-unchanged.
+unchanged. This includes a suffixed response even if a lower suffix has
+since become available. A server with a bounded name length leaves room
+for the suffix when choosing a new name. If all alternatives are in use,
+it can return HTTP 409 so the caller can choose a different name.
+
+After an administrator retires a registration, a new registration can
+reuse its name. A delayed copy of the earlier registration does not
+restore the retired record.
 
 The intermediary MUST replicate registered dimensions across cluster nodes
 so all peers converge on a single canonical name space.

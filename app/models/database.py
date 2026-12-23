@@ -363,6 +363,7 @@ async def init_db():
             # cluster-sync's "insert if missing" merge doesn't resurrect a
             # deleted entry from a peer that still has it.
             "ALTER TABLE lmrh_dims ADD COLUMN deleted_at REAL",
+            "ALTER TABLE lmrh_dims ADD COLUMN renewed_after REAL",
             "ALTER TABLE lmrh_proposals ADD COLUMN deleted_at REAL",
             # v3.0.45 — provider ownership scoping. owned_by_key_id is FK
             # to api_keys.id; when set, only that key can route to this

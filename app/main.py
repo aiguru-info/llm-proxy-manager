@@ -89,6 +89,7 @@ from app.auth.rate_limit_state import KeyConcurrencyScope
 from app.cluster.manager import get_cluster_status as get_cluster_status
 from app.cluster.manager import start_cluster
 from app.config import settings
+from app.models import db_lmrh
 from app.models.database import AsyncSessionLocal, init_db
 from app.models.db import Provider
 from app.monitoring.notifications import alert_all_providers_down as alert_all_providers_down
@@ -926,19 +927,17 @@ _REGISTRY_CACHE: dict = {"ts": 0.0, "names": frozenset()}
 _REGISTRY_CACHE_TTL_SEC = 60.0
 
 
-def invalidate_registry_cache() -> None:
-    """v3.0.29: callable from app/api/lmrh.py register/delete handlers so a
-    just-registered dim doesn't trigger an unknown-dim warning for the
-    next 60s while the TTL cache catches up. Cheap — just resets the ts."""
-    _REGISTRY_CACHE["ts"] = 0.0
-
-
 async def _registry_names_cached() -> frozenset[str]:
     import asyncio as _aio
     import time as _t
 
     now = _t.time()
-    if now - _REGISTRY_CACHE["ts"] < _REGISTRY_CACHE_TTL_SEC and _REGISTRY_CACHE["names"]:
+    revision = db_lmrh.dimension_revision
+    if (
+        _REGISTRY_CACHE.get("revision") == revision
+        and now - _REGISTRY_CACHE["ts"] < _REGISTRY_CACHE_TTL_SEC
+        and _REGISTRY_CACHE["names"]
+    ):
         return _REGISTRY_CACHE["names"]
     try:
         from app.api.lmrh import known_dim_names
@@ -954,6 +953,8 @@ async def _registry_names_cached() -> frozenset[str]:
 
         names = await _aio.wait_for(_fetch(), timeout=3.0)
         _REGISTRY_CACHE["names"] = frozenset(names)
+        # A write during the read invalidates this snapshot on the next call.
+        _REGISTRY_CACHE["revision"] = revision
         _REGISTRY_CACHE["ts"] = now
     except Exception:
         # Don't break request handling on registry-cache failure or timeout

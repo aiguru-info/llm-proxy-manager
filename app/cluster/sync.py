@@ -323,67 +323,15 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     # v5.0.5 — commit runs before lmrh.
     await _section_commit("runs")
 
-    # v3.0.25: replicate the LMRH dim registry + proposals queue.
-    # Dims are immutable once registered (the canonical name space is the
-    # whole point), so the merge is "insert if missing by name" with a
-    # tie-break on registered_at for the corner case where two nodes raced
-    # the same name through their suffix-resolver. Proposals are mutable
-    # (status changes during operator review) and merge LWW on proposed_at
-    # plus operator-touched columns.
-    from app.models.db import LmrhDim, LmrhProposal
+    from app.models import db_lmrh
+    from app.models.db import LmrhProposal
 
-    for d_data in payload.get("lmrh_dims", []):
-        name = d_data.get("name")
-        if not name:
-            continue
-        # v3.0.29: peer's tombstone — propagate the soft delete.
-        peer_deleted = d_data.get("deleted_at")
-        peer_deleted_f = float(peer_deleted) if peer_deleted is not None else None
-        result = await db.execute(select(LmrhDim).where(LmrhDim.name == name))
-        existing = result.scalar_one_or_none()
-        if existing is None:
-            # Don't materialize a peer's tombstone — just skip.
-            if peer_deleted_f is not None:
-                continue
-            db.add(
-                LmrhDim(
-                    name=name,
-                    owner_app=d_data.get("owner_app"),
-                    owner_key_id=d_data.get("owner_key_id"),
-                    semantics=d_data.get("semantics"),
-                    value_type=d_data.get("value_type"),
-                    kind=d_data.get("kind", "advisory"),
-                    examples=d_data.get("examples") or [],
-                    requested_name=d_data.get("requested_name"),
-                    registered_at=float(d_data.get("registered_at") or time.time()),
-                    registered_by_node=d_data.get("registered_by_node"),
-                )
-            )
-        else:
-            # Tombstone propagation: peer reports a delete and ours is newer
-            # OR we don't have one → adopt it.
-            if peer_deleted_f is not None and (
-                existing.deleted_at is None or peer_deleted_f >= existing.deleted_at
-            ):
-                existing.deleted_at = peer_deleted_f
-                continue
-            # Local tombstone newer than (or peer has none) → keep local delete
-            if existing.deleted_at is not None and peer_deleted_f is None:
-                continue
-            # Earlier registered_at wins — preserves the originating node's
-            # claim if a peer somehow allocated the same name independently.
-            peer_ts = float(d_data.get("registered_at") or 0)
-            local_ts = float(existing.registered_at or 0)
-            if peer_ts and local_ts and peer_ts < local_ts:
-                existing.owner_app = d_data.get("owner_app")
-                existing.owner_key_id = d_data.get("owner_key_id")
-                existing.semantics = d_data.get("semantics")
-                existing.value_type = d_data.get("value_type")
-                existing.kind = d_data.get("kind", existing.kind)
-                existing.examples = d_data.get("examples") or []
-                existing.requested_name = d_data.get("requested_name")
-                existing.registered_at = peer_ts
-                existing.registered_by_node = d_data.get("registered_by_node")
+    dimensions = payload.get("lmrh_dims")
+    if dimensions:
+        async with db_lmrh.dimension_lock:
+            changed = await _apply_dimensions(db, dimensions)
+            if await _section_commit("lmrh_dims") and changed:
+                db_lmrh.dimensions_changed()
 
     for pr_data in payload.get("lmrh_proposals", []):
         proposed_name = pr_data.get("proposed_name")
@@ -714,6 +662,7 @@ from app.cluster.sync_handlers import (  # noqa: E402,F401
     # v5.0.0 — compliance audit trail
     _apply_compliance_events,
     _apply_compliance_policy_changes,
+    _apply_dimensions,
     _apply_external_usage_snapshots,
     _apply_provider_ai_reviews,
     _apply_provider_node_auth_states,

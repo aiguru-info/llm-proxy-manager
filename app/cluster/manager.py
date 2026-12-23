@@ -555,8 +555,7 @@ async def _build_sync_payload(db) -> dict:
         for s in settings_result.scalars().all()
     ]
     # v3.0.25: replicate the LMRH dim registry + proposals queue so all
-    # nodes see the same canonical name space. Last-write-wins by
-    # registered_at / proposed_at.
+    # nodes see the same canonical name space, including renewals.
     from app.models.db import LmrhDim, LmrhProposal
 
     dims_result = await db.execute(select(LmrhDim))
@@ -572,6 +571,7 @@ async def _build_sync_payload(db) -> dict:
             "requested_name": d.requested_name,
             "registered_at": d.registered_at,
             "registered_by_node": d.registered_by_node,
+            "renewed_after": d.renewed_after,
             # v3.0.29: tombstone replication so soft-deletes propagate.
             "deleted_at": d.deleted_at,
         }

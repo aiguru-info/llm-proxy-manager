@@ -44,9 +44,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.admin import AdminUser, require_admin
 from app.auth.keys import resolve_api_key_dep
-from app.config import settings
 from app.models.database import get_db
 from app.models.db import LmrhDim, LmrhProposal
+from app.routing.lmrh import registration
 from app.routing.lmrh.types import BUILTIN_DIMENSIONS
 
 logger = logging.getLogger(__name__)
@@ -126,16 +126,9 @@ async def register_dim(
 ):
     """Register a new LMRH dim with collision-resolution.
 
-    If the requested name is free → registered as-is, returns canonical=name.
-    If taken (built-in OR already-registered) → returns the lowest-numbered
-    suffix variant that's free (foo → foo-2 → foo-3 ...) and registers THAT.
-    The caller is expected to use the returned ``canonical_name`` going
-    forward.
-
-    The protocol is intentionally optimistic: callers can call this once
-    on first use of a new dim, cache the canonical_name locally, and not
-    call again. Re-registering an already-owned name (same owner_app +
-    same key) is idempotent — returns the existing entry.
+    Built-ins are reserved. A retry returns this application's original
+    canonical name. A new registration gets the first free name in the
+    bounded sequence, starting with the requested spelling.
     """
     requested = _norm(body.name)
     if not _NAME_RE.match(requested):
@@ -156,68 +149,27 @@ async def register_dim(
             note="This dim is built into the proxy and is already canonical.",
         )
 
-    # Idempotent re-register: same name, same owner+key → return existing entry.
-    # Tombstoned rows do NOT block re-registration (the operator deleted it
-    # so the name is free again — re-registering revives the row by clearing
-    # the tombstone in place to preserve registered_at + replication identity).
-    existing = (
-        await db.execute(
-            select(LmrhDim).where(LmrhDim.name == requested, LmrhDim.deleted_at.is_(None))
-        )
-    ).scalar_one_or_none()
-    if existing is not None:
-        same_owner = (body.owner_app or "") == (existing.owner_app or "") and (key_record.id) == (
-            existing.owner_key_id or ""
-        )
-        if same_owner:
-            return RegisterResponse(
-                accepted=True,
-                canonical_name=requested,
-                requested_name=requested,
-                suffix_applied=False,
-                note="Already registered to you (idempotent).",
-            )
-        # Collision — find next free suffixed name (foo-2, foo-3, ...)
-        canonical = await _find_free_suffix(db, requested)
-        suffix_applied = True
-        note = (
-            f"Name {requested!r} is owned by another app — assigned "
-            f"{canonical!r}. Use that going forward."
-        )
-    else:
-        canonical = requested
-        suffix_applied = False
-        note = None
-
-    dim = LmrhDim(
-        name=canonical,
-        owner_app=body.owner_app,
-        owner_key_id=key_record.id,
-        semantics=body.semantics,
-        value_type=body.value_type,
-        kind=body.kind if body.kind in ("hard", "soft", "advisory") else "advisory",
-        examples=body.examples or [],
-        requested_name=requested,
-        registered_at=time.time(),
-        registered_by_node=settings.cluster_node_id,
-    )
-    db.add(dim)
-    await db.commit()
-    # v3.0.29: bust the warning-middleware's registry cache so the just-
-    # registered dim is recognized on the next request, not 60s from now.
     try:
-        from app.main import invalidate_registry_cache
-
-        invalidate_registry_cache()
-    except Exception:
-        pass
-    logger.warning(
-        "lmrh.dim_registered name=%r requested=%r owner_app=%r owner_key=%s",
-        canonical,
-        requested,
-        body.owner_app,
-        key_record.id,
-    )
+        canonical, created = await registration.register(
+            db,
+            requested,
+            owner_key_id=key_record.id,
+            owner_app=body.owner_app,
+            semantics=body.semantics,
+            value_type=body.value_type,
+            kind=body.kind,
+            examples=body.examples,
+        )
+    except registration.RegistryFull as exc:
+        raise HTTPException(409, "No free suffix. Pick a different base name.") from exc
+    suffix_applied = canonical != requested
+    note = None
+    if not created:
+        note = "Already registered to you (idempotent)."
+    elif suffix_applied:
+        note = f"Name taken. Use {canonical!r} going forward."
+    if created:
+        logger.warning("lmrh.dim_registered suffix_applied=%s", suffix_applied)
     return RegisterResponse(
         accepted=True,
         canonical_name=canonical,
@@ -371,20 +323,11 @@ async def delete_dim(
     nm = _norm(name)
     # A custom registration can predate promotion of its name to a built-in.
     # An administrator can retire that old row without removing the built-in.
-    d = await db.get(LmrhDim, nm)
-    if d is None or d.deleted_at is not None:
+    if not await registration.retire(db, nm):
         if nm in BUILTIN_DIMENSIONS:
             raise HTTPException(400, f"Cannot delete built-in dim {nm!r}.")
         raise HTTPException(404, f"Dim {nm!r} not registered.")
-    d.deleted_at = time.time()
-    await db.commit()
-    try:
-        from app.main import invalidate_registry_cache
-
-        invalidate_registry_cache()
-    except Exception:
-        pass
-    logger.warning("lmrh.dim_deleted name=%r", nm)
+    logger.warning("lmrh.dim_deleted")
     return {"deleted": nm}
 
 
@@ -408,28 +351,6 @@ async def delete_proposal(
 
 
 # ── Internal helpers ────────────────────────────────────────────────────────
-
-
-async def _find_free_suffix(db: AsyncSession, base: str) -> str:
-    """Find the lowest-numbered suffix (-2, -3, ...) that is free across
-    BOTH built-ins AND the registered set. Caps at -99 to bound search.
-    """
-    builtins = _builtin_dim_names()
-    for n in range(2, 100):
-        candidate = f"{base}-{n}"
-        if candidate in builtins:
-            continue
-        existing = (
-            await db.execute(
-                select(LmrhDim.name).where(LmrhDim.name == candidate, LmrhDim.deleted_at.is_(None))
-            )
-        ).first()
-        if existing is None:
-            return candidate
-    raise HTTPException(
-        409,
-        f"Couldn't find a free suffix for {base!r} after 100 attempts. Pick a different base name.",
-    )
 
 
 async def known_dim_names(db: AsyncSession) -> set[str]:
