@@ -102,12 +102,19 @@ def _log_missing_once(key: str, msg: str) -> None:
 
 
 def _bytes_to_mb(n: int | float | None) -> int | None:
-    if n is None:
+    if type(n) not in (int, float) or not 0 <= n < 2**64:
         return None
     return int(n) // (1024 * 1024)
 
 
 # ── VRAM ─────────────────────────────────────────────────────────────────────
+
+
+def _valid_vram(total: int | None, used: int | None, free: int | None) -> bool:
+    if total is None or used is None or free is None:
+        return False
+    # Drivers can reserve memory outside the reported used and free pools.
+    return 0 < total < 2**44 and used >= 0 and free >= 0 and used + free <= total
 
 
 def _probe_nvml() -> list[GpuSnapshot]:
@@ -134,6 +141,8 @@ def _probe_nvml() -> list[GpuSnapshot]:
             total = _bytes_to_mb(mem.total)
             used = _bytes_to_mb(mem.used)
             free = _bytes_to_mb(mem.free)
+            if not _valid_vram(total, used, free):
+                return []
             out.append(
                 GpuSnapshot(
                     accelerator_id=f"local-gpu-{i}",
@@ -191,12 +200,15 @@ def _probe_nvidia_smi() -> list[GpuSnapshot]:
     out: list[GpuSnapshot] = []
     for i, line in enumerate(proc.stdout.strip().splitlines()):
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) < 4:
-            continue
+        # Skipping a bad row could make a multi-GPU host appear exclusive.
+        if len(parts) != 4 or not parts[0]:
+            return []
         try:
-            total, used, free = int(float(parts[1])), int(float(parts[2])), int(float(parts[3]))
+            total, used, free = map(int, parts[1:])
         except ValueError:
-            continue
+            return []
+        if not _valid_vram(total, used, free):
+            return []
         out.append(
             GpuSnapshot(
                 accelerator_id=f"local-gpu-{i}",
@@ -232,7 +244,7 @@ def _probe_amd_card(card: int) -> GpuSnapshot | None:
         used = int((device / "mem_info_vram_used").read_text(encoding="ascii"))
     except (OSError, ValueError):
         return None
-    if total <= 0 or not 0 <= used <= total:
+    if not 0 < total < 2**64 or not 0 <= used <= total:
         return None
     return GpuSnapshot(
         accelerator_id="local-gpu-0",

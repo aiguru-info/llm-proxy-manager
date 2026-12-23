@@ -390,6 +390,8 @@ app/
 │   │                          Resource admission, not MCP capability back-pressure.
 │   │                          Unobserved profiles cannot satisfy required local/warm hints.
 │   ├── probe.py             NVML / nvidia-smi / RAM / Ollama GET /api/ps snapshot
+│   ├── routing.py           specific GPU hints require a complete snapshot and a model
+│   │                          allocation within the observed device capacity
 │   ├── residency.py         exclusive observed operator transitions; invalidates probe cache
 │   ├── admission.py         holds each active local model reservation through response completion
 │   └── hysteresis.py        dwell after completed inference, cooldown, swap budget and affinity

@@ -1,3 +1,10 @@
+# Accelerator inventory validation (5.23.2 candidate)
+
+An unreadable GPU row makes the inventory unreliable. The gateway discards
+the entire reading so a partial list cannot look like a single device.
+A model reporting more video memory than the observed card has can still
+match generic local routing. It cannot satisfy a required device hint.
+
 # SQLite write diagnostics (5.23.1 candidate)
 
 Set `SQLITE_WRITE_TIMINGS_ENABLED=true` in restricted deployment configuration

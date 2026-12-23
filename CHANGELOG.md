@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.2 (unreleased)
+
+- Incomplete GPU inventories and impossible memory readings can no longer
+  qualify a model for a specific GPU. A malformed device row invalidates
+  the inventory for that probe.
+
 ### v5.23.1 (unreleased)
 
 - Administrators can opt in to aggregate SQLite write timings to investigate

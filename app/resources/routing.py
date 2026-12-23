@@ -34,7 +34,7 @@ def observed_accelerator(snapshot: HostSnapshot, model: str) -> str:
         gpu.source not in {"nvml", "nvidia-smi", "amdgpu"}
         or (gpu.vram_total_mb or 0) <= 0
         or model_tag(row.name) != model_tag(model)
-        or (row.size_vram_mb or 0) <= 0
+        or not 0 < (row.size_vram_mb or 0) <= gpu.vram_total_mb
     ):
         return "local"
     return gpu.accelerator_id
