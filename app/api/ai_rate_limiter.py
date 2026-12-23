@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import ApiKey, ApiKeyAiReview
+from app.monitoring.ai_rate_limiter import _apply_suggestion, _commit_review, _revert_review_block
 
 router = APIRouter(prefix="/api/keys", tags=["ai-rate-limiter"])
 
@@ -93,7 +94,8 @@ async def apply_review(
 ):
     """Force-apply the suggestion now (typical path when
     ``ai_rate_limiter_auto_apply=False``). Lowers rate_limit_rpm to the
-    configured floor, or sets enabled=False for 'block' verdicts.
+    configured floor, disables a key or applies the suggested IP block.
+    A current block cannot be claimed by an unrelated review.
 
     Idempotent: re-applying an already-applied review is a no-op.
     """
@@ -112,10 +114,9 @@ async def apply_review(
     from app.config import settings
 
     floor = int(getattr(settings, "ai_rate_limiter_throttle_floor_rpm", 5))
-    from app.monitoring.ai_rate_limiter import _apply_suggestion
-
-    await _apply_suggestion(db, api_key, review, floor)
-    await db.commit()
+    if not await _apply_suggestion(db, api_key, review, floor, manual=True):
+        raise HTTPException(409, "Action unavailable. Check the current block list.")
+    await _commit_review(db, block_changed=review.applied_action == "block_ip")
     return {"ok": True, "review": _serialize_review(review)}
 
 
@@ -128,7 +129,8 @@ async def revert_review(
 ):
     """Undo an applied review. Restores the api_key's prior
     ``rate_limit_rpm`` (for throttle-rpm) or re-enables the key
-    (for disable). Records ``reverted_at`` on the review row."""
+    (for disable). A block must still belong to this review to be undone.
+    Records ``reverted_at`` on the review row."""
     review = await _load_review(db, api_key_id, review_id)
     if not review.applied_at:
         raise HTTPException(400, "review has not been applied — nothing to revert")
@@ -143,23 +145,10 @@ async def revert_review(
     elif review.applied_action == "disable":
         api_key.enabled = True
     elif review.applied_action == "block_ip":
-        # v3.7.12 — remove the IP from the block list. Idempotent
-        # (DELETE WHERE ... is a no-op if the row was already removed
-        # via the admin endpoint).
-        from sqlalchemy import delete as _delete
-
-        from app.models.db import BlockedIp
-
-        if review.suggested_block_ip:
-            await db.execute(_delete(BlockedIp).where(BlockedIp.ip == review.suggested_block_ip))
-            try:
-                from app.middleware.ip_block import _clear_cache_for_tests
-
-                _clear_cache_for_tests()
-            except Exception:
-                pass
+        if not await _revert_review_block(db, review):
+            raise HTTPException(409, "Review does not own this block. Check the block list.")
     review.reverted_at = datetime.now(UTC)
-    await db.commit()
+    await _commit_review(db, block_changed=review.applied_action == "block_ip")
     return {"ok": True, "review": _serialize_review(review)}
 
 

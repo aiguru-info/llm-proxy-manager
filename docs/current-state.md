@@ -1,3 +1,14 @@
+# IP block reviews (5.23.37 candidate)
+
+An administrator can approve a new review after this gateway has received
+the removal. Automatic reviews leave a removed address alone. A conflicting
+apply or undo returns HTTP 409. Check the current block list before acting.
+
+Startup adds a nullable column. Keep automatic reviews off during upgrades
+and rollback. Older gateways do not enforce review ownership. Verify the
+block list on each gateway and manage older blocks directly. This change
+does not enable the optional review worker.
+
 # API key setup (5.23.36 candidate)
 
 Blank and development-default settings block new API keys with HTTP 503.

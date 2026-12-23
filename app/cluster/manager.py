@@ -675,6 +675,7 @@ async def _build_sync_payload(db) -> dict:
         ProviderAiReview,
         ProviderNodeAuthState,
     )
+    from app.utils.block_reviews import current_context
 
     # Include tombstoned rows so peers learn about deletions.
     blocked_rs = await db.execute(select(BlockedIp))
@@ -683,6 +684,7 @@ async def _build_sync_payload(db) -> dict:
             "ip": b.ip,
             "reason": b.reason,
             "added_by": b.added_by,
+            "review_context": current_context(b),
             "added_at": b.added_at.isoformat() if b.added_at else None,
             "deleted_at": b.deleted_at.isoformat() if b.deleted_at else None,
         }

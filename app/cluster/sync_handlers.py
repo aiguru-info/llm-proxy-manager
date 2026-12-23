@@ -53,9 +53,31 @@ def _peer_timestamp(value):
 
 
 async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
-    """Compare the latest action on each side. Removal wins an exact tie."""
+    """Preserve manual decisions, including removals unseen by a late review."""
     from app.models.db import BlockedIp
+    from app.models.db_activity import reserve_block_writer
+    from app.utils.block_reviews import block_order, current_context
 
+    async def current(ip):
+        query = (
+            select(BlockedIp)
+            .where(BlockedIp.ip == ip)
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+        return (await db.execute(query)).scalar_one_or_none()
+
+    def wins(incoming, existing):
+        if existing is None:
+            return True
+        return incoming > block_order(
+            _peer_timestamp(existing.added_at) or datetime.min,
+            _peer_timestamp(existing.deleted_at),
+            existing.added_by,
+            current_context(existing),
+        )
+
+    reserved = False
     changed = False
     for row in rows:
         ip = (row.get("ip") or "").strip()
@@ -64,21 +86,28 @@ async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
         # A malformed removal must not turn into a request to reinstate a block.
         if not ip or added is None or (row.get("deleted_at") is not None and removed is None):
             continue
-        result = await db.execute(select(BlockedIp).where(BlockedIp.ip == ip).limit(1))
-        existing = result.scalar_one_or_none()
+        context = row.get("review_context")
+        try:
+            incoming = block_order(added, removed, row.get("added_by"), context)
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            continue
+        existing = await current(ip)
+        if not wins(incoming, existing):
+            continue
+        if not reserved:
+            # Replays stay read-only. For a real change, recheck once under
+            # the writer lock in case an administrator edited during lookup.
+            await reserve_block_writer(db)
+            reserved = True
+            existing = await current(ip)
+            if not wins(incoming, existing):
+                continue
         if existing is None:
             existing = BlockedIp(ip=ip)
             db.add(existing)
             # A new tombstone does not affect the cached set of live blocks.
             changed |= removed is None
         else:
-            local = _peer_timestamp(existing.deleted_at) or _peer_timestamp(existing.added_at)
-            incoming = removed or added
-            if local is not None and (incoming, removed is not None) <= (
-                local,
-                existing.deleted_at is not None,
-            ):
-                continue
             changed = True
 
         # Keep the winning timestamp and metadata together for subsequent peer deliveries.
@@ -86,6 +115,7 @@ async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
         existing.deleted_at = removed
         existing.reason = row.get("reason")
         existing.added_by = row.get("added_by")
+        existing.review_context = context
     return changed
 
 

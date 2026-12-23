@@ -27,6 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import BlockedIp
+from app.models.db_activity import reserve_block_writer
+from app.monitoring.ai_rate_limiter import operator_changes_block
 
 router = APIRouter(prefix="/api/admin", tags=["ip-block"])
 
@@ -64,26 +66,25 @@ async def add_blocked_ip(
     admin: AdminUser = Depends(require_admin),
 ):
     """Add an IP to the block list. Idempotent — if already blocked,
-    updates the reason + adds_by but doesn't 409.
+    updates the reason and added_by but doesn't 409.
 
     Light validation only — accepts any non-empty string up to 128 chars
     (operator might want to block CIDR ranges, hostnames, or IPv6 future
     extensions; we don't gate on format).
     """
-    rs = await db.execute(select(BlockedIp).where(BlockedIp.ip == body.ip))
+    await reserve_block_writer(db)
+    rs = await db.execute(
+        select(BlockedIp).where(BlockedIp.ip == body.ip).execution_options(populate_existing=True)
+    )
     existing = rs.scalar_one_or_none()
     if existing is not None:
-        # v3.7.15 — re-arm a previously-tombstoned row by clearing
-        # deleted_at + bumping added_at + recording the new actor.
-        if existing.deleted_at is not None:
+        if operator_changes_block(existing, body.reason):
+            existing.review_context = None
             existing.deleted_at = None
             existing.added_at = _dt.now(UTC)
             existing.added_by = admin.username
             if body.reason:
                 existing.reason = body.reason
-        elif body.reason and body.reason != existing.reason:
-            existing.reason = body.reason
-            existing.added_by = admin.username
         await db.commit()
         # Force cache invalidation for this node
         from app.middleware.ip_block import _clear_cache_for_tests
@@ -92,6 +93,7 @@ async def add_blocked_ip(
         return {"ok": True, "already_blocked": True, "block": _serialize(existing)}
     block = BlockedIp(
         ip=body.ip,
+        added_at=_dt.now(UTC),
         reason=body.reason,
         added_by=admin.username,
     )
@@ -117,12 +119,16 @@ async def remove_blocked_ip(
     apply the tombstone and invalidate their middleware cache.
     Hard-delete remains available via the cluster janitor for old
     tombstones."""
+    await reserve_block_writer(db)
     rs = await db.execute(
-        select(BlockedIp).where(BlockedIp.ip == ip).where(BlockedIp.deleted_at.is_(None))
+        select(BlockedIp)
+        .where(BlockedIp.ip == ip, BlockedIp.deleted_at.is_(None))
+        .execution_options(populate_existing=True)
     )
     existing = rs.scalar_one_or_none()
     if existing is None:
         raise HTTPException(404, "IP not in block list")
+    existing.review_context = None
     existing.deleted_at = _dt.now(UTC)
     await db.commit()
     from app.middleware.ip_block import _clear_cache_for_tests

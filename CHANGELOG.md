@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.37 (unreleased)
+
+- Preserve manual IP blocks and removals when delayed reviews arrive.
+  Only an administrator who has seen a removal can approve a new review
+  for that address. Undo checks which review still owns the block.
+- Return HTTP 409 for conflicting review actions. Keep the original
+  decision and refresh the block cache only after a successful commit.
+
 ### v5.23.36 (unreleased)
 
 - Require a configured `SECRET_KEY` before creating, copying or issuing

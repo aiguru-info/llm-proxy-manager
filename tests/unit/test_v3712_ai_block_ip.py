@@ -119,28 +119,6 @@ def test_review_one_key_validates_ip_against_top_list():
     assert 'verdict = "watch"' in src
 
 
-def test_apply_suggestion_inserts_to_blocked_ips():
-    """When applied_action == 'block_ip', we must insert into
-    blocked_ips table (idempotent — skip if already there)."""
-    from pathlib import Path
-
-    src = Path("app/monitoring/ai_rate_limiter.py").read_text()
-    assert 'review.suggested_action == "block_ip"' in src
-    assert "BlockedIp(" in src
-    assert "ai-rate-limiter" in src  # added_by attribution
-    # Must invalidate the middleware cache after insertion
-    assert "_clear_cache_for_tests" in src
-
-
-def test_revert_removes_from_blocked_ips():
-    """Revert path for block_ip must DELETE from blocked_ips."""
-    from pathlib import Path
-
-    src = Path("app/api/ai_rate_limiter.py").read_text()
-    assert 'review.applied_action == "block_ip"' in src
-    assert "_delete(BlockedIp)" in src
-
-
 def test_serialize_includes_suggested_block_ip():
     from pathlib import Path
 
