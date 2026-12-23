@@ -199,6 +199,7 @@ async def enqueue(db, pin: Pin, messages, max_tokens, hint, *, idempotency_key, 
                 )
             await _emit(db, run_id, "model_loading", {"progress_pct": None, "eta_sec": eta})
             await db.commit()
+            ticket.mark_queued()
             task = asyncio.create_task(
                 _drive(run_id, pin, messages, max_tokens, hint, ticket, deadline)
             )

@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.46 (unreleased)
+
+- Administrators can opt in to aggregate model load, unload and queue
+  wait times on one local accelerator gateway. Collection defaults off
+  and is independent of admission counts.
+
 ### v5.23.45 (unreleased)
 
 - Concurrent requests to cancel a Run now record one cancellation and

@@ -1,3 +1,12 @@
+# Local accelerator durations (5.23.46 candidate)
+
+The administrator metrics endpoint has a separate timing switch for
+a gateway already using the local accelerator. Set `LOCAL_ACCEL_TIMINGS_ENABLED`
+in restricted runtime configuration only when measuring a trial. The default
+is false. Restart to change the setting or clear the measurements. Rolling
+back removes these histograms. Neither the general scrape nor SQLite
+write timing changes.
+
 # Run cancellation (5.23.45 candidate)
 
 An active Run records one cancellation when multiple clients try to

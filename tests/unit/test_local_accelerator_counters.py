@@ -96,7 +96,10 @@ async def test_queue_depth_is_current_and_only_fixed_labels_are_exported(reader,
     assert b"llmp_local_queue_depth" not in generate_latest()
 
 
-async def test_no_access_with_an_inference_key_or_ordinary_session(counting, monkeypatch):
+@pytest.mark.parametrize("timings", [False, True])
+async def test_no_access_with_an_inference_key_or_ordinary_session(counting, monkeypatch, timings):
+    monkeypatch.setattr(settings, "local_accel_admission_metrics_enabled", not timings)
+    monkeypatch.setattr(settings, "local_accel_timings_enabled", timings)
     app = FastAPI()
     app.include_router(local_accelerators.router)
     async with httpx.AsyncClient(
@@ -163,3 +166,105 @@ async def test_one_decision_per_request_and_no_double_count_inside_worker(
         ("admit", "direct"): 1,
         ("reject", "ram_watermark"): 1,
     }
+
+
+def times_of(text, operation):
+    prefix = f"llmp_local_{operation}_seconds_"
+    return {
+        sample.labels.get("le", sample.name.removeprefix(prefix)): sample.value
+        for family in text_string_to_metric_families(text)
+        for sample in family.samples
+        if sample.name.startswith(prefix)
+    }
+
+
+@pytest.fixture
+def timing(monkeypatch):
+    from app.observability import local_admission
+
+    monkeypatch.setattr(settings, "local_accel_enabled", True)
+    monkeypatch.setattr(settings, "local_accel_timings_enabled", True)
+    monkeypatch.setattr(local_admission, "_times", {})
+    return local_admission
+
+
+async def test_default_timing_does_not_read_the_clock(reader, counting, monkeypatch):
+    assert not settings.local_accel_timings_enabled
+    monkeypatch.setattr(counting, "monotonic", lambda: pytest.fail("disabled timer"))
+    with counting.measure("model_load"):
+        pass
+    reply = await reader.get(PATH)
+    assert "llmp_local_queue_depth" in reply.text
+    assert "_seconds_" not in reply.text
+
+
+async def test_timing_alone_reports_bounded_ranges(reader, timing, monkeypatch):
+    clock = iter([1.0, 1.5, 2.0, 4102.0])
+    monkeypatch.setattr(timing, "monotonic", lambda: next(clock))
+    with timing.measure("model_load"):
+        pass
+    timing.finish_timing("fixture-caller", 0)
+    with pytest.raises(TimeoutError), timing.measure("model_load"):
+        raise TimeoutError
+    response = await reader.get(PATH)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    samples = times_of(response.text, "model_load")
+    assert samples["count"] == 2 and samples["sum"] == 4100.5
+    assert samples["0.1"] == 0 and samples["0.5"] == 1 and samples["+Inf"] == 2
+    assert times_of(response.text, "model_unload")["count"] == 0
+    assert times_of(response.text, "queue_wait")["count"] == 0
+    for forbidden in ("fixture", "decision", "queue_depth", "_created", "python_info"):
+        assert forbidden not in response.text
+    assert b"llmp_local_model_load_seconds" not in generate_latest()
+    monkeypatch.setattr(settings, "local_accel_enabled", False)
+    assert (await reader.get(PATH)).status_code == 404
+    assert timing.start_timing() is None
+
+
+async def test_queue_wait_once_on_release_even_if_cancelled(reader, timing, counting, monkeypatch):
+    times = iter([1.0, 4.0])
+    monkeypatch.setattr(timing, "monotonic", lambda: next(times))
+    uncommitted = waiting_room.reserve(1)
+    waiting_room.release(uncommitted)
+    committed = waiting_room.reserve(1)
+    try:
+        committed.mark_queued()
+        assert times_of((await reader.get(PATH)).text, "queue_wait")["count"] == 0
+    finally:
+        waiting_room.release(committed)
+    waiting_room.release(committed)
+    reply = await reader.get(PATH)
+    assert "llmp_local_queue_depth 0.0" in reply.text
+    wait = times_of(reply.text, "queue_wait")
+    assert wait["count"] == 1 and wait["sum"] == 3
+
+
+async def test_residency_records_only_actual_transitions(reader, timing, monkeypatch):
+    from app.resources.residency import ResidencyManager
+
+    models = ["fixture-first"]
+    ticks = iter([0.0, 1.0, 2.0, 10.0])
+    monkeypatch.setattr(timing, "monotonic", lambda: next(ticks))
+
+    def backend(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [{"name": m} for m in models]})
+        if models:
+            models.clear()
+        else:
+            models.append("fixture-next")
+        return httpx.Response(200)
+
+    manager = ResidencyManager()
+    async with httpx.AsyncClient(
+        base_url="http://local.invalid", transport=httpx.MockTransport(backend)
+    ) as client:
+        await manager.set_desired("fixture-first", client)
+        await manager.set_desired("fixture-next", client)
+        await manager.set_desired("fixture-next", client)
+    text = (await reader.get(PATH)).text
+    assert "fixture" not in text
+    for operation, seconds in (("model_unload", 1), ("model_load", 8)):
+        samples = times_of(text, operation)
+        assert samples["count"] == 1 and samples["sum"] == seconds

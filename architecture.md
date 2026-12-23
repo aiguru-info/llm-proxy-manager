@@ -138,6 +138,11 @@ have no decision to record. The administrator endpoint renders fixed
 labels and current ticket depth in a separate Prometheus registry.
 Restarting the gateway clears the counters.
 
+An independent opt-in measures local load, unload and committed queue
+wait durations with a monotonic clock. Each ticket stops its timer on its
+first release. Fixed buckets, counts and sums stay in process memory.
+Only the administrator registry exposes them.
+
 ## Model visibility
 
 The model catalog scopes providers before combining defaults and aliases.
