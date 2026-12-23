@@ -39,6 +39,9 @@ async def health_client(monkeypatch):
 async def test_public_and_private_health_across_role_changes(
     health_client, monkeypatch, timing_enabled
 ):
+    monkeypatch.setattr(cluster.settings, "hold_down_sec", 4)
+    monkeypatch.setattr(cluster.settings, "circuit_breaker_threshold", 1)
+    monkeypatch.setattr(cluster.settings, "circuit_breaker_timeout_sec", 95)
     from app.models import database
 
     timings = Mock()
@@ -84,6 +87,7 @@ async def test_public_and_private_health_across_role_changes(
             **(expected_timing if timing_enabled else {}),
             **summary,
             "nodeId": cluster.settings.cluster_node_id,
+            "breakerDefaults": {"failureThreshold": 1, "holdDownSec": 4, "openTimeoutSec": 95},
             "dbPool": pool.return_value,
             "workers": workers.return_value,
             "clusterSync": sync.return_value,

@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Breaker diagnostics
+
+The administrator endpoint GET /cluster/health includes the three active
+gateway defaults for failure threshold, hold-down and minimum open time.
+Anonymous health keeps its four public fields. The breaker snapshot
+exposes the remaining provider hold and the earliest trial after both
+timers expire. It reads the same deadline as routing without triggering
+a probe. The attention list also accounts for rate-limit backoff.
+
 ## Effective company blocklist
 
 The short-lived cache holds only the key's blocked companies. Each

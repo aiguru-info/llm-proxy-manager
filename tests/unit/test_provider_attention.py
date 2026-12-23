@@ -41,6 +41,15 @@ def _classify(ptype="openai", **kw):
 OPEN = {"state": "open", "hold_down_remaining": 120.0}
 
 
+@pytest.mark.parametrize("backoff,expected", [(0, 91), (23, 91), (120, 120)])
+def test_attention_waits_for_the_longest_active_limit(backoff, expected):
+    result = _classify(
+        cb={"state": "open", "hold_down_remaining": 0, "retry_in_sec": 91},
+        backoff={"backoff_remaining_sec": backoff},
+    )
+    assert result["retry_in_sec"] == expected
+
+
 def test_healthy_returns_none():
     assert _classify(cb={"state": "closed", "hold_down_remaining": 0}) is None
 

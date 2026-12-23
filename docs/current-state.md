@@ -1,3 +1,16 @@
+# Breaker settings and retry times (5.23.35 candidate)
+
+The provider card and form use the current gateway defaults when a
+provider inherits its settings. With an older gateway the label reads
+“Global setting” and omits the number. A missing diagnostic report
+leaves the breaker status unavailable.
+
+A retry delay is a snapshot of how long the breaker must stay open.
+A longer provider hold, the minimum open timeout or a separate rate
+limit can delay the next check. The half-open window field is retained
+for compatibility. Successful checks govern recovery. This change
+leaves routing and saved settings unchanged.
+
 # Local queue eligibility (5.23.34 candidate)
 
 On a gateway with the local accelerator queue enabled, a cold request

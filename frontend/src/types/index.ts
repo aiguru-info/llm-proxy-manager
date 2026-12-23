@@ -174,6 +174,7 @@ export interface CircuitBreakerInfo {
   state: CBState
   failures: number
   hold_down_remaining: number
+  retry_in_sec?: number
 }
 
 // ── API Keys ──────────────────────────────────────────────────────────────────
@@ -480,6 +481,12 @@ export interface ClusterStatus {
 }
 
 // ── Health ────────────────────────────────────────────────────────────────────
+export interface BreakerDefaults {
+  failureThreshold: number
+  holdDownSec: number
+  openTimeoutSec: number
+}
+
 export interface HealthStatus {
   status: 'healthy' | 'degraded'
   version: string
@@ -487,6 +494,7 @@ export interface HealthStatus {
   totalProviders: number
   healthyProviders: number
   circuitBreakers?: Record<string, CircuitBreakerInfo>
+  breakerDefaults?: BreakerDefaults
 }
 
 export interface ExternalStatus {

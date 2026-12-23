@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.35 (unreleased)
+
+- Show current breaker defaults on the provider page. Include the minimum
+  open time when reporting the delay before a retry. Mark the unused
+  half-open window as inactive. Keep probe scheduling and routing unchanged.
+
 ### v5.23.34 (unreleased)
 
 - Return the original retry response when an Ollama queue request needs

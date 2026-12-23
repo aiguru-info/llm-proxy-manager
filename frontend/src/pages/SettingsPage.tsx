@@ -202,35 +202,36 @@ export function SettingsPage() {
           <Input
             label="Failure threshold (opens CB)"
             type="number"
-            tooltip="Consecutive failures on a provider that flip the circuit breaker to OPEN. While OPEN the provider is skipped by routing. Lower = more aggressive isolation; higher = more retries before giving up."
+            tooltip="While the breaker is closed, each failed request adds one and each success subtracts one, down to zero. A provider can override this threshold."
             {...numField('circuit_breaker_threshold')}
             min={1}
           />
           <Input
             label="Successes to close CB"
             type="number"
-            tooltip="Consecutive successes during the HALF-OPEN trial window required to close the breaker again. Higher = more conservative recovery."
+            tooltip="Number of successful checks needed to close a recovering breaker."
             {...numField('circuit_breaker_success_needed')}
             min={1}
           />
           <Input
             label="Open timeout (seconds)"
             type="number"
-            tooltip="How long the breaker stays fully OPEN after tripping before transitioning to HALF-OPEN to test recovery. The provider is hard-skipped during this window."
+            tooltip="Minimum wait after opening. A longer provider hold or backoff can delay a retry."
             {...numField('circuit_breaker_timeout_sec')}
             min={10}
           />
           <Input
-            label="Half-open window (seconds)"
+            label="Half-open window (legacy, inactive)"
+            disabled
             type="number"
-            tooltip="Length of the HALF-OPEN trial window during which a small number of probe requests are allowed to test if the provider has recovered."
+            tooltip="Retained for compatibility. Recovery uses successful checks and has no timed window."
             {...numField('circuit_breaker_halfopen_sec')}
             min={5}
           />
           <Input
             label="Provider hold-down (seconds)"
             type="number"
-            tooltip="Default cool-off (per provider) after a single non-fatal failure before it's eligible for routing again. Distinct from the breaker — this is a soft penalty on each failure. 0 disables hold-down."
+            tooltip="Base delay when a provider trips. Repeated failures can extend it. Zero leaves the gateway minimum in effect."
             {...numField('hold_down_sec')}
             min={0}
           />

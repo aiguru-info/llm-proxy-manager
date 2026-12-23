@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Spinner } from '@/components/ui/Spinner'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
-import { CircuitBreakerBadge } from '@/components/providers/CircuitBreakerBadge'
+import { BreakerDelay, CircuitBreakerBadge } from '@/components/providers/CircuitBreakerBadge'
 import { useToast } from '@/components/ui/Toast'
 import { useAuth } from '@/context/AuthContext'
 import { formatTimeForUser } from '@/utils/time'
@@ -152,6 +152,8 @@ export function ClusterPage() {
         <CardContent>
           {healthLoading ? (
             <div className="flex justify-center py-8"><Spinner /></div>
+          ) : !health?.circuitBreakers ? (
+            <p className="text-sm text-gray-500 text-center py-6">Breaker status unavailable</p>
           ) : cbs.length === 0 ? (
             <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">No providers configured</p>
           ) : (
@@ -163,9 +165,7 @@ export function ClusterPage() {
                       {providerMap[providerId] || providerId}
                     </p>
                     <p className="text-xs text-gray-400">{providerId}</p>
-                    {cb.hold_down_remaining > 0 && (
-                      <p className="text-xs text-amber-500">Hold-down: {Math.ceil(cb.hold_down_remaining)}s remaining</p>
-                    )}
+                    <BreakerDelay breaker={cb} />
                     {cb.failures > 0 && (
                       <p className="text-xs text-red-400">{cb.failures} failure{cb.failures !== 1 ? 's' : ''} recorded</p>
                     )}

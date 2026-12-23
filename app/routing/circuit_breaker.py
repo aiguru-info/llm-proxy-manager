@@ -74,22 +74,16 @@ def _get_local(provider_id: str) -> _LocalState:
     return _local_states[provider_id]
 
 
+def _ready_at(state: _LocalState) -> float:
+    """The open timeout and provider hold must both expire before a trial."""
+    return max(state.opened_at + settings.circuit_breaker_timeout_sec, state.hold_down_until)
+
+
 async def get_state(provider_id: str) -> CBState:
     s = _get_local(provider_id)
     now = time.time()
     if s.state == CBState.OPEN:
-        # v5.9.7 — gate the half-open transition on BOTH the global
-        # circuit_breaker_timeout_sec AND hold_down_until. Pre-fix,
-        # only the static 60s timeout was checked, which meant the
-        # exponential hold_down computed in record_failure (v5.9.6)
-        # was logged but never actually enforced — a chronically-dead
-        # provider went HALF_OPEN every 60s no matter how large its
-        # hold_down had grown. The v3.0.53 billing-error 6h hold had
-        # the same hidden bug. Pick the later of the two thresholds
-        # so transient blips still get the snappy 60s probe but a
-        # backed-off provider waits its full hold_down.
-        ready_at = max(s.opened_at + settings.circuit_breaker_timeout_sec, s.hold_down_until)
-        if now >= ready_at:
+        if now >= _ready_at(s):
             async with _lock:
                 s.state = CBState.HALF_OPEN
                 s.successes = 0
@@ -296,6 +290,8 @@ def get_all_states() -> dict[str, dict]:
             "state": s.state.value,
             "failures": s.failures,
             "hold_down_remaining": max(0, s.hold_down_until - now),
+            # Snapshot only. Calling get_state here could schedule a probe.
+            "retry_in_sec": max(0, _ready_at(s) - now) if s.state == CBState.OPEN else 0,
             # v5.17.1 — surface consecutive_opens so keepalive can gate
             # its probes on chronic re-open cycles. Same field the v5.9.6
             # exponential backoff already reads internally.

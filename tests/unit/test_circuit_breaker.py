@@ -7,6 +7,7 @@ has left in the main thread's asyncio state.
 
 import asyncio
 import concurrent.futures
+from types import SimpleNamespace
 
 import pytest
 
@@ -262,3 +263,32 @@ class TestClassifyError:
         AND rate-limit-shaped (429), billing should win because it's the
         actionable signal — operator needs to add credit, not back off."""
         assert cb.classify_error("429 insufficient_quota") == "billing"
+
+
+@pytest.mark.parametrize("hold,timeout", [(4, 95), (120, 5), (0, 60)])
+def test_breaker_snapshot_follows_routing_without_advancing_it(monkeypatch, hold, timeout):
+    clock = 200.0
+    scheduled = []
+    monkeypatch.setattr(cb, "time", SimpleNamespace(time=lambda: clock))
+    monkeypatch.setattr(cb, "_schedule_auto_probe", scheduled.append)
+    monkeypatch.setattr(cb.settings, "circuit_breaker_timeout_sec", timeout)
+    state = cb._get_local("sample")
+    state.state = cb.CBState.OPEN
+    state.opened_at = clock
+    state.hold_down_until = clock + hold
+    clock += 1
+    snapshot = cb.get_all_states()["sample"]
+    assert snapshot["hold_down_remaining"] == max(hold - 1, 0)
+    assert snapshot["retry_in_sec"] == max(hold, timeout) - 1
+    clock = state.opened_at + max(hold, timeout) - 0.25
+    assert not _run(cb.is_available("sample"))
+    assert cb.get_all_states()["sample"]["retry_in_sec"] == 0.25
+    clock += 0.25
+    assert cb.get_all_states()["sample"]["retry_in_sec"] == 0
+    assert state.state == cb.CBState.OPEN
+    assert not scheduled
+    assert _run(cb.is_available("sample"))
+    assert scheduled == ["sample"]
+    assert cb.get_all_states()["sample"]["retry_in_sec"] == 0
+    _run(cb.force_close("sample"))
+    assert cb.get_all_states()["sample"]["retry_in_sec"] == 0

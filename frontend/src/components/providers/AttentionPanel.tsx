@@ -20,7 +20,7 @@ const REASON_LABEL: Record<AttentionItem['reason'], string> = {
 
 function fmtRetry(sec: number | null): string {
   if (!sec || sec <= 0) return 'on next probe'
-  if (sec < 90) return `in ~${Math.round(sec)}s`
+  if (sec < 120) return `in ~${Math.round(sec)}s`
   if (sec < 5400) return `in ~${Math.round(sec / 60)} min`
   return `in ~${(sec / 3600).toFixed(1)} h`
 }
@@ -130,7 +130,7 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
 
       {item.reason === 'rate_limit' && (
         <p className="text-sm text-gray-600 dark:text-gray-300">
-          Upstream is rate-limiting; probing backs off automatically. Next retry {fmtRetry(item.retry_in_sec)}.
+          The provider is rate-limiting requests. Estimated retry {fmtRetry(item.retry_in_sec)}.
         </p>
       )}
 
@@ -141,7 +141,7 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
               ? 'This gateway is waiting for successful checks before resuming normal traffic.'
               : timedOut
                 ? 'The latest check ran out of time. Wait for the next automatic check before trying again.'
-                : `Upstream not responding. Next automatic retry ${fmtRetry(item.retry_in_sec)}.`}
+                : `Upstream not responding. Estimated retry ${fmtRetry(item.retry_in_sec)}.`}
           </span>
           <Button size="sm" variant="outline" loading={busy} onClick={() => retest.mutate()}>Re-test now</Button>
         </div>

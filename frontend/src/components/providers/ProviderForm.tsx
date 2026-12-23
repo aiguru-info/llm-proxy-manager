@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/Input'
 import { Button } from '@/components/ui/Button'
 import { providersApi } from '@/api'
 import { useToast } from '@/components/ui/Toast'
-import type { ProviderType, Provider } from '@/types'
+import type { BreakerDefaults, ProviderType, Provider } from '@/types'
 import { GrokWebProviderFields } from './GrokWebProviderFields'
 import { AnthropicBillingPanel } from './AnthropicBillingPanel'
 import { CodexBillingPanel } from './CodexBillingPanel'
@@ -206,6 +206,7 @@ export function providerToDuplicateForm(p: Provider): ProviderFormState {
 }
 
 interface Props {
+  defaults?: BreakerDefaults
   form: ProviderFormState
   onChange: (f: ProviderFormState) => void
   editing: boolean
@@ -217,7 +218,7 @@ interface Props {
   onProviderUpdated?: () => void
 }
 
-export function ProviderForm({ form, onChange, editing, provider, onProviderUpdated }: Props) {
+export function ProviderForm({ defaults, form, onChange, editing, provider, onProviderUpdated }: Props) {
   const set = (patch: Partial<ProviderFormState>) => onChange({ ...form, ...patch })
   const flavor = OAUTH_FLAVORS[form.provider_type]
   const isOAuth = !!flavor
@@ -451,21 +452,27 @@ export function ProviderForm({ form, onChange, editing, provider, onProviderUpda
         onChange={e => set({ timeout_sec: Number(e.target.value) })}
       />
       <Input
-        label="Hold-down after failure (seconds, blank = global 120s)"
-        tooltip="When the circuit breaker opens for this provider (too many failures), how long to skip it before re-trying. 120s default = enough for a transient outage to clear; 21600s (6h) for billing failures so we don't keep retrying a depleted account. Leave blank to use the global default."
+        label="Provider hold-down (seconds)"
+        tooltip="Leave blank to use the global setting. The gateway also enforces its minimum open timeout. Repeated failures can extend the wait."
         type="number"
         value={form.hold_down_sec == null ? '' : String(form.hold_down_sec)}
         onChange={e => set({ hold_down_sec: e.target.value === '' ? null : Number(e.target.value) })}
-        placeholder="120"
+        placeholder={defaults ? String(defaults.holdDownSec) + ' (global)' : 'Global setting'}
       />
       <Input
-        label="Failure threshold before trip (blank = global 3)"
-        tooltip="How many consecutive failures before the circuit breaker opens (provider gets removed from the candidate pool until hold-down expires). 3 default = balances ‘don't over-react to one blip’ vs ‘don't keep hammering a dead endpoint’. Lower for fragile providers, higher for noisy ones."
+        label="Failure threshold"
+        tooltip="Leave blank to use the global setting. While closed, failures increase the count and successes reduce it. Reaching the threshold stops normal routing."
         type="number"
         value={form.failure_threshold == null ? '' : String(form.failure_threshold)}
         onChange={e => set({ failure_threshold: e.target.value === '' ? null : Number(e.target.value) })}
-        placeholder="3"
+        placeholder={defaults ? String(defaults.failureThreshold) + ' (global)' : 'Global setting'}
       />
+      {defaults && (
+        <p className="col-span-full text-xs text-gray-500 dark:text-gray-400">
+          Minimum time before a retry on this gateway is {defaults.openTimeoutSec}s.
+          Blank fields use global settings.
+        </p>
+      )}
       <div className="flex items-center gap-3 mt-5">
         <label className="text-sm text-gray-700 dark:text-gray-300">Exclude from tool requests</label>
         <input
