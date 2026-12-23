@@ -88,6 +88,8 @@ def classify_provider(
             reason = REASON_AUTH
     elif backoff_remaining > 0:
         reason = REASON_RATE_LIMIT
+        if provider_type == "ChatGPT-oauth-plan" and backoff and backoff.get("usage_resets_at"):
+            row["usage_resets_at"] = backoff["usage_resets_at"]
         retry_in = max(backoff_remaining, retry_in)
     else:
         reason = REASON_UNREACHABLE

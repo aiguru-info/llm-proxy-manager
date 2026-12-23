@@ -8,13 +8,16 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.api.providers import _get_or_404
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import Provider
 from app.routing.attention import grok_bridge_signed_in, node_attention, retest_and_reset
 
-router = APIRouter(prefix="/api/provider-attention", tags=["providers"])
+router = APIRouter(
+    prefix="/api/provider-attention", tags=["providers"], route_class=PrivateResponseRoute
+)
 
 
 @router.get("")

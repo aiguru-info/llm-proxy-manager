@@ -191,6 +191,28 @@ def _to_unix_ts(v) -> float | None:
 # ── Request-side helpers ─────────────────────────────────────────────────────
 
 
+def usage_reset_at(body: bytes, now: float) -> int | None:
+    """Accept only a subscription limit with two matching, bounded clocks."""
+    if len(body) > 8192:
+        return None
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict) or error.get("type") != "usage_limit_reached":
+        return None
+    absolute = error.get("resets_at")
+    remaining = error.get("resets_in_seconds")
+    # Ignore booleans, stale dates, millisecond epochs and implausible estimates.
+    if type(absolute) is not int or type(remaining) is not int:
+        return None
+    week = 7 * 24 * 3600
+    if not 0 < remaining <= week or not now < absolute <= now + week:
+        return None
+    return absolute if abs(absolute - now - remaining) <= 120 else None
+
+
 def build_headers(
     access_token: str,
     *,

@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.database import AsyncSessionLocal
 from app.models.db import Provider, ProviderMetric
-from app.monitoring.helpers import record_outcome
+from app.monitoring.helpers import is_billing_error, record_outcome
 from app.providers.local_batch import is_local_batch
 from app.providers.local_transport import local_transport_ready, probe_completion
 
@@ -78,6 +78,9 @@ def _probe_interval_sec() -> int:
 # every 5min unconditionally — when grok.com rate-limited us, the
 # next probe re-hit the same window and the cycle continued for hours.
 _probe_backoff_until: dict[str, float] = {}
+# Verified subscription reset plus the provider revision seen by this probe.
+_usage_resets: dict[str, tuple[int, float | None]] = {}
+
 # v5.17.1 — separate cache for chronic-CB-open gating (see sweep).
 _chronic_backoff_until: dict[str, float] = {}
 
@@ -87,6 +90,7 @@ def clear_chronic_gate(provider_id: str) -> bool:
     a provider so keepalive probes resume immediately. Returns True if a gate
     was set. Called after the operator fixes the root cause (e.g. signs the
     grok bridge back in) so a 6 h backoff does not outlive the fix."""
+    _usage_resets.pop(provider_id, None)
     had = _chronic_backoff_until.pop(f"chronic_cb_{provider_id}", None) is not None
     had = (_probe_backoff_until.pop(provider_id, None) is not None) or had
     _consecutive_rate_limits.pop(provider_id, None)
@@ -149,6 +153,12 @@ def _looks_like_auth_failure(error_str: str) -> bool:
     )
 
 
+def clear_usage_reset(provider_id: str) -> None:
+    """A working subscription or edited account supersedes an earlier limit."""
+    # The estimate is display-only. Keep the independent probe timer and streak.
+    _usage_resets.pop(provider_id, None)
+
+
 def _backoff_skip(provider_id: str) -> bool:
     """True if this provider is currently in a rate-limit back-off
     window and should be skipped this sweep."""
@@ -158,7 +168,13 @@ def _backoff_skip(provider_id: str) -> bool:
     return time.time() < until
 
 
-def _record_probe_outcome_for_backoff(provider_id: str, error_str: str) -> None:
+def _record_probe_outcome_for_backoff(
+    provider_id: str,
+    error_str: str,
+    *,
+    reset_at: int | None = None,
+    revision: float | None = None,
+) -> None:
     """Update back-off state after a probe completes. Called from
     _probe_one() so all probe paths feed it.
 
@@ -166,6 +182,7 @@ def _record_probe_outcome_for_backoff(provider_id: str, error_str: str) -> None:
     _probe_backoff_until = now + interval × factor^N (capped at max).
     On any other outcome (success, auth error, etc.): clear state so
     the next probe fires on the normal cadence."""
+    _usage_resets.pop(provider_id, None)
     if _is_rate_limit_error(error_str):
         n = _consecutive_rate_limits.get(provider_id, 0) + 1
         _consecutive_rate_limits[provider_id] = n
@@ -196,8 +213,15 @@ def _record_probe_outcome_for_backoff(provider_id: str, error_str: str) -> None:
         # the first 429 doubles the gap (interval×2 from now ≈
         # interval since the loop sleeps interval before the next
         # sweep anyway → effective ≥ 2×interval = 10min by default).
-        delay = min(interval * (factor**n), float(cap))
-        _probe_backoff_until[provider_id] = time.time() + delay
+        now = time.time()
+        try:
+            delay = min(interval * (factor**n), float(cap))
+        except OverflowError:
+            # Long rate-limit streaks can exhaust the exponent before min runs.
+            delay = float(cap)
+        if reset_at is not None and reset_at > now:
+            _usage_resets[provider_id] = (reset_at, revision)
+        _probe_backoff_until[provider_id] = now + delay
         logger.info(
             "keepalive.backoff_set provider=%s consecutive_429=%d next_probe_in_sec=%.0f",
             provider_id,
@@ -218,9 +242,15 @@ def get_backoff_state() -> dict[str, dict]:
     return {
         pid: {
             "consecutive_rate_limits": _consecutive_rate_limits.get(pid, 0),
-            "backoff_remaining_sec": max(0.0, until - now),
+            "backoff_remaining_sec": until - now,
+            **(
+                {"usage_resets_at": _usage_resets[pid][0]}
+                if pid in _usage_resets and _usage_resets[pid][0] > now
+                else {}
+            ),
         }
         for pid, until in _probe_backoff_until.items()
+        if until > now
     }
 
 
@@ -247,6 +277,12 @@ def _probe_allowed(provider: Provider) -> bool:
         return False
     if not local_transport_ready(provider):
         return False
+    limit = _usage_resets.get(provider.id)
+    if limit and (
+        provider.provider_type != "ChatGPT-oauth-plan"
+        or limit[1] != getattr(provider, "last_user_edit_at", None)
+    ):
+        clear_usage_reset(provider.id)
     if not _probe_interval_sec() or _backoff_skip(provider.id):
         return False
     if (
@@ -373,6 +409,7 @@ async def _probe_one(provider: Provider) -> None:
     success = False
     in_tok = out_tok = 0
     err_str = ""
+    reset_at = None
 
     if provider.provider_type == "claude-oauth":
         # OAuth providers use a different auth path (Bearer + CC beta flags
@@ -527,6 +564,7 @@ async def _probe_one(provider: Provider) -> None:
         from app.providers.codex_oauth import (
             CODEX_RESPONSES_URL,
             build_headers,
+            usage_reset_at,
         )
 
         cfg = provider.extra_config or {}
@@ -558,7 +596,23 @@ async def _probe_one(provider: Provider) -> None:
                     headers=headers,
                     json=codex_body,
                 ) as _r:
-                    if _r.status_code >= 400:
+                    if _r.status_code == 429:
+                        # A usage response may contain account data. Keep only a
+                        # validated deadline and a fixed error category.
+                        err_str = "429: rate limit"
+                        payload = bytearray()
+                        async for chunk in _r.aiter_bytes(chunk_size=8192):
+                            if len(payload) + len(chunk) > 8192:
+                                payload.extend(chunk[: 8192 - len(payload)])
+                                break
+                            payload.extend(chunk)
+                        else:
+                            reset_at = usage_reset_at(bytes(payload), time.time())
+                        if reset_at is not None:
+                            err_str = "429: usage_limit_reached"
+                        elif is_billing_error(payload[:300].decode(errors="replace")):
+                            err_str = "429: billing"
+                    elif _r.status_code >= 400:
                         body = await _r.aread()
                         err_str = f"{_r.status_code}: {body[:300].decode(errors='replace')}"
                     else:
@@ -649,7 +703,15 @@ async def _probe_one(provider: Provider) -> None:
     # consecutive-429 streak; rate_limit error extends the next-probe
     # delay. Done OUTSIDE the AsyncSessionLocal block so DB lifetime
     # doesn't entangle with in-memory dict state.
-    _record_probe_outcome_for_backoff(provider.id, err_str if not success else "")
+    if reset_at is not None:
+        _record_probe_outcome_for_backoff(
+            provider.id,
+            err_str,
+            reset_at=reset_at,
+            revision=getattr(provider, "last_user_edit_at", None),
+        )
+    else:
+        _record_probe_outcome_for_backoff(provider.id, err_str if not success else "")
 
     # v5.9.1 — persistent-auth-failure-via-probe streak. v5.8.3 fix #3
     # routed probe auth failures through ``record_failure`` (not

@@ -664,6 +664,10 @@ async def record_outcome(
         cost_out = 0.0 if is_subscription else rated_out
         quota_usd = rated_cost if is_subscription else 0.0
         await record_success(provider_id)
+        if not is_probe:
+            from app.monitoring.keepalive import clear_usage_reset
+
+            clear_usage_reset(provider_id)
         # v3.3.3: pass is_probe so synthetic outcomes don't pollute
         # provider_metrics aggregates that LMRHv2 reports back to
         # callers. Activity log + circuit breaker still record probes.

@@ -1914,6 +1914,66 @@ class TestPersonalPolicy:
         expect(page.get_by_text("Internal fixture", exact=True)).to_have_count(0)
 
 
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Quota checks need the disposable dashboard",
+)
+class TestSubscriptionLimit:
+    def open_admin(self, page):
+        from urllib.parse import urlsplit
+
+        assert urlsplit(BASE_URL).hostname in ("localhost", "127.0.0.1")
+        login(page)
+
+    def test_provider_and_dashboard_show_reset(self, page):
+        self.open_admin(page)
+        reset = 2000000000
+        item = {
+            "provider_id": "fixture",
+            "provider_type": "ChatGPT-oauth-plan",
+            "name": "Training",
+            "reason": "rate_limit",
+            "breaker_state": "half-open",
+            "retry_in_sec": 1800,
+            "usage_resets_at": reset,
+        }
+        state = {
+            "providers_in_backoff": {
+                "fixture": {
+                    "consecutive_rate_limits": 1,
+                    "backoff_remaining_sec": 1800,
+                    "usage_resets_at": reset,
+                }
+            }
+        }
+        page.route(
+            "**/api/provider-attention",
+            lambda route: route.fulfill(json={"items": [item], "scope": "this-node"}),
+        )
+        page.route("**/api/monitoring/probe-state", lambda route: route.fulfill(json=state))
+        page.goto(f"{BASE_URL}/providers")
+        expect(page.get_by_text("Subscription limit reached", exact=True)).to_be_visible()
+        expect(page.locator('time[datetime="2033-05-18T03:33:20.000Z"]')).to_be_visible()
+        expect(page.get_by_text("Estimated retry in ~30 min.", exact=True)).to_be_visible()
+        expect(page.get_by_text("Re-test now", exact=True)).to_have_count(0)
+        page.goto(f"{BASE_URL}/")
+        expect(page.get_by_text("Next automatic check in 30m 0s", exact=False)).to_be_visible()
+        expect(page.locator('time[datetime="2033-05-18T03:33:20.000Z"]')).to_be_visible()
+
+    @pytest.mark.parametrize(
+        "status,expected", [(503, "Probe status unavailable."), (200, "No active backoff")]
+    )
+    def test_probe_status_has_no_inferred_health(self, page, status, expected):
+        self.open_admin(page)
+        page.route(
+            "**/api/monitoring/probe-state",
+            lambda route: route.fulfill(status=status, json={"providers_in_backoff": {}}),
+        )
+        page.goto(f"{BASE_URL}/")
+        expect(page.get_by_text(expected, exact=True)).to_be_visible()
+        expect(page.get_by_text("All healthy", exact=True)).to_have_count(0)
+
+
 # ── F2 coverage: BUG-033 — Keyboard accessibility ─────────────────────────────
 
 

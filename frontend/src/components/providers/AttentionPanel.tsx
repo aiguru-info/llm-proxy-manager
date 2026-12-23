@@ -6,6 +6,8 @@ import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Input } from '@/components/ui/Input'
+import { useAuth } from '@/context/AuthContext'
+import { formatTimeForUser } from '@/utils/time'
 import { useToast } from '@/components/ui/Toast'
 import { providerToForm } from '@/components/providers/ProviderForm'
 import type { Provider } from '@/types'
@@ -26,6 +28,7 @@ function fmtRetry(sec: number | null): string {
 }
 
 function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
+  const { user } = useAuth()
   const qc = useQueryClient()
   const toast = useToast()
   const [newKey, setNewKey] = useState('')
@@ -129,9 +132,22 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
       )}
 
       {item.reason === 'rate_limit' && (
-        <p className="text-sm text-gray-600 dark:text-gray-300">
-          The provider is rate-limiting requests. Estimated retry {fmtRetry(item.retry_in_sec)}.
-        </p>
+        <div className="text-sm text-gray-600 dark:text-gray-300">
+          {item.usage_resets_at ? (
+            <>
+              <p className="font-medium">Subscription limit reached</p>
+              <p>
+                Estimated reset{' '}
+                <time dateTime={new Date(item.usage_resets_at * 1000).toISOString()}>
+                  {formatTimeForUser(item.usage_resets_at, user)}
+                </time>
+              </p>
+              <p>Estimated retry {fmtRetry(item.retry_in_sec)}.</p>
+            </>
+          ) : (
+            <p>The provider is rate-limiting requests. Estimated retry {fmtRetry(item.retry_in_sec)}.</p>
+          )}
+        </div>
       )}
 
       {item.reason === 'unreachable' && (
@@ -165,11 +181,17 @@ function Row({ item, provider }: { item: AttentionItem; provider?: Provider }) {
 }
 
 export function AttentionPanel({ providers }: { providers?: Provider[] }) {
-  const { data } = useQuery({
-    queryKey: ['provider-attention'],
+  const { user } = useAuth()
+  const { data, isError } = useQuery({
+    queryKey: ['provider-attention', user?.username],
     queryFn: providersApi.attention,
     refetchInterval: 20_000,
+    enabled: user?.role === 'admin',
+    gcTime: 0,
+    retry: false,
   })
+  if (user?.role !== 'admin') return null
+  if (isError) return <p role="alert">Provider checks unavailable.</p>
   const items = data?.items ?? []
   if (items.length === 0) return null
   return (

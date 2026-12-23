@@ -2,6 +2,19 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Subscription reset estimates
+
+A ChatGPT subscription probe accepts a reset estimate from an HTTP 429
+usage limit only when the absolute and relative integer times agree
+within two minutes and are both within a week. The probe reads up to
+8 KiB for this check. It records a fixed category for the error.
+
+The local process keeps a provider revision and timestamp for the
+administrator dashboard. This information never extends or cancels a
+probe delay. A successful request clears the estimate while preserving
+the existing automatic retry schedule. Authentication, billing and
+manual checks keep their existing rules.
+
 ## Routing directory
 
 The anonymous registry list and detail handlers select the same public
