@@ -1,17 +1,9 @@
-"""In-process idempotency cache (R4).
+"""Run creation claims and the per-process replay cache.
 
-R1 already handles idempotency correctly via the ``run_idempotency`` DB
-table — the contract is "duplicate POST returns the existing run within
-24h". R4 layers a small in-memory cache in front so the hot path (hub
-re-fires within milliseconds on a daemon network blip) avoids the DB
-lookup.
-
-Cache is per-process; on a multi-node cluster, a duplicate POST that
-lands on a different node still hits the DB, which is correct — the DB
-is the source of truth and is replicated by /cluster/sync (R5).
-
-24h TTL anchored at ``created_at`` of the original Run (matches the
-DB-side check). Bounded size to keep memory predictable; LRU eviction.
+Within one gateway database, the creation transaction owns the claim
+until it commits the Run and seed messages. Only committed Runs enter
+the cache. Keep the original creation time on replay. Separate databases
+cannot arbitrate simultaneous requests across nodes.
 """
 
 from __future__ import annotations
@@ -20,7 +12,11 @@ import time
 from collections import OrderedDict
 from threading import Lock
 
-from app.runs.tokens import DEFAULT_CONTEXT_LENGTH  # unused; here to keep import tight  # noqa
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.db import Run, RunIdempotency
 
 TTL_SEC = 24 * 60 * 60
 DEFAULT_MAX_SIZE = 10_000
@@ -100,3 +96,52 @@ def clear() -> None:
 
 def size() -> int:
     return len(_GLOBAL_CACHE)
+
+
+async def claim_or_replay(
+    db: AsyncSession, key_id: str, request_id: str, run_id: str, now: float
+) -> Run | None:
+    """Return the saved Run, or claim its slot in the caller's creation transaction."""
+    cached = get(key_id, request_id)
+    if cached is not None:
+        run = await db.scalar(select(Run).where(Run.id == cached, Run.api_key_id == key_id))
+        if run is not None:
+            return run
+        invalidate(key_id, request_id)
+
+    link = RunIdempotency
+    lookup = (
+        select(link.run_id, link.created_at, Run)
+        .outerjoin(Run, (Run.id == link.run_id) & (Run.api_key_id == key_id))
+        .where(link.api_key_id == key_id, link.idempotency_key == request_id)
+    )
+    previous = (await db.execute(lookup)).one_or_none()
+    if previous is not None:
+        prior_id, created_at, run = previous
+        if run is not None and now - created_at < TTL_SEC:
+            put(key_id, request_id, prior_id, created_at)
+            return run
+
+    claim = insert(link).values(
+        api_key_id=key_id, idempotency_key=request_id, run_id=run_id, created_at=now
+    )
+    columns = [link.api_key_id, link.idempotency_key]
+    if previous is None:
+        claim = claim.on_conflict_do_nothing(index_elements=columns)
+    else:
+        # Replace an expired or orphaned link only if it is still the one we read.
+        claim = claim.on_conflict_do_update(
+            index_elements=columns,
+            set_={"run_id": run_id, "created_at": now},
+            where=(link.run_id == prior_id) & (link.created_at == created_at),
+        )
+    if (await db.execute(claim)).rowcount == 1:
+        return None
+
+    # Another transaction committed first. Read its result and release the writer.
+    winner_id, claimed_at, winner = (await db.execute(lookup)).one()
+    if winner is None:
+        raise RuntimeError("Run claim has no matching owner")
+    await db.commit()
+    put(key_id, request_id, winner_id, claimed_at)
+    return winner

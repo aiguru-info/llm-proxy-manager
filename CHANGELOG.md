@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.51 (unreleased)
+
+- Concurrent requests to create the same Run on one gateway now return
+  the saved Run. A caller may reuse its request ID after 24 hours.
+  Failed transactions leave no entry in the retry cache.
+
 ### v5.23.50 (unreleased)
 
 - A Run listener now receives events published while it replays earlier

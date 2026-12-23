@@ -225,6 +225,15 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run creation retries
+
+A SQLite transaction claims the API key and request ID pair and stores
+the Run, seed messages and any initial event together. Only the creator
+starts a worker. A contender reuses the saved result. An expired or
+orphaned link is replaced only if it still points to the observed Run
+with the observed timestamp. The local cache warms after commit and
+preserves the original expiration. This guarantee covers one database.
+
 ## Run stream resume
 
 Each listener subscribes before yielding its replay snapshot. New
