@@ -42,8 +42,8 @@ def _parse_iso_or_none(v):
         return None
 
 
-def _block_timestamp(value):
-    """Block rows use offset-free UTC on disk, including after a peer round trip."""
+def _peer_timestamp(value):
+    """Use offset-free UTC for comparisons with stored block and key timestamps."""
     if isinstance(value, (datetime, str)):
         try:
             return _parse_iso_naive_utc(value)
@@ -59,8 +59,8 @@ async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
     changed = False
     for row in rows:
         ip = (row.get("ip") or "").strip()
-        added = _block_timestamp(row.get("added_at"))
-        removed = _block_timestamp(row.get("deleted_at"))
+        added = _peer_timestamp(row.get("added_at"))
+        removed = _peer_timestamp(row.get("deleted_at"))
         # A malformed removal must not turn into a request to reinstate a block.
         if not ip or added is None or (row.get("deleted_at") is not None and removed is None):
             continue
@@ -72,7 +72,7 @@ async def _apply_blocked_ips(db: AsyncSession, rows: list[dict]) -> bool:
             # A new tombstone does not affect the cached set of live blocks.
             changed |= removed is None
         else:
-            local = _block_timestamp(existing.deleted_at) or _block_timestamp(existing.added_at)
+            local = _peer_timestamp(existing.deleted_at) or _peer_timestamp(existing.added_at)
             incoming = removed or added
             if local is not None and (incoming, removed is not None) <= (
                 local,
@@ -607,50 +607,26 @@ def _parse_iso_naive_utc(v):
 
 
 def _parse_iso_keep_naive(v):
-    """Like ``_parse_iso_naive_utc`` but accepts both ``datetime`` and
-    ``str`` without further normalization — used for the api_keys
-    ``deleted_at`` field which is a plain datetime column.
-
-    v5.0.25 / Batch 4 (BUG-064) — returns ``None`` on any unrecognized
-    type (int, float, dict, list, …) and logs a debug breadcrumb,
-    rather than silently returning the raw value. Pre-fix, a peer
-    pushing ``deleted_at: 1780777200`` (Unix timestamp) would get
-    that int stored as-is, and the next LWW comparison against a
-    real ``datetime`` would raise TypeError and crash the section.
-    """
-    from datetime import datetime as _dt
-
-    if v is None or v == "":
-        return None
-    if isinstance(v, _dt):
+    """Read optional cluster peer timestamps. Never log the supplied value."""
+    if isinstance(v, datetime):
         return v
     if isinstance(v, str):
         try:
-            return _dt.fromisoformat(v.replace("Z", "+00:00"))
+            return datetime.fromisoformat(v.replace("Z", "+00:00"))
         except ValueError:
             return None
-    # Unrecognized type — defensive fallback so a malformed peer
-    # payload skips the field rather than poisoning the sync section.
-    import logging as _lg
-
-    _lg.getLogger(__name__).warning(
-        "_parse_iso_keep_naive: unrecognized type=%s value=%r — "
-        "returning None (pre-v5.0.25 would have stored as-is and "
-        "crashed the next LWW comparison).",
-        type(v).__name__,
-        str(v)[:80],
-    )
+    if v is not None:
+        logger.warning("cluster_sync.invalid_timestamp type=%s", type(v).__name__)
     return None
 
 
-async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float]:
+async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float] | None:
     """v5.0.10 — extracted from ``apply_sync``. Merge incoming api_keys.
 
     Returns the ``peer_costs`` dict (key_id → total_cost_usd reported by
-    the peer for this row) that the caller folds into the per-peer
-    cost-tracking map ``_peer_key_costs[source_node]``.
-
-    The merge semantics are unchanged from the original inline block:
+    the peer for this row), or None when a deletion cannot be interpreted.
+    The caller commits the valid rows and reports an incomplete delivery
+    without replacing the previous budget snapshot in that case.
 
     - **Tombstone-aware** (v3.0.20): a peer's ``deleted_at`` propagates
       locally when we have no tombstone OR peer's stamp is newer; a
@@ -678,8 +654,16 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
     from app.models.db import ApiKey
 
     peer_costs: dict[str, float] = {}
+    complete = True
     for k_data in rows:
-        peer_deleted_at = _parse_iso_keep_naive(k_data.get("deleted_at"))
+        if not isinstance(k_data, dict) or not isinstance(k_data.get("key_hash"), str):
+            complete = False
+            continue
+        raw_deleted_at = k_data.get("deleted_at")
+        peer_deleted_at = _peer_timestamp(raw_deleted_at)
+        if raw_deleted_at is not None and peer_deleted_at is None:
+            complete = False
+            continue
         peer_user_edit_at = k_data.get("last_user_edit_at")
         if peer_user_edit_at is not None:
             try:
@@ -691,13 +675,13 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
         )
         existing = result.scalar_one_or_none()
         if existing:
-            if peer_deleted_at and (
-                existing.deleted_at is None or peer_deleted_at >= existing.deleted_at
-            ):
-                existing.deleted_at = peer_deleted_at
+            if peer_deleted_at is not None or existing.deleted_at is not None:
+                # A normal edit cannot undo a deletion, even if it has a later edit stamp.
+                local = _peer_timestamp(existing.deleted_at)
+                if peer_deleted_at is not None and (local is None or peer_deleted_at > local):
+                    existing.deleted_at = peer_deleted_at
                 existing.enabled = False
-                continue
-            if existing.deleted_at is not None and peer_deleted_at is None:
+                peer_costs.pop(existing.id, None)
                 continue
             local_user_edit = existing.last_user_edit_at
             if peer_user_edit_at is not None and local_user_edit is not None:
@@ -777,8 +761,10 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
             if peer_user_edit_at is not None:
                 existing.last_user_edit_at = peer_user_edit_at
         else:
-            if peer_deleted_at is not None:
+            if any(not isinstance(k_data.get(f), str) for f in ("id", "name", "key_prefix")):
+                complete = False
                 continue
+            # Keep a deletion even on first sight. A delayed edit must see that decision.
             db.add(
                 ApiKey(
                     id=k_data["id"],
@@ -786,7 +772,8 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
                     key_hash=k_data["key_hash"],
                     key_prefix=k_data["key_prefix"],
                     key_type=k_data.get("key_type", "standard"),
-                    enabled=k_data.get("enabled", True),
+                    enabled=peer_deleted_at is None and k_data.get("enabled", True),
+                    deleted_at=peer_deleted_at,
                     spending_cap_usd=k_data.get("spending_cap_usd"),
                     rate_limit_rpm=k_data.get("rate_limit_rpm"),
                     semantic_cache_enabled=bool(k_data.get("semantic_cache_enabled", False)),
@@ -809,9 +796,9 @@ async def _apply_api_keys(db: AsyncSession, rows: list[dict]) -> dict[str, float
                 )
             )
         key_id = k_data.get("id")
-        if key_id and "total_cost_usd" in k_data:
+        if peer_deleted_at is None and key_id and "total_cost_usd" in k_data:
             peer_costs[key_id] = float(k_data["total_cost_usd"])
-    return peer_costs
+    return peer_costs if complete else None
 
 
 async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:

@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.11 (unreleased)
+
+- Preserve API key deletions across reordered peer deliveries. Commit
+  valid key updates even when another record has a malformed timestamp
+  and keep diagnostic messages free of timestamp values.
+
 ### v5.23.10 (unreleased)
 
 - Preserve the latest IP block or removal when peer updates arrive out of
