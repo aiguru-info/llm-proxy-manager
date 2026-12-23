@@ -225,6 +225,19 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Provider edit times during synchronization
+
+A provider import keeps the timestamps selected by the receiver.
+When the row changes, the receiver marks those values explicit for
+the database write. SQLite reserves the writer before the first eligible
+change and reads the provider again. This protects an operator edit made
+during the first lookup. A replay of identical provider fields skips
+the writer, even if the operator time was never set.
+
+The explicit timestamps prevent an equal or absent operator time
+from being replaced by the time of receipt. The ordinary local edit
+listener remains active.
+
 ## Routing discovery cache policy
 
 The LMRH v2 router applies the private cache policy when sending

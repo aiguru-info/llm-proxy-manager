@@ -1,3 +1,11 @@
+# Provider edit times during sync (5.23.58 candidate)
+
+When a gateway accepts a peer update, it preserves the edit times
+used to compare later changes. This includes matching or absent edit
+times. The receiver rechecks for concurrent edits before writing.
+Review earlier disagreements against intended settings on both
+gateways. An older receiver can still assign a new edit time.
+
 # Routing discovery errors (5.23.57 candidate)
 
 LMRH v2 rejects invalid, unavailable or rate-limited requests with

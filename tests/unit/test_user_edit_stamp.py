@@ -180,3 +180,187 @@ async def test_no_change_no_bump(fresh_provider):
     async with AsyncSessionLocal() as db:
         p = (await db.execute(select(Provider).where(Provider.id == "stamp-test"))).scalar_one()
     assert p.last_user_edit_at == 1000.0
+
+
+@pytest.mark.parametrize("stamp", [1000.0, None])
+@pytest.mark.parametrize("change", ["priority", "default_model"])
+async def test_delayed_peer_refresh_cannot_outrank_an_admin_edit(fresh_provider, stamp, change):
+    from datetime import datetime, timedelta
+
+    from app.cluster.sync_handlers import _apply_providers
+    from app.models.db import Provider
+
+    start = datetime(2026, 1, 1)
+    later = start + timedelta(minutes=1)
+    async with fresh_provider() as db:
+        row = await db.get(Provider, "stamp-test")
+        row.last_user_edit_at = stamp
+        row.updated_at = start
+        await db.commit()
+        incoming = {
+            "id": "stamp-test",
+            "last_user_edit_at": stamp,
+            "updated_at": later.isoformat(),
+            change: 11 if change == "priority" else "new-model",
+        }
+        await _apply_providers(db, [incoming])
+        await db.commit()
+        await db.refresh(row)
+        assert getattr(row, change) == incoming[change]
+        assert row.last_user_edit_at == stamp and row.updated_at == later
+
+        # An administrator acted after the original edit but before delivery.
+        manual = dict(incoming, enabled=False, last_user_edit_at=1200.0)
+        await _apply_providers(db, [manual])
+        await db.commit()
+        await db.refresh(row)
+        assert not row.enabled and row.last_user_edit_at == 1200.0
+        row.enabled = True
+        await db.commit()
+        await db.refresh(row)
+        assert row.enabled and row.last_user_edit_at > 1200.0
+
+
+@pytest.mark.parametrize("stamp", [1000.0, None])
+async def test_peer_tombstone_is_not_a_new_local_edit(fresh_provider, stamp):
+    from datetime import datetime, timedelta
+
+    from app.cluster.sync_handlers import _apply_providers
+    from app.models.db import Provider
+
+    start = datetime(2026, 1, 1)
+    async with fresh_provider() as db:
+        row = await db.get(Provider, "stamp-test")
+        row.last_user_edit_at = stamp
+        row.updated_at = start
+        await db.commit()
+        removed = (start - timedelta(minutes=5)).isoformat()
+        await _apply_providers(db, [{"id": row.id, "deleted_at": removed, "updated_at": removed}])
+        await db.commit()
+        await db.refresh(row)
+        assert not row.enabled and row.deleted_at is not None
+        assert row.last_user_edit_at == stamp and row.updated_at == start
+
+
+async def test_legacy_replay_preserves_clocks_without_an_update(fresh_provider):
+    from datetime import datetime
+
+    from sqlalchemy import event
+
+    from app.cluster.sync_handlers import _apply_providers
+    from app.models.db import Provider
+
+    instant = datetime(2026, 1, 1)
+    async with fresh_provider() as db:
+        row = await db.get(Provider, "stamp-test")
+        row.last_user_edit_at = None
+        row.updated_at = instant
+        await db.commit()
+        incoming = {"id": "stamp-test", "priority": 14, "updated_at": instant.isoformat()}
+        await _apply_providers(db, [incoming])
+        await db.commit()
+        await db.refresh(row)
+        assert row.priority == 14 and row.updated_at == instant
+        assert row.last_user_edit_at is None
+
+        writes = []
+        conn = (await db.connection()).sync_connection
+
+        @event.listens_for(conn, "before_cursor_execute")
+        def track_updates(connection, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("UPDATE"):
+                writes.append(True)
+
+        await _apply_providers(db, [incoming])
+        await db.flush()
+        assert not writes
+
+
+@pytest.mark.parametrize("field", ["priority", "oauth_expires_at"])
+async def test_operator_edit_between_sync_lookup_and_write_wins(fresh_provider, monkeypatch, field):
+    from datetime import datetime
+
+    from app.cluster.sync_handlers import _apply_providers
+    from app.models.db import Provider
+
+    async with fresh_provider() as db:
+        row = await db.get(Provider, "stamp-test")
+        row.updated_at = datetime(2026, 1, 1)
+        await db.commit()
+
+    async with fresh_provider() as receiver:
+        # Retain the identity to exercise the second read in the same session.
+        cached = await receiver.get(Provider, "stamp-test")
+        saved_stamp = None
+
+        def after_first_lookup(read):
+            async def interleave(statement, *args, **kwargs):
+                nonlocal saved_stamp
+                result = await read(statement, *args, **kwargs)
+                if statement.is_select and saved_stamp is None:
+                    async with fresh_provider() as operator:
+                        row = await operator.get(Provider, "stamp-test")
+                        row.enabled = False
+                        row.priority = 72
+                        await operator.commit()
+                        saved_stamp = row.last_user_edit_at
+                return result
+
+            return interleave
+
+        monkeypatch.setattr(receiver, "execute", after_first_lookup(receiver.execute))
+        monkeypatch.setattr(receiver, "scalar", after_first_lookup(receiver.scalar))
+        update = {
+            "id": "stamp-test",
+            "updated_at": "2026-01-02T00:00:00",
+            "last_user_edit_at": 1000.0,
+            field: 31,
+        }
+        await _apply_providers(receiver, [update])
+        await receiver.commit()
+        await receiver.refresh(cached)
+        assert not cached.enabled and cached.priority == 72
+        assert cached.last_user_edit_at == saved_stamp and saved_stamp > 1000.0
+        assert cached.oauth_expires_at is None
+
+
+async def test_stale_provider_batch_does_not_reserve_a_writer(fresh_provider):
+    from sqlalchemy import event
+
+    from app.cluster.sync_handlers import _apply_providers
+
+    async with fresh_provider() as db:
+        conn = (await db.connection()).sync_connection
+
+        @event.listens_for(conn, "before_cursor_execute")
+        def read_only(connection, cursor, statement, parameters, context, executemany):
+            assert not statement.lstrip().upper().startswith("UPDATE")
+
+        await _apply_providers(db, [{"id": "stamp-test", "last_user_edit_at": 500.0}])
+        await db.flush()
+
+
+async def test_complete_legacy_delivery_does_not_wait_for_an_unrelated_writer(fresh_provider):
+    import asyncio
+
+    from app.cluster.manager import _build_sync_payload
+    from app.cluster.sync_handlers import _apply_providers
+    from app.models.db import Provider
+
+    async with fresh_provider() as db:
+        row = await db.get(Provider, "stamp-test")
+        row.last_user_edit_at = None
+        await db.commit()
+        await db.refresh(row)
+        providers = (await _build_sync_payload(db))["providers"]
+        payload = next(item for item in providers if item["id"] == row.id)
+
+    async with fresh_provider() as writer, fresh_provider() as receiver:
+        # Hold the SQLite writer while the receiver handles an exact replay.
+        writer.add(Provider(id="hold", name="hold-transaction", provider_type="openai"))
+        await writer.flush()
+        try:
+            await asyncio.wait_for(_apply_providers(receiver, [payload]), timeout=2)
+            await receiver.commit()
+        finally:
+            await writer.rollback()

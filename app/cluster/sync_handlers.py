@@ -906,6 +906,36 @@ async def _apply_api_keys(
     return (peer_costs if complete else None), policy_keys
 
 
+def _same_provider_fields(row, incoming: dict) -> bool:
+    """Recognize exact replays, including older rows with no operator timestamp."""
+    for name, value in incoming.items():
+        if name not in row.__mapper__.column_attrs:
+            return False
+        current = getattr(row, name)
+        if isinstance(current, datetime):
+            current = current.isoformat()
+        if current != value:
+            return False
+    return True
+
+
+def _accept_provider(row, edited: float | None, updated: datetime | None, deleted: datetime | None):
+    """Compare the incoming decision before and after reserving the writer."""
+    if row is None:
+        return deleted is None
+    if deleted and not row.deleted_at:
+        return True
+    if row.deleted_at and (updated is None or row.deleted_at >= updated):
+        return False
+    if row.last_user_edit_at is None:
+        return updated is None or row.updated_at is None or updated >= row.updated_at
+    if edited is None:
+        return False
+    if edited != row.last_user_edit_at:
+        return edited > row.last_user_edit_at
+    return updated is not None and row.updated_at is not None and updated > row.updated_at
+
+
 async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:
     """v5.0.10 — extracted from ``apply_sync``. Merge incoming providers.
 
@@ -937,9 +967,25 @@ async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:
     - **CB state init**: calls ``register_provider`` on freshly inserted
       rows so the circuit-breaker state is set up immediately.
     """
+    from app.models._user_edit_stamp import preserve_imported_timestamps, reserve_provider_writer
     from app.models.db import Provider
     from app.monitoring.status import register_provider
 
+    if not rows:
+        return
+
+    async def current(data):
+        # A different transaction can commit between lookups. Refresh an
+        # existing ORM identity as well as reading newly inserted rows.
+        query = (
+            select(Provider).limit(1).with_for_update().execution_options(populate_existing=True)
+        )
+        row = await db.scalar(query.where(Provider.id == data["id"]))
+        if row is None:
+            row = await db.scalar(query.where(Provider.name == data["name"]))
+        return row
+
+    reserved = db.get_bind().dialect.name != "sqlite"
     for p_data in rows:
         peer_deleted_at = _parse_iso_naive_utc(p_data.get("deleted_at"))
         peer_updated_at = _parse_iso_naive_utc(p_data.get("updated_at"))
@@ -950,13 +996,17 @@ async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:
             except (TypeError, ValueError):
                 peer_user_edit_at = None
 
-        result = await db.execute(select(Provider).where(Provider.id == p_data["id"]).limit(1))
-        existing = result.scalar_one_or_none()
-        if existing is None:
-            result2 = await db.execute(
-                select(Provider).where(Provider.name == p_data["name"]).limit(1)
-            )
-            existing = result2.scalar_one_or_none()
+        existing = await current(p_data)
+        if not reserved:
+            if not _accept_provider(existing, peer_user_edit_at, peer_updated_at, peer_deleted_at):
+                continue
+            if existing is not None and _same_provider_fields(existing, p_data):
+                continue
+            # SQLite ignores FOR UPDATE. Only reserve on the first eligible
+            # change, then recheck the winning row under the write lock.
+            await reserve_provider_writer(db)
+            reserved = True
+            existing = await current(p_data)
 
         if existing is not None:
             local_updated = existing.updated_at
@@ -967,6 +1017,7 @@ async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:
                 existing.enabled = False
                 if peer_updated_at and (local_updated is None or peer_updated_at > local_updated):
                     existing.updated_at = peer_updated_at
+                preserve_imported_timestamps(existing)
                 try:
                     from app.routing.circuit_breaker import (
                         _auth_failed as _cb_auth_failed,
@@ -981,27 +1032,7 @@ async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:
                     pass
                 continue
 
-            if local_deleted and (peer_updated_at is None or local_deleted >= peer_updated_at):
-                continue
-
-            local_user_edit = existing.last_user_edit_at
-            if peer_user_edit_at is not None and local_user_edit is not None:
-                if peer_user_edit_at != local_user_edit:
-                    accept = peer_user_edit_at > local_user_edit
-                else:
-                    accept = (
-                        peer_updated_at is not None
-                        and local_updated is not None
-                        and peer_updated_at > local_updated
-                    )
-            elif local_user_edit is not None and peer_user_edit_at is None:
-                accept = False
-            else:
-                accept = (
-                    peer_updated_at is None
-                    or local_updated is None
-                    or peer_updated_at >= local_updated
-                )
+            accept = _accept_provider(existing, peer_user_edit_at, peer_updated_at, peer_deleted_at)
             if accept:
                 # v5.22.46 (BUG-112) — capture credential material before the
                 # merge. A re-auth (oauth-rotate) or background token refresh
@@ -1093,6 +1124,7 @@ async def _apply_providers(db: AsyncSession, rows: list[dict]) -> None:
                     existing.updated_at = peer_updated_at
                 if peer_user_edit_at is not None:
                     existing.last_user_edit_at = peer_user_edit_at
+                preserve_imported_timestamps(existing)
                 # v5.22.46 (BUG-112) — credentials rotated upstream: give this
                 # node's breaker a clean slate so the fresh token is tried at
                 # once instead of waiting out a stale exponential hold-down.

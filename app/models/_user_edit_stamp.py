@@ -59,7 +59,7 @@ import time
 
 from sqlalchemy import event, inspect, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm.attributes import History, set_committed_value
+from sqlalchemy.orm.attributes import History, flag_modified, set_committed_value
 
 from app.models.db import Provider
 
@@ -116,6 +116,21 @@ def _bump_user_edit_at_on_meaningful_change(mapper, connection, target):
         target.id,
         new_ts,
     )
+
+
+async def reserve_provider_writer(db: AsyncSession) -> None:
+    """Reserve SQLite's writer slot until the provider section commits."""
+    await db.execute(update(Provider).where(False).values(updated_at=Provider.updated_at))
+
+
+def preserve_imported_timestamps(row: Provider) -> None:
+    """Keep the accepted peer clocks, even for ties and older rows without an edit time."""
+    # Assigning an equal value leaves no ORM history. A changed priority or
+    # other setting would then look like a new local edit at flush time.
+    # Mark both clocks explicit only for a real change so replay stays a no-op.
+    if any(attr.history.has_changes() for attr in inspect(row).attrs):
+        flag_modified(row, "last_user_edit_at")
+        flag_modified(row, "updated_at")
 
 
 async def repair_priority(db: AsyncSession, row: Provider, priority: int) -> bool:
