@@ -6,12 +6,9 @@ throwaway instance (``LLMPROXY_TEST_EPHEMERAL=1``, see tests/_ephemeral.py)
 rather than pointing at ``https://www.voipguru.org/llm-proxy``. That property
 is easy to lose one commit at a time, so it is asserted rather than trusted.
 
-A test that genuinely needs the shared nginx estate — the v1 proxy, the
-coordinator hub, paperless, real cluster peers — is fine. It just has to carry
-the ``shared_deployment`` marker, which skips it unless the run explicitly
-targets a real deployment. Without the marker it would quietly pass on any
-runner with egress and quietly fail everywhere else, which is the situation this
-whole change exists to end.
+The historical checks for other services carry a shared_deployment
+marker. Collection excludes them in all modes. Authorized shared runs
+select just four anonymous GETs using the explicit proxy base URL.
 
 Checked per FILE, not per line: the marker usually sits on the class, so a
 line-based grep cannot see it.

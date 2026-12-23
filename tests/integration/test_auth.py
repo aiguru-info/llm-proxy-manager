@@ -1,5 +1,8 @@
 """Auth API tests — login, logout, session, unauthorized access."""
 
+import os
+import re
+
 import requests
 
 from tests.conftest import ADMIN_PASS, ADMIN_USER, BASE_URL
@@ -32,36 +35,45 @@ class TestLogin:
         assert r.json()["username"] == ADMIN_USER
 
 
+def _anonymous_read(path):
+    # A shared test must never use ambient credentials, follow redirects or
+    # share cookies between checks. Keep normal certificate verification.
+    with requests.Session() as client:
+        client.trust_env = False
+        client.verify = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or True
+        return client.get(
+            BASE_URL + path,
+            headers={"X-Requested-With": "XMLHttpRequest"},
+            timeout=8,
+            allow_redirects=False,
+        )
+
+
 class TestUnauthorized:
     def test_providers_requires_auth(self):
-        s = requests.Session()
-        s.headers["X-Requested-With"] = "XMLHttpRequest"
-        r = s.get(f"{BASE_URL}/api/providers")
-        assert r.status_code == 401
+        assert _anonymous_read("/api/providers").status_code == 401
 
     def test_settings_requires_auth(self):
-        s = requests.Session()
-        s.headers["X-Requested-With"] = "XMLHttpRequest"
-        r = s.get(f"{BASE_URL}/api/settings")
-        assert r.status_code == 401
+        assert _anonymous_read("/api/settings").status_code == 401
 
     def test_apikeys_requires_auth(self):
-        s = requests.Session()
-        s.headers["X-Requested-With"] = "XMLHttpRequest"
-        r = s.get(f"{BASE_URL}/api/keys")
-        assert r.status_code == 401
+        assert _anonymous_read("/api/keys").status_code == 401
 
     def test_health_is_public(self):
-        """Health endpoint must be reachable without auth (used by cluster peers)."""
-        import re
-
-        r = requests.get(f"{BASE_URL}/health")
-        assert r.status_code == 200
-        d = r.json()
-        assert "status" in d
-        # Don't pin to a specific version — it changes every release.
-        # Just confirm it's a semver-ish string.
-        assert re.match(r"^\d+\.\d+\.\d+", d["version"]), f"unexpected version: {d['version']!r}"
+        response = _anonymous_read("/health")
+        assert response.status_code == 200
+        body = response.json()
+        expected = {"status", "version", "healthyProviders", "totalProviders"}
+        if not isinstance(body, dict) or set(body) != expected:
+            raise AssertionError("Public heartbeat must have exactly four fields")
+        healthy, total = body["healthyProviders"], body["totalProviders"]
+        if type(healthy) is not int or type(total) is not int or not 0 <= healthy <= total:
+            raise AssertionError("Invalid public provider counts")
+        if body["status"] != ("healthy" if healthy else "degraded"):
+            raise AssertionError("Unexpected public health status")
+        version = body["version"]
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            raise AssertionError("Unexpected public version format")
 
 
 class TestLogout:

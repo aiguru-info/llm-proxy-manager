@@ -110,12 +110,10 @@ class TestNoLeakedCredentialsAnywhere:
         "tests/integration/test_manual_override_flow.py",
     ],
 )
-class TestCredentialsComeFromTheEnvironment:
-    def test_reads_password_from_env(self, path):
+class TestDisposableCredentials:
+    def test_never_reads_operator_password(self, path):
         src = Path(path).read_text(encoding="utf-8")
-        assert "LLMPROXY_TEST_ADMIN_PASS" in src, (
-            f"{path} must read the admin password from the environment"
-        )
+        assert "LLMPROXY_TEST_ADMIN_PASS" not in src
 
     def test_no_quoted_password_assignment(self, path):
         """ADMIN_PASS must never be assigned a string literal again."""

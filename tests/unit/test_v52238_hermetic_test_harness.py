@@ -103,8 +103,7 @@ def test_no_hardcoded_admin_password_in_tests():
             if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                 offenders.append(f"{path}:{node.lineno}")
     assert not offenders, (
-        f"hardcoded admin password at {offenders} — read it from "
-        "LLMPROXY_TEST_ADMIN_PASS, or import ADMIN_PASS from tests.conftest"
+        f"Import the disposable ADMIN_PASS from tests.conftest. Literal found at {offenders}"
     )
 
 
@@ -143,8 +142,7 @@ def test_tombstone_purge_never_runs_against_an_ephemeral_instance():
     """Purging tombstones in a DB that is seconds from deletion is waste; doing
     it to someone else's deployment is worse."""
     src = _conftest()
-    purge = src.split("def pytest_sessionfinish", 1)[1]
-    assert "LIVE_TARGET_IS_SHARED" in purge
+    assert "_purge-test-tombstones" not in src
 
 
 # ── 3. The ephemeral harness ─────────────────────────────────────────────────

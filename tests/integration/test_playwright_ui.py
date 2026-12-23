@@ -23,14 +23,8 @@ from playwright.sync_api import Page, expect
 #     at a shared deployment;
 from tests.conftest import ADMIN_PASS, ADMIN_USER, BASE_URL  # noqa: F401
 
-# v5.22.12 — credential moved out of source, matching tests/conftest.py
-# (v4.4.29). This file kept the plaintext production admin password long
-# after conftest.py was fixed, so it stayed readable by anyone on the
-# public repo — confirmed 2026-08-12 by fetching it anonymously from
-# raw.githubusercontent.com. Shared instances use LLMPROXY_TEST_ADMIN_PASS;
-# isolated runs provision their own disposable administrator.
 
-
+# Only the disposable gateway provisions a test administrator.
 def login(page: Page):
     last_err = None
     for attempt in range(2):
