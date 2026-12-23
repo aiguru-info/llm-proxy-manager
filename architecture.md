@@ -243,8 +243,11 @@ Administrator authorization is required for both.
 
 Before offering an asynchronous Run, admission checks that the selected
 Ollama provider has no configured API key and its default model matches
-the request. An implicit latest tag counts as the same model. If either
-check fails, the original capacity response and retry interval remain.
+the request. An implicit latest tag counts as the same model. If the selected
+keyless provider has a different default, an eligible asynchronous
+request may use another ranked default on that same Ollama endpoint
+under the same owner. The original route remains unchanged for direct
+dispatch. With no matching provider the original retry response remains.
 The worker checks both conditions again against the current configuration
 before preparing the model and immediately before inference.
 

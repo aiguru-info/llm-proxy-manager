@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.44 (unreleased)
+
+- For local queue requests only, consider the matching model among
+  eligible providers on the same keyless backend under the same owner.
+  Explicit provider pins and ordinary synchronous routing are unchanged.
+
 ### v5.23.43 (unreleased)
 
 - Show the estimated ChatGPT subscription reset to administrators
