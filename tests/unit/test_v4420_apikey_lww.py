@@ -27,31 +27,7 @@ import re
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
-
-
-@pytest_asyncio.fixture
-async def fresh_db():
-    """Drop + recreate so a cached DB file from prior test runs picks
-    up new columns. v4.4.18's variant assumed all columns already
-    existed; v4.4.20 adds ``last_user_edit_at``, so we must rebuild
-    the api_keys table — ``create_all`` alone is a no-op when the
-    table already exists with the old schema."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import ApiKey, Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(ApiKey.__table__.drop, checkfirst=True)
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-
+from sqlalchemy import select
 
 # ── Model + push-payload surface guards ──────────────────────────────
 
@@ -127,11 +103,11 @@ def test_patch_uses_walltime_for_stamp():
 
 
 @pytest.mark.asyncio
-async def test_lww_accepts_strictly_newer_peer(fresh_db):
+async def test_lww_accepts_strictly_newer_peer(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-newer",
@@ -168,11 +144,11 @@ async def test_lww_accepts_strictly_newer_peer(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_lww_rejects_strictly_older_peer(fresh_db):
+async def test_lww_rejects_strictly_older_peer(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-older",
@@ -209,13 +185,13 @@ async def test_lww_rejects_strictly_older_peer(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_lww_tie_keeps_local(fresh_db):
+async def test_lww_tie_keeps_local(isolated_sessions):
     """Anti-ping-pong: equal stamps → keep local. Mirrors the v3.0.63
     strict-greater fix on the provider side."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-tie",
@@ -253,13 +229,13 @@ async def test_lww_tie_keeps_local(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_lww_local_stamped_peer_unstamped_keeps_local(fresh_db):
+async def test_lww_local_stamped_peer_unstamped_keeps_local(isolated_sessions):
     """Conservative branch: real operator edit on local, peer payload
     has no stamp (legacy peer or background-only mutation). Keep local."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-lhs",
@@ -298,13 +274,13 @@ async def test_lww_local_stamped_peer_unstamped_keeps_local(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_lww_peer_stamped_local_unstamped_accepts(fresh_db):
+async def test_lww_peer_stamped_local_unstamped_accepts(isolated_sessions):
     """Upgrade path: legacy local row (last_user_edit_at NULL); peer
     has a fresh stamp. Accept and adopt the stamp."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-rhs",
@@ -341,13 +317,13 @@ async def test_lww_peer_stamped_local_unstamped_accepts(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_lww_neither_stamped_legacy_last_sync_wins(fresh_db):
+async def test_lww_neither_stamped_legacy_last_sync_wins(isolated_sessions):
     """Both legacy — preserve pre-v4.4.20 behavior (last sync wins)
     so a mixed-version fleet doesn't deadlock pending the upgrade."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-neither",
@@ -383,14 +359,14 @@ async def test_lww_neither_stamped_legacy_last_sync_wins(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_insert_path_carries_peer_stamp(fresh_db):
+async def test_insert_path_carries_peer_stamp(isolated_sessions):
     """When materializing a row a peer sent us (no local match),
     record the peer's stamp so the very next sync round-trip benefits
     from the LWW gate instead of going through legacy."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         await apply_sync(
             db,
             {

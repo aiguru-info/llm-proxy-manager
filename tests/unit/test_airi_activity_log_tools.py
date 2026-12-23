@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete
 
 from app.airi import tools
 from app.models.db import ActivityLog, Provider
@@ -21,19 +20,10 @@ def _now():
 
 
 @pytest_asyncio.fixture
-async def log_env():
+async def log_env(airi_sessions):
     """A provider plus a spread of activity-log rows: real 429s, timeouts,
     a background keepalive probe, healthy requests, and one stale error."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as c:
-        await c.execute(delete(ActivityLog))
-        await c.execute(delete(Provider).where(Provider.name.like("altool-%")))
-        await c.commit()
-    async with AsyncSessionLocal() as c:
+    async with airi_sessions() as c:
         p = Provider(name="altool-grok", provider_type="grok-web", priority=5, enabled=True)
         c.add(p)
         await c.commit()

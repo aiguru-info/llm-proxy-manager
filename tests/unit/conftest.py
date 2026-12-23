@@ -136,6 +136,33 @@ async def _dispose_engines_created_by_this_test():
 
 
 @pytest.fixture
+async def isolated_sessions():
+    """Build just the mapped tables, including support for legacy duplicate-row fixtures."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.models.db import Base
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        yield async_sessionmaker(engine, expire_on_commit=False)
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def airi_sessions(isolated_sessions, monkeypatch):
+    """Use the test session factory for both imported and lazy tool lookups."""
+    from app.airi import tools
+    from app.models import database
+
+    monkeypatch.setattr(tools, "AsyncSessionLocal", isolated_sessions)
+    monkeypatch.setattr(database, "AsyncSessionLocal", isolated_sessions)
+    return isolated_sessions
+
+
+@pytest.fixture
 async def run_owner_keys():
     """Real key rows for worker tests, including the ten-key concurrency case."""
     from sqlalchemy import delete

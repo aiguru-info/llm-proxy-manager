@@ -21,8 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 # ── Source guards: every handler must now have .limit(1) ─────────────
 
@@ -87,22 +86,8 @@ def test_hours_query_has_lower_bound():
 # ── Behavioral: apply_sync survives duplicate provider_ai_review ─────
 
 
-@pytest_asyncio.fixture
-async def fresh_db():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base, ProviderAiReview
-
-    async with engine.begin() as conn:
-        await conn.run_sync(ProviderAiReview.__table__.drop, checkfirst=True)
-        await conn.run_sync(Base.metadata.create_all)
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ProviderAiReview))
-        await cleanup.commit()
-
-
 @pytest.mark.asyncio
-async def test_apply_provider_ai_reviews_survives_duplicate(fresh_db):
+async def test_apply_provider_ai_reviews_survives_duplicate(isolated_sessions):
     """The exact BUG-079 repro: seed a duplicate (provider_id,
     captured_at) row, then apply a sync payload referencing it. Pre-fix
     this raised MultipleResultsFound; post-fix it must succeed."""
@@ -112,7 +97,7 @@ async def test_apply_provider_ai_reviews_survives_duplicate(fresh_db):
     from app.models.db import ProviderAiReview
 
     cap = datetime(2026, 5, 21, 12, 8, 9)
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         # Seed TWO rows with the same (provider_id, captured_at)
         for _ in range(2):
             db.add(
@@ -149,21 +134,16 @@ async def test_apply_provider_ai_reviews_survives_duplicate(fresh_db):
             .all()
         )
         assert len(rows) == 2, "apply must not delete/duplicate further"
+        assert sum(row.applied_at is not None for row in rows) == 1
 
 
 @pytest.mark.asyncio
-async def test_apply_caller_memory_survives_duplicate(fresh_db):
+async def test_apply_caller_memory_survives_duplicate(isolated_sessions):
     """BUG-080: caller_memory handler must also tolerate a duplicate."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base, CallerMemory
-
-    async with engine.begin() as conn:
-        await conn.run_sync(CallerMemory.__table__.drop, checkfirst=True)
-        await conn.run_sync(Base.metadata.create_all)
-
     from app.cluster.sync_handlers import _apply_caller_memory
+    from app.models.db import CallerMemory
 
-    async with AsyncSessionLocal() as db:
+    async with isolated_sessions() as db:
         for _ in range(2):
             db.add(
                 CallerMemory(
@@ -190,6 +170,7 @@ async def test_apply_caller_memory_survives_duplicate(fresh_db):
             ],
         )
         await db.commit()
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(CallerMemory))
-        await cleanup.commit()
+
+    async with isolated_sessions() as db:
+        rows = (await db.scalars(select(CallerMemory))).all()
+        assert sorted((row.content, row.updated_at) for row in rows) == [("x", 1.0), ("y", 2.0)]

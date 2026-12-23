@@ -3,32 +3,17 @@
 from __future__ import annotations
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete
+from sqlalchemy import select
 
 from app.airi import notify, notify_prefs
 from app.models.db import AiriNotificationPref
-
-
-@pytest_asyncio.fixture
-async def prefs_env():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as c:
-        await c.execute(delete(AiriNotificationPref))
-        await c.commit()
-    yield AsyncSessionLocal
-
 
 # ── get / set ────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_get_pref_default_for_unconfigured_user(prefs_env):
-    async with prefs_env() as db:
+async def test_get_pref_default_for_unconfigured_user(airi_sessions):
+    async with airi_sessions() as db:
         p = await notify_prefs.get_pref(db, "nobody")
     assert p["configured"] is False
     assert p["email"] is None
@@ -37,8 +22,8 @@ async def test_get_pref_default_for_unconfigured_user(prefs_env):
 
 
 @pytest.mark.asyncio
-async def test_set_pref_creates_then_upserts(prefs_env):
-    async with prefs_env() as db:
+async def test_set_pref_creates_then_upserts(airi_sessions):
+    async with airi_sessions() as db:
         out = await notify_prefs.set_pref(
             db,
             "alice",
@@ -51,7 +36,7 @@ async def test_set_pref_creates_then_upserts(prefs_env):
     assert out["email"] == "alice@example.com"
     assert out["categories"] == {"monitor": True, "automation": False}
     assert out["min_severity"] == "critical"
-    async with prefs_env() as db:
+    async with airi_sessions() as db:
         out2 = await notify_prefs.set_pref(
             db,
             "alice",
@@ -62,16 +47,14 @@ async def test_set_pref_creates_then_upserts(prefs_env):
         )
     assert out2["email"] == "alice2@example.com" and out2["enabled"] is False
     # exactly one row — it was updated, not duplicated
-    async with prefs_env() as db:
-        rows = (
-            await db.execute(delete(AiriNotificationPref).returning(AiriNotificationPref.id))
-        ).all()
+    async with airi_sessions() as db:
+        rows = (await db.scalars(select(AiriNotificationPref.id))).all()
     assert len(rows) == 1
 
 
 @pytest.mark.asyncio
-async def test_set_pref_rejects_bad_input(prefs_env):
-    async with prefs_env() as db:
+async def test_set_pref_rejects_bad_input(airi_sessions):
+    async with airi_sessions() as db:
         assert "error" in await notify_prefs.set_pref(
             db, "x", email="not-an-email", enabled=True, categories=None, min_severity="warning"
         )
@@ -81,8 +64,8 @@ async def test_set_pref_rejects_bad_input(prefs_env):
 
 
 @pytest.mark.asyncio
-async def test_set_pref_empty_email_allowed(prefs_env):
-    async with prefs_env() as db:
+async def test_set_pref_empty_email_allowed(airi_sessions):
+    async with airi_sessions() as db:
         out = await notify_prefs.set_pref(
             db, "x", email="", enabled=True, categories=None, min_severity="warning"
         )
@@ -93,8 +76,8 @@ async def test_set_pref_empty_email_allowed(prefs_env):
 
 
 @pytest.mark.asyncio
-async def test_resolve_filters_by_category_severity_enabled(prefs_env):
-    async with prefs_env() as db:
+async def test_resolve_filters_by_category_severity_enabled(airi_sessions):
+    async with airi_sessions() as db:
         await notify_prefs.set_pref(
             db,
             "alice",
@@ -117,7 +100,7 @@ async def test_resolve_filters_by_category_severity_enabled(prefs_env):
         await notify_prefs.set_pref(
             db, "dave", email="dave@e.com", enabled=False, categories=None, min_severity="info"
         )  # disabled
-    async with prefs_env() as db:
+    async with airi_sessions() as db:
         # monitor @ warning -> alice only (bob needs critical; carol no email; dave off)
         assert await notify_prefs.resolve_recipients(
             db, category="monitor", severity="warning"
@@ -136,8 +119,8 @@ async def test_resolve_filters_by_category_severity_enabled(prefs_env):
 
 
 @pytest.mark.asyncio
-async def test_airi_notify_fans_out_to_global_plus_subscribers(prefs_env, monkeypatch):
-    async with prefs_env() as db:
+async def test_airi_notify_fans_out_to_global_plus_subscribers(airi_sessions, monkeypatch):
+    async with airi_sessions() as db:
         await notify_prefs.set_pref(
             db,
             "alice",
@@ -164,8 +147,8 @@ async def test_airi_notify_fans_out_to_global_plus_subscribers(prefs_env, monkey
 
 
 @pytest.mark.asyncio
-async def test_airi_notify_respects_category_optout(prefs_env, monkeypatch):
-    async with prefs_env() as db:
+async def test_airi_notify_respects_category_optout(airi_sessions, monkeypatch):
+    async with airi_sessions() as db:
         await notify_prefs.set_pref(
             db,
             "alice",

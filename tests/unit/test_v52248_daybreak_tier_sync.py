@@ -22,25 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
-
-
-@pytest_asyncio.fixture
-async def fresh_db():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import ApiKey, Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-
+from sqlalchemy import select
 
 # ── Push payload coverage ────────────────────────────────────────
 
@@ -58,13 +40,13 @@ def test_push_payload_includes_daybreak_tier():
 
 
 @pytest.mark.asyncio
-async def test_daybreak_tier_propagates_on_update(fresh_db):
+async def test_daybreak_tier_propagates_on_update(isolated_sessions):
     """A peer authorizing a key (daybreak_tier='blue') must update the
     local row — the exact www1→www2 case that regressed."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="key-db-1",
@@ -99,13 +81,13 @@ async def test_daybreak_tier_propagates_on_update(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_daybreak_tier_set_on_insert(fresh_db):
+async def test_daybreak_tier_set_on_insert(isolated_sessions):
     """A freshly-materialized key from a peer must carry its
     authorization tier (full-field INSERT, BUG-084 discipline)."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         await apply_sync(
             db,
             {
@@ -128,13 +110,13 @@ async def test_daybreak_tier_set_on_insert(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_missing_daybreak_tier_doesnt_clobber(fresh_db):
+async def test_missing_daybreak_tier_doesnt_clobber(isolated_sessions):
     """A pre-v5.22.48 peer omits daybreak_tier entirely; it must NOT
     revoke a local authorization back to None."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="key-db-3",

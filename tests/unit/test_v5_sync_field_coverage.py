@@ -17,52 +17,17 @@ from __future__ import annotations
 import time
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
-
-
-@pytest_asyncio.fixture
-async def fresh_db():
-    """Drop + recreate api_keys / providers / compliance_events / policy
-    changes so prior runs' state doesn't leak in."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import (
-        ApiKey,
-        Base,
-        ComplianceEvent,
-        CompliancePolicyChange,
-        Provider,
-    )
-
-    async with engine.begin() as conn:
-        for table in (
-            ComplianceEvent.__table__,
-            CompliancePolicyChange.__table__,
-            ApiKey.__table__,
-            Provider.__table__,
-        ):
-            await conn.run_sync(table.drop, checkfirst=True)
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        for model in (ComplianceEvent, CompliancePolicyChange, ApiKey, Provider):
-            await cleanup.execute(delete(model))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        for model in (ComplianceEvent, CompliancePolicyChange, ApiKey, Provider):
-            await cleanup.execute(delete(model))
-        await cleanup.commit()
-
+from sqlalchemy import select
 
 # ── api_keys: blocked_companies + allowed_paths + debug_echo round-trip ──
 
 
 @pytest.mark.asyncio
-async def test_blocked_companies_propagates_on_update(fresh_db):
+async def test_blocked_companies_propagates_on_update(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-comp-1",
@@ -100,13 +65,13 @@ async def test_blocked_companies_propagates_on_update(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_blocked_companies_propagates_on_insert(fresh_db):
+async def test_blocked_companies_propagates_on_insert(isolated_sessions):
     """BUG-084-style coverage: a fresh peer-imported key carrying
     compliance fields must materialize them on insert, not at defaults."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         await apply_sync(
             db,
             {
@@ -137,11 +102,11 @@ async def test_blocked_companies_propagates_on_insert(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_provider_owner_company_propagates_on_update(fresh_db):
+async def test_provider_owner_company_propagates_on_update(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import Provider
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p-1",
@@ -174,11 +139,11 @@ async def test_provider_owner_company_propagates_on_update(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_provider_owner_company_propagates_on_insert(fresh_db):
+async def test_provider_owner_company_propagates_on_insert(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import Provider
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         await apply_sync(
             db,
             {
@@ -200,7 +165,7 @@ async def test_provider_owner_company_propagates_on_insert(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_provider_owner_company_invalidates_blocklist_cache(fresh_db):
+async def test_provider_owner_company_invalidates_blocklist_cache(isolated_sessions):
     """A provider owner_company change must clear the blocklist cache —
     otherwise the next request keeps the stale provider filter for up to
     30s and a banned provider can slip through."""
@@ -208,7 +173,7 @@ async def test_provider_owner_company_invalidates_blocklist_cache(fresh_db):
     from app.compliance import policy
     from app.models.db import Provider
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p-cache",
@@ -252,11 +217,11 @@ async def test_provider_owner_company_invalidates_blocklist_cache(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_compliance_event_inserted_on_first_sight(fresh_db):
+async def test_compliance_event_inserted_on_first_sight(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey, ComplianceEvent
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-evt",
@@ -301,13 +266,13 @@ async def test_compliance_event_inserted_on_first_sight(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_compliance_event_duplicate_audit_id_skipped(fresh_db):
+async def test_compliance_event_duplicate_audit_id_skipped(isolated_sessions):
     """Receiver must dedupe on audit_id — pushing the same row twice
     leaves exactly one DB row (idempotent on the re-push window)."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey, ComplianceEvent
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="k-dup",
@@ -360,11 +325,11 @@ async def test_compliance_event_duplicate_audit_id_skipped(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_compliance_policy_change_dedup_on_id(fresh_db):
+async def test_compliance_policy_change_dedup_on_id(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import CompliancePolicyChange
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         # Push twice; the second must be a no-op.
         payload = {
             "compliance_policy_changes": [

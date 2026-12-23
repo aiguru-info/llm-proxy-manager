@@ -5,36 +5,10 @@ from __future__ import annotations
 import secrets
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.airi import history, tools
-from app.models.db import (
-    AiriConversation,
-    AiriMessage,
-    AiriProposal,
-    AiriRule,
-    AiriRuleset,
-)
-
-
-@pytest_asyncio.fixture
-async def hist_env():
-    """A clean slate for the AIRI conversation tables."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as c:
-        await c.execute(delete(AiriMessage))
-        await c.execute(delete(AiriConversation))
-        await c.execute(delete(AiriProposal))
-        await c.execute(delete(AiriRule))
-        await c.execute(delete(AiriRuleset))
-        await c.commit()
-    yield AsyncSessionLocal
-
+from app.models.db import AiriConversation, AiriMessage, AiriProposal
 
 # ── title derivation ─────────────────────────────────────────────────────────
 
@@ -51,8 +25,8 @@ def test_title_from_collapses_and_truncates():
 
 
 @pytest.mark.asyncio
-async def test_start_turn_creates_conversation(hist_env):
-    SessionLocal = hist_env
+async def test_start_turn_creates_conversation(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         cid = await history.start_turn(
             db, user_id="alice", conversation_id=None, user_text="why is provider X slow?"
@@ -71,8 +45,8 @@ async def test_start_turn_creates_conversation(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_start_turn_continues_existing(hist_env):
-    SessionLocal = hist_env
+async def test_start_turn_continues_existing(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         cid = await history.start_turn(db, user_id="alice", conversation_id=None, user_text="first")
     async with SessionLocal() as db:
@@ -90,10 +64,10 @@ async def test_start_turn_continues_existing(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_start_turn_bad_id_mints_new(hist_env):
+async def test_start_turn_bad_id_mints_new(airi_sessions):
     """A conversation_id that does not resolve yields a fresh conversation —
     the chat never errors out because a stale id was sent."""
-    SessionLocal = hist_env
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         cid = await history.start_turn(
             db, user_id="alice", conversation_id="does-not-exist", user_text="hello"
@@ -102,8 +76,8 @@ async def test_start_turn_bad_id_mints_new(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_record_assistant_appends(hist_env):
-    SessionLocal = hist_env
+async def test_record_assistant_appends(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         cid = await history.start_turn(db, user_id="alice", conversation_id=None, user_text="q")
     async with SessionLocal() as db:
@@ -115,8 +89,8 @@ async def test_record_assistant_appends(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_record_assistant_unknown_conversation_is_safe(hist_env):
-    SessionLocal = hist_env
+async def test_record_assistant_unknown_conversation_is_safe(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         await history.record_assistant(db, conversation_id="nope", text="x")
     # no exception — a missing conversation is a no-op
@@ -126,8 +100,8 @@ async def test_record_assistant_unknown_conversation_is_safe(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_list_conversations_is_per_user_recent_first(hist_env):
-    SessionLocal = hist_env
+async def test_list_conversations_is_per_user_recent_first(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         c_old = await history.start_turn(
             db, user_id="alice", conversation_id=None, user_text="old one"
@@ -147,8 +121,8 @@ async def test_list_conversations_is_per_user_recent_first(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_get_conversation_missing_returns_none(hist_env):
-    SessionLocal = hist_env
+async def test_get_conversation_missing_returns_none(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         assert await history.get_conversation(db, "missing") is None
 
@@ -157,8 +131,8 @@ async def test_get_conversation_missing_returns_none(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_search_spans_all_users(hist_env):
-    SessionLocal = hist_env
+async def test_search_spans_all_users(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         a = await history.start_turn(
             db,
@@ -182,8 +156,8 @@ async def test_search_spans_all_users(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_search_terms_are_anded(hist_env):
-    SessionLocal = hist_env
+async def test_search_terms_are_anded(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         await history.start_turn(
             db, user_id="alice", conversation_id=None, user_text="the cohere provider had errors"
@@ -201,8 +175,8 @@ async def test_search_terms_are_anded(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_search_conversations_tool(hist_env):
-    SessionLocal = hist_env
+async def test_search_conversations_tool(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         await history.start_turn(
             db,
@@ -216,8 +190,8 @@ async def test_search_conversations_tool(hist_env):
 
 
 @pytest.mark.asyncio
-async def test_get_recent_changes_tool(hist_env):
-    SessionLocal = hist_env
+async def test_get_recent_changes_tool(airi_sessions):
+    SessionLocal = airi_sessions
     async with SessionLocal() as db:
         db.add(
             AiriProposal(

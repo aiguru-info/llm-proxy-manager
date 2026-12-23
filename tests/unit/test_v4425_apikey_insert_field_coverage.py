@@ -22,8 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 
 def test_insert_path_includes_extended_fields():
@@ -65,32 +64,15 @@ def test_insert_path_includes_extended_fields():
         assert field in block, f"INSERT path missing {field} (BUG-084)"
 
 
-@pytest_asyncio.fixture
-async def fresh_db():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import ApiKey, Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(ApiKey.__table__.drop, checkfirst=True)
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-
-
 @pytest.mark.asyncio
-async def test_new_key_materializes_extended_fields(fresh_db):
+async def test_new_key_materializes_extended_fields(isolated_sessions):
     """The exact BUG-084 repro: a peer sends a brand-new key (no local
     row) carrying operator-set extended fields + a stamp. The insert
     must persist those fields, not just the base columns."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         await apply_sync(
             db,
             {
@@ -125,7 +107,7 @@ async def test_new_key_materializes_extended_fields(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_insert_then_tie_update_is_consistent(fresh_db):
+async def test_insert_then_tie_update_is_consistent(isolated_sessions):
     """Regression for the interaction with the LWW tie: after the
     full-coverage insert, a second sync carrying the SAME stamp (a tie)
     must be a no-op that LEAVES the already-correct fields in place
@@ -144,7 +126,7 @@ async def test_insert_then_tie_update_is_consistent(fresh_db):
         "daily_hard_cap_usd": 9.99,
         "last_user_edit_at": 2000.0,
     }
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         # First sync — insert
         await apply_sync(db, {"api_keys": [payload_key]})
         await db.commit()
