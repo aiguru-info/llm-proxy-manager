@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.23 (unreleased)
+
+- Add an optional Linux swap traffic limit for local accelerator admission.
+  The default is off. During measured paging pressure, new requests get
+  a 60-second retry. Keep administrator inventory responses out of caches.
+
 ### v5.23.22 (unreleased)
 
 - Return a retry delay when a warm-only request encounters an active

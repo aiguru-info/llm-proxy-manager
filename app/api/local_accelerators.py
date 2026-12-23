@@ -21,10 +21,13 @@ router = APIRouter(prefix="/api/local", tags=["local-accelerator"])
 
 
 @router.get("/accelerators")
-async def list_accelerators(_: AdminUser = Depends(require_admin)) -> dict[str, Any]:
+async def list_accelerators(
+    response: Response, _: AdminUser = Depends(require_admin)
+) -> dict[str, Any]:
     from app.resources.probe import collect_snapshot, snapshot_as_api
 
     snap = await collect_snapshot()
+    response.headers["Cache-Control"] = "private, no-store"
     result = snapshot_as_api(snap)
     if snap.enabled:
         from app.resources.queue import waiting_room
