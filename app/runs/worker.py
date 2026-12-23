@@ -42,7 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.database import AsyncSessionLocal
-from app.models.db import Run, RunEvent, RunMessage
+from app.models.db import ApiKey, Run, RunEvent, RunMessage
 from app.routing.circuit_breaker import is_billing_error
 from app.routing.lmrh import LMRHHint as LMRHHint
 from app.routing.lmrh import (
@@ -210,6 +210,50 @@ async def _append_assistant_message(db: AsyncSession, run_id: str, content) -> i
 # ── Single model call with hard timeout + failover ─────────────────────────
 
 
+class _RunChanged(Exception):
+    """Reload the Run instead of treating a stopped job as a provider failure."""
+
+
+def _owned_run(run_id: str, *columns):
+    from app.runs.local_accelerator import LOCAL_STEP
+
+    return (
+        select(*columns, ApiKey.enabled, ApiKey.deleted_at, ApiKey.allowed_paths)
+        .select_from(Run)
+        .outerjoin(ApiKey, Run.api_key_id == ApiKey.id)
+        .where(
+            Run.id == run_id,
+            Run.owner_node_id == (settings.cluster_node_id or "local"),
+            Run.current_step.is_distinct_from(LOCAL_STEP),
+        )
+    )
+
+
+def _key_allows_run(row) -> bool:
+    return (
+        row.enabled is True
+        and row.deleted_at is None
+        and (
+            row.allowed_paths is None
+            or (isinstance(row.allowed_paths, list) and "/v1/runs" in row.allowed_paths)
+        )
+    )
+
+
+async def _check_attempt(db: AsyncSession, run: Run) -> None:
+    """Use current columns, without recharging or retaining the caller's key."""
+    query = _owned_run(run.id).where(
+        Run.api_key_id == run.api_key_id,
+        Run.status == RunStatus.RUNNING.value,
+        Run.deadline_ts > _now(),
+    )
+    row = (await db.execute(query)).one_or_none()
+    # Finish the read before waiting on the provider or a backoff.
+    await db.commit()
+    if row is None or not _key_allows_run(row):
+        raise _RunChanged
+
+
 async def _call_model_once(
     db: AsyncSession,
     run: Run,
@@ -309,10 +353,13 @@ async def _call_model_once(
                 acompletion_with_retry(
                     model=route.litellm_model,
                     messages=call_messages,
+                    before_attempt=lambda: _check_attempt(db, run),
                     **kwargs,
                 ),
                 timeout=deadline,
             )
+        except _RunChanged:
+            raise
         except (TimeoutError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.PoolTimeout) as e:
             latency = time.monotonic() - t0
             await _emit(
@@ -554,13 +601,17 @@ async def _maybe_compact_run(db, run, run_id, messages):
             run_compaction_model=run.compaction_model,
             next_call_model=next_model,
             messages=messages,
+            before_attempt=lambda: _check_attempt(db, run),
         )
+    except _RunChanged:
+        raise
     except Exception as ce:
         logger.warning("runs.compaction.failed run=%s err=%s", run.id, ce)
         compaction = None
 
     if compaction is None:
         return messages, False
+    await _check_attempt(db, run)
     await apply_compaction_to_db(
         db,
         run_id=run.id,
@@ -592,6 +643,7 @@ async def _wait_for_rate_limit_slot(run):
 async def _fail_run(db, run, ctx, exc, kind):
     """Common failure path used by all 3 model-call exception classes.
     Advances FSM to FAILED with the right error_kind, emits ``failed``."""
+    await _check_attempt(db, run)
     t = advance(
         ctx,
         EventKind.PROVIDER_EXHAUSTED if kind is ErrorKind.PROVIDER else EventKind.INTERNAL_ERROR,
@@ -626,6 +678,8 @@ async def _step_running(db, run, run_id, ctx, excluded_provider_ids) -> str:
             messages,
             excluded_provider_ids=excluded_provider_ids,
         )
+    except _RunChanged:
+        raise
     except ProviderExhausted as e:
         await _fail_run(db, run, ctx, e, ErrorKind.PROVIDER)
         return _STEP_RETURN
@@ -637,6 +691,8 @@ async def _step_running(db, run, run_id, ctx, excluded_provider_ids) -> str:
         await _fail_run(db, run, ctx, detail, ErrorKind.INTERNAL)
         return _STEP_RETURN
 
+    # Do not overwrite cancellation or an ownership change with a late answer.
+    await _check_attempt(db, run)
     blocks = _extract_assistant_content(resp)
     await _append_assistant_message(db, run_id, blocks)
     # Reset failover exclusions on a successful call
@@ -754,21 +810,22 @@ async def _drive(run_id: str) -> None:
 
     while True:
         async with AsyncSessionLocal() as db:
-            res = await db.execute(select(Run).where(Run.id == run_id))
-            run = res.scalar_one_or_none()
-            if run is None:
-                logger.info("runs.worker.run_gone", extra={"run_id": run_id})
+            row = (await db.execute(_owned_run(run_id, Run))).one_or_none()
+            if row is None:
                 _cleanup()
                 return
-
-            from app.runs.local_accelerator import is_local_run
-
-            if is_local_run(run):
-                return
+            run = row[0]
             ctx = _ctx_from_row(run)
 
             # Deadline check at every iteration boundary
             if (await _step_check_deadline(db, run, ctx)) == _STEP_RETURN:
+                _cleanup()
+                return
+
+            if not ctx.status.terminal and not _key_allows_run(row):
+                await _persist_transition(db, run, advance(ctx, EventKind.CANCEL, _now()))
+                await _emit(db, run.id, "cancelled", {})
+                await db.commit()
                 _cleanup()
                 return
 
@@ -778,7 +835,10 @@ async def _drive(run_id: str) -> None:
                     continue
 
             elif ctx.status is RunStatus.RUNNING:
-                step = await _step_running(db, run, run_id, ctx, excluded_provider_ids)
+                try:
+                    step = await _step_running(db, run, run_id, ctx, excluded_provider_ids)
+                except _RunChanged:
+                    continue
                 if step == _STEP_RETURN:
                     _cleanup()
                     return

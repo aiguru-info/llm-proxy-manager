@@ -13,6 +13,7 @@ and retries once with the new model on the same upstream.
 import asyncio
 import logging
 import random
+from collections.abc import Awaitable, Callable
 
 import litellm
 from litellm import RateLimitError
@@ -28,6 +29,7 @@ NotFoundError = getattr(litellm, "NotFoundError", None) or type("NotFoundError",
 logger = logging.getLogger(__name__)
 
 _MAX_WAIT_SEC = 30.0
+BeforeAttempt = Callable[[], Awaitable[None]]
 
 
 def _strip_prefix(model: str) -> str:
@@ -92,6 +94,8 @@ async def acompletion_with_retry(
     model: str,
     messages: list,
     max_retries: int = 3,
+    *,
+    before_attempt: BeforeAttempt | None = None,
     **kwargs,
 ):
     # v5.2.0 / Batch V1 — LLM emergency stop also gates background
@@ -133,6 +137,9 @@ async def acompletion_with_retry(
     deprecation_retry_done = False
     current_model = model
     for attempt in range(max_retries + 1):
+        # A queued caller may have lost permission while waiting for a retry.
+        if before_attempt is not None:
+            await before_attempt()
         try:
             with restrict_metadata(native_base):
                 return await litellm.acompletion(model=current_model, messages=messages, **kwargs)

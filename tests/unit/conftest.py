@@ -128,3 +128,29 @@ async def _dispose_engines_created_by_this_test():
             # Teardown must never turn a passing test red.
             pass
     _TEST_ENGINES.clear()
+
+
+@pytest.fixture
+async def run_owner_keys():
+    """Real key rows for worker tests, including the ten-key concurrency case."""
+    from sqlalchemy import delete
+
+    from app.auth.keys import generate_api_key
+    from app.models.database import AsyncSessionLocal, init_db
+    from app.models.db import ApiKey
+
+    await init_db()
+    async with AsyncSessionLocal() as db:
+        owners = []
+        for i in range(10):
+            raw, digest = generate_api_key()
+            owners.append(ApiKey(name=f"worker-{i}", key_hash=digest, key_prefix=raw[:8]))
+        db.add_all(owners)
+        await db.commit()
+        ids = [owner.id for owner in owners]
+    try:
+        yield ids
+    finally:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(ApiKey).where(ApiKey.id.in_(ids)))
+            await db.commit()

@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import ModelCapability, Provider, RunMessage
 from app.providers.local_batch import is_local_batch
-from app.routing.retry import acompletion_with_retry
+from app.routing.retry import BeforeAttempt, acompletion_with_retry
 from app.runs.tokens import (
     compaction_target,
     estimate_message_tokens,
@@ -149,7 +149,11 @@ def _split_for_compaction(
 
 
 async def _call_summary_model(
-    model: str, provider: Provider | None, body_messages: list[dict]
+    model: str,
+    provider: Provider | None,
+    body_messages: list[dict],
+    *,
+    before_attempt: BeforeAttempt | None = None,
 ) -> tuple[str, int, int]:
     """One-shot LLM call to generate the summary. Returns
     ``(summary_text, in_tokens, out_tokens)``."""
@@ -194,6 +198,7 @@ async def _call_summary_model(
             {"role": "user", "content": serialised},
         ],
         max_tokens=600,
+        before_attempt=before_attempt,
         **kwargs,
     )
     summary = ""
@@ -218,6 +223,7 @@ async def maybe_compact(
     run_compaction_model: str | None,
     next_call_model: str,
     messages: list[dict],
+    before_attempt: BeforeAttempt | None = None,
 ) -> dict | None:
     """Run the compaction step if the conversation has crossed the 80%
     threshold for ``next_call_model``'s context window.
@@ -246,6 +252,7 @@ async def maybe_compact(
         summary_model,
         provider,
         body,
+        before_attempt=before_attempt,
     )
 
     # Iteratively shrink the tail-anchor if a single summary still leaves us

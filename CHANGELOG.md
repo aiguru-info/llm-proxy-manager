@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.31 (unreleased)
+
+- Recheck the owning API key and node before a Run sends work to a model,
+  including summaries and retries. A worker stops when ownership changes
+  and respects cancellation while waiting for a provider reply.
+
 ### v5.23.30 (unreleased)
 
 - Share GPU, RAM and backend checks when concurrent callers request a

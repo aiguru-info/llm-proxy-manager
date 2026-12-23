@@ -99,7 +99,9 @@ def _fake_response_text(text: str = "hello") -> object:
 
 
 @pytest.mark.asyncio
-async def test_provider_502_fails_over_then_succeeds(monkeypatch, fake_route_factory):
+async def test_provider_502_fails_over_then_succeeds(
+    monkeypatch, fake_route_factory, run_owner_keys
+):
     """A 502 from provider-A is non-retriable on the same provider; the
     worker should mark it failed, bump the chain, and try provider-B which
     succeeds. Run ends in completed."""
@@ -117,7 +119,7 @@ async def test_provider_502_fails_over_then_succeeds(monkeypatch, fake_route_fac
         db.add(
             Run(
                 id=run_id,
-                api_key_id="test-key",
+                api_key_id=run_owner_keys[0],
                 owner_node_id="local",
                 status=RunStatus.QUEUED.value,
                 deadline_ts=now + 60,
@@ -197,7 +199,7 @@ async def test_provider_502_fails_over_then_succeeds(monkeypatch, fake_route_fac
 
 
 @pytest.mark.asyncio
-async def test_read_timeout_fails_over_immediately(monkeypatch, fake_route_factory):
+async def test_read_timeout_fails_over_immediately(monkeypatch, fake_route_factory, run_owner_keys):
     """A ReadTimeout must NOT be retried on the same provider — it should
     trigger fail-over within the per-call deadline (a few seconds at most),
     never the spec-anti-pattern 600s hang."""
@@ -217,7 +219,7 @@ async def test_read_timeout_fails_over_immediately(monkeypatch, fake_route_facto
         db.add(
             Run(
                 id=run_id,
-                api_key_id="test-key",
+                api_key_id=run_owner_keys[0],
                 owner_node_id="local",
                 status=RunStatus.QUEUED.value,
                 deadline_ts=now + 60,
@@ -296,7 +298,7 @@ async def test_read_timeout_fails_over_immediately(monkeypatch, fake_route_facto
 
 
 @pytest.mark.asyncio
-async def test_all_providers_exhausted_fails_run(monkeypatch, fake_route_factory):
+async def test_all_providers_exhausted_fails_run(monkeypatch, fake_route_factory, run_owner_keys):
     from sqlalchemy import select
 
     from app.models.database import AsyncSessionLocal, init_db
@@ -313,7 +315,7 @@ async def test_all_providers_exhausted_fails_run(monkeypatch, fake_route_factory
         db.add(
             Run(
                 id=run_id,
-                api_key_id="test-key",
+                api_key_id=run_owner_keys[0],
                 owner_node_id="local",
                 status=RunStatus.QUEUED.value,
                 deadline_ts=now + 60,
@@ -383,7 +385,9 @@ async def test_all_providers_exhausted_fails_run(monkeypatch, fake_route_factory
 
 
 @pytest.mark.asyncio
-async def test_deadline_exceeded_during_run_expires(monkeypatch, fake_route_factory):
+async def test_deadline_exceeded_during_run_expires(
+    monkeypatch, fake_route_factory, run_owner_keys
+):
     """The run's deadline_ts is already in the past when _drive starts;
     the FSM transitions QUEUED → EXPIRED on the first iteration's deadline
     check (state.py _start handles the past-deadline case)."""
@@ -403,7 +407,7 @@ async def test_deadline_exceeded_during_run_expires(monkeypatch, fake_route_fact
         db.add(
             Run(
                 id=run_id,
-                api_key_id="test-key",
+                api_key_id=run_owner_keys[0],
                 owner_node_id="local",
                 status=RunStatus.QUEUED.value,
                 deadline_ts=now - 1.0,  # already past
@@ -470,7 +474,7 @@ async def test_deadline_exceeded_during_run_expires(monkeypatch, fake_route_fact
 
 
 @pytest.mark.asyncio
-async def test_cancel_during_requires_tool_wait(monkeypatch, fake_route_factory):
+async def test_cancel_during_requires_tool_wait(monkeypatch, fake_route_factory, run_owner_keys):
     """Worker is parked in REQUIRES_TOOL waiting for /tool_result. Cancel
     fires (which sets run.status=CANCELLED + calls run_worker.wake()).
     Worker should observe terminal status and return without hanging."""
@@ -493,7 +497,7 @@ async def test_cancel_during_requires_tool_wait(monkeypatch, fake_route_factory)
         db.add(
             Run(
                 id=run_id,
-                api_key_id="test-key",
+                api_key_id=run_owner_keys[0],
                 owner_node_id="local",
                 status=RunStatus.REQUIRES_TOOL.value,
                 deadline_ts=now + 60,
