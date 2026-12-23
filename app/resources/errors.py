@@ -39,7 +39,7 @@ class ResourceUnavailable(Exception):
     code: str
     message: str
     retry_after_sec: int
-    accelerator: str = "local-gpu-0"
+    accelerator: str = "local"
     resident_model: str | None = None
     requested_model: str | None = None
     queue_depth: int = 0
@@ -47,6 +47,7 @@ class ResourceUnavailable(Exception):
     provider_id: str | None = None  # Server-selected async pin, never serialized.
     endpoint: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    batch_capacity: bool = False  # Independent CPU limit, never part of the accelerator queue.
 
     @property
     def status(self) -> int:

@@ -673,7 +673,9 @@ async def get_events(
                         f"data: {json.dumps(ev.payload, ensure_ascii=True)}\n\n"
                     ).encode()
 
-        return StreamingResponse(gen(), media_type="text/event-stream")
+        return StreamingResponse(
+            gen(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+        )
 
     # Polling JSON path — own short-lived session (v5.21.7).
     since_ts = (since_ms / 1000.0) if since_ms else 0.0

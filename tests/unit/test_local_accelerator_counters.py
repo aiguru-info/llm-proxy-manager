@@ -14,7 +14,8 @@ from app.api import local_accelerators
 from app.auth.admin import require_admin
 from app.config import settings
 from app.resources import admission
-from app.resources.errors import ResourceUnavailable, resource_unavailable
+from app.resources.batch_capacity import admit_batch
+from app.resources.errors import ResourceUnavailable
 from app.resources.probe import HostSnapshot, OllamaResident
 from app.resources.queue import waiting_room
 
@@ -135,7 +136,11 @@ async def test_one_decision_per_request_and_no_double_count_inside_worker(
     @app.post(path)
     async def endpoint(batch: bool = False):
         if batch:
-            raise resource_unavailable("accelerator_busy", "Other capacity.", accelerator="local")
+            admit_batch(
+                SimpleNamespace(
+                    extra_config={"local_batch_single_slot": True}, base_url="http://batch.invalid"
+                )
+            )
         for _ in range(2):
             await admission.admit_route(provider, "ollama/sample", None, "example")
         return {"ok": True}
@@ -147,9 +152,13 @@ async def test_one_decision_per_request_and_no_double_count_inside_worker(
         transport=httpx.ASGITransport(app=app), base_url="http://proxy.invalid"
     ) as client:
         assert (await client.post(path)).status_code == 200
-        assert (await client.post(path + "?batch=true")).status_code == 503
+        busy = await client.post(path + "?batch=true")
         snap.ram_available_mb = 0
-        assert (await client.post(path)).status_code == 503
+        low_ram = await client.post(path)
+        for response in (busy, low_ram):
+            assert response.status_code == 503
+            assert response.headers["x-llmp-accelerator"] == "local"
+            assert response.json()["llmp"]["accelerator"] == "local"
     assert read_counts((await reader.get(PATH)).text) == {
         ("admit", "direct"): 1,
         ("reject", "ram_watermark"): 1,

@@ -297,6 +297,7 @@ async def test_other_input_formats_return_poll_contract(client, path, body, monk
     rid = result.json()["run_id"]
     await asyncio.wait_for(local._tasks[rid], 2)
     assert (await client.get(result.json()["result"])).json()["result"] == "ok"
+    assert result.headers["x-llmp-accelerator"] == "local"
 
 
 @pytest.mark.asyncio
@@ -461,9 +462,12 @@ async def test_run_responses_are_private(client, monkeypatch, view):
         response = await client.get(receipt["poll"], headers={"accept": accept})
         assert response.status_code == 200
         if view == "stream":
+            assert response.headers["x-accel-buffering"] == "no"
             assert "event:" in response.text
         else:
             assert response.json()["events"]
+    if view in {"accept", "replay"}:
+        assert response.headers["x-llmp-accelerator"] == "local"
     assert response.headers.get("cache-control") == "private, no-store"
 
 

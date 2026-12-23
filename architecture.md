@@ -115,6 +115,12 @@ live stream closes its subscription.
 
 ## Local queue deadline
 
+A queue receipt or refusal identifies local capacity without promising
+a specific GPU. The batch capacity check marks its own refusals internally
+so they never inherit the accelerator queue depth or counters.
+The Runs event stream uses the same nginx buffering directive as the
+routing discovery stream.
+
 A single monotonic deadline covers creation lock contention, persistence,
 admission and the dispatch reservation. The Run records the corresponding
 wall-clock deadline for clients. The creation transaction can finish even

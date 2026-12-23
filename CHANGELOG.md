@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.26 (unreleased)
+
+- Report `local` on queue receipts, replays and capacity refusals.
+  These responses describe work awaiting admission or retry. No device
+  has been assigned. Keep CPU batch and accelerator counters separate.
+- Ask nginx to forward Run events as they arrive, including the first
+  progress update for a pending request.
+
 ### v5.23.25 (unreleased)
 
 - Mark run receipts, responses and event streams private and uncacheable.

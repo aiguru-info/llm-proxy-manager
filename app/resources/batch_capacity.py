@@ -48,5 +48,5 @@ def admit_batch(provider) -> None:
             slot.endpoint = endpoint
             return
     raise resource_unavailable(
-        "accelerator_busy", "Local batch capacity is unavailable.", accelerator="local"
+        "accelerator_busy", "Local batch capacity is unavailable.", batch_capacity=True
     )

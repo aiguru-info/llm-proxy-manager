@@ -1,3 +1,11 @@
+# Queue responses (5.23.26 candidate)
+
+A local queue receipt, idempotent replay or refusal identifies the
+backend as `local`. Device selection and the administrator's placement
+checks are unchanged. The CPU batch limit continues to report a queue
+depth of zero. Run event streams request immediate forwarding through
+nginx. Response status, retry delay and polling links stay the same.
+
 # Run responses (5.23.25 candidate)
 
 Use the same API key to create a run, read its result and follow its

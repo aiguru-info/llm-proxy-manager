@@ -1,5 +1,6 @@
 """Distinguish a cold model from other unsatisfied routing requirements."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -54,6 +55,8 @@ async def test_cold_request_has_retry_contract(local_route, resident):
     with pytest.raises(ResourceUnavailable) as caught:
         await route("accelerator=local;require, residency=warm;require")
     failure = caught.value
+    assert failure.headers()["X-LLMP-Accelerator"] == "local"
+    assert failure.body()["llmp"]["accelerator"] == "local"
     assert failure.status == 503
     assert failure.code == "residency_not_warm"
     assert failure.headers()["Retry-After"] == "30"
@@ -132,6 +135,7 @@ async def test_transition_does_not_relax_another_requirement(local_route, monkey
 @pytest.mark.parametrize("collection", [True, False])
 def test_refusal_depth_is_independent_of_collection(monkeypatch, collection):
     from app.resources import admission
+    from app.resources.batch_capacity import admit_batch
     from app.resources.errors import resource_unavailable
     from app.resources.queue import waiting_room
 
@@ -143,8 +147,16 @@ def test_refusal_depth_is_independent_of_collection(monkeypatch, collection):
             admission.record_refusal(err)
             assert err.headers()["X-LLMP-Queue-Depth"] == "1"
             assert err.body()["llmp"]["queue_depth"] == 1
-        cpu = resource_unavailable("accelerator_busy", "Fixture", accelerator="local")
+            assert err.headers()["X-LLMP-Accelerator"] == "local"
+            assert err.body()["llmp"]["accelerator"] == "local"
+        batch = SimpleNamespace(
+            extra_config={"local_batch_single_slot": True}, base_url="http://batch.invalid"
+        )
+        with pytest.raises(ResourceUnavailable) as refused:
+            admit_batch(batch)
+        cpu = refused.value
         admission.record_refusal(cpu)
+        assert cpu.headers()["X-LLMP-Accelerator"] == "local"
         assert cpu.headers()["X-LLMP-Queue-Depth"] == "0"
         assert cpu.body()["llmp"]["queue_depth"] == 0
     finally:
