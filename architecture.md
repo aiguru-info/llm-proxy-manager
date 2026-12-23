@@ -2,6 +2,17 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Warm model selection
+
+If ranking excludes every provider, the router checks whether an observed
+cold local model satisfies all other required hints. This check only
+classifies the refusal. It cannot select a provider, enter the queue or
+trigger a load. Admission still checks current residency before dispatch.
+
+Admission checks the switch policy before it can turn an otherwise eligible
+long load into a queued request. An occupied slot can still cause queueing.
+The worker rechecks eligibility when it reaches the front of the queue.
+
 ## Metrics page and monitoring
 
 The dashboard and Prometheus share the metrics route. HTML requests require
