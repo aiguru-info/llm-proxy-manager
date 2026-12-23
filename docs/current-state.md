@@ -1,3 +1,11 @@
+# Local queue provider selection (5.23.44 candidate)
+
+The queue can select a matching default from the final eligible providers
+on the same endpoint with the same ownership. Provider credentials, aliases,
+explicit provider pins and cross-family fallback disable this alternative.
+Admission still checks resource limits and the worker checks the resulting
+pin twice. There is no change to the default settings.
+
 # Subscription reset estimates (5.23.43 candidate)
 
 The dashboard and provider attention panel show administrators a reset

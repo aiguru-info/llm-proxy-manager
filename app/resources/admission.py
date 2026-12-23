@@ -56,6 +56,26 @@ def supports_queued_model(provider, model: str) -> bool:
     )
 
 
+def _queued_provider(provider, model: str, candidates):
+    """Use only a ranked default for the same backend and owner."""
+    if supports_queued_model(provider, model):
+        return provider
+    if provider.api_key:
+        return None
+    endpoint = ollama_endpoint(provider)
+    for other in candidates:
+        if (
+            other.provider_type == "ollama"
+            and other.enabled
+            and not other.deleted_at
+            and other.owned_by_key_id == provider.owned_by_key_id
+            and supports_queued_model(other, model)
+            and ollama_endpoint(other) == endpoint
+        ):
+            return other
+    return None
+
+
 def evaluate(req: AdmissionRequest, snap: HostSnapshot | None = None) -> Decision:
     if not admission_enabled():
         return Admit()
@@ -211,7 +231,9 @@ class AcceleratorRequestScope:
             return await self.app(scope, receive, track_reply)
 
 
-async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None) -> None:
+async def admit_route(
+    provider, litellm_model: str, hint, api_key_id: str | None, *, queue_candidates=()
+) -> None:
     if is_local_batch(provider):
         admit_batch(provider)
         return
@@ -316,9 +338,10 @@ async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None
             "queue_full",
         }:
             decision.requested_model = model
-            if supports_queued_model(provider, model):
-                decision.provider_id = provider.id
-                decision.endpoint = ollama_endpoint(provider)
+            queued = _queued_provider(provider, model, queue_candidates)
+            if queued is not None:
+                decision.provider_id = queued.id
+                decision.endpoint = ollama_endpoint(queued)
     if isinstance(decision, ResourceUnavailable):
         raise decision
 

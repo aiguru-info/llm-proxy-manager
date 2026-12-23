@@ -991,6 +991,17 @@ async def select_provider(
             for prof, unmet, score in ranked_scored
         ]  # type: ignore[return-value]
 
+    # Only an async capacity refusal may need another provider record.
+    # Never recover an excluded, unranked or explicitly unselected provider.
+    queue_candidates = ()
+    if (
+        settings.local_accel_enabled
+        and settings.local_accel_async_enabled
+        and model_override
+        and not (pinned_provider_id or requested_alias or cross_family_fallback or has_tools)
+    ):
+        queue_candidates = (provider_map[profile.provider_id] for profile, _, _ in ranked_scored)
+
     # Wave 3 #14 — cascade pre-step: prefer cheapest candidate that satisfies
     # hard constraints. economy < standard < premium, tie-break by priority.
     if prefer_cheapest:
@@ -1011,7 +1022,9 @@ async def select_provider(
             hint=hint,
         )
         if not dry_run:
-            await admit_route(provider, litellm_model, hint, api_key_id)
+            await admit_route(
+                provider, litellm_model, hint, api_key_id, queue_candidates=queue_candidates
+            )
         return RouteResult(
             provider=provider,
             profile=best_profile,
@@ -1192,7 +1205,9 @@ async def select_provider(
             compliance_served = provider_type_to_company(provider.provider_type)
 
     if not dry_run:
-        await admit_route(provider, litellm_model, hint, api_key_id)
+        await admit_route(
+            provider, litellm_model, hint, api_key_id, queue_candidates=queue_candidates
+        )
     return RouteResult(
         provider=provider,
         profile=best_profile,

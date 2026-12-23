@@ -653,3 +653,112 @@ async def test_queued_model_may_use_implicit_latest_tag(client, monkeypatch):
     assert response.status_code == 202
     await asyncio.wait_for(local._tasks[response.json()["run_id"]], 2)
     assert (await client.get(response.json()["result"])).json()["result"] == "ok"
+
+
+@pytest.fixture
+async def alternate_provider_id():
+    """A shared model must leave the test database even when an assertion fails."""
+    value = uuid.uuid4().hex
+    try:
+        yield value
+    finally:
+        async with AsyncSessionLocal() as db:
+            row = await db.get(Provider, value)
+            if row is not None:
+                await db.delete(row)
+                await db.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "matching",
+        "alias_tag",
+        "changed",
+        "unrelated_owner",
+        "shared",
+        "other_endpoint",
+        "other_type",
+        "disabled",
+        "credentialed",
+        "credentialed_winner",
+        "different_default",
+        "other_port",
+        "not_opted_in",
+    ],
+)
+async def test_local_queue_matching_default(client, monkeypatch, case, alternate_provider_id):
+    client, kid, provider = client
+    async with AsyncSessionLocal() as db:
+        winner = await db.get(Provider, provider.id)
+        winner.priority = 1
+        winner.default_model = "other"
+        if case == "credentialed_winner":
+            winner.api_key = uuid.uuid4().hex
+        alternate = Provider(
+            id=alternate_provider_id,
+            name="second-local",
+            provider_type="ollama",
+            default_model="fixture",
+            base_url=settings.local_accel_ollama_url + "/",
+            enabled=True,
+            priority=20,
+            owned_by_key_id=kid,
+        )
+        if case == "alias_tag":
+            alternate.default_model = "fixture:latest"
+        if case == "other_endpoint":
+            alternate.base_url = "http://192.0.2.123:11434"
+        if case == "other_port":
+            alternate.base_url = "http://127.0.0.1:11435"
+        if case == "other_type":
+            alternate.provider_type = "openai"
+        if case == "disabled":
+            alternate.enabled = False
+        if case == "credentialed":
+            alternate.api_key = uuid.uuid4().hex
+        if case == "different_default":
+            alternate.default_model = "different"
+        if case == "unrelated_owner":
+            alternate.owned_by_key_id = uuid.uuid4().hex
+        if case == "shared":
+            alternate.owned_by_key_id = None
+        db.add(alternate)
+        await db.commit()
+
+    async def prepare(pin):
+        assert pin.provider_id == alternate.id
+        if case == "changed":
+            async with AsyncSessionLocal() as db:
+                row = await db.get(Provider, alternate.id)
+                row.default_model = "replaced"
+                await db.commit()
+
+    pre = AsyncMock(side_effect=prepare)
+    infer = AsyncMock(return_value=("ok", 1, 1))
+    monkeypatch.setattr(local, "_prepare_model", pre)
+    monkeypatch.setattr(local, "infer", infer)
+    if case == "not_opted_in":
+        response = await request(
+            client, "ranking", **{"X-LLMP-Async": "deny", "llm-hint": "residency=warm;require"}
+        )
+    else:
+        response = await request(client, "ranking")
+    if case not in {"matching", "alias_tag", "changed"}:
+        assert response.status_code == 503
+        assert "location" not in response.headers
+        pre.assert_not_awaited()
+        infer.assert_not_awaited()
+        return
+    assert response.status_code == 202
+    await asyncio.wait_for(local._tasks[response.json()["run_id"]], 2)
+    status = (await client.get(response.json()["result"])).json()
+    pre.assert_awaited_once()
+    if case == "changed":
+        assert status["status"] == "failed" and status["model_calls"] == 0
+        infer.assert_not_awaited()
+    else:
+        assert status["result"] == "ok" and status["model_calls"] == 1
+        infer.assert_awaited_once()
+        assert infer.await_args.args[0].provider_id == alternate.id
