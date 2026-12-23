@@ -2099,3 +2099,99 @@ class TestBreakerReadout:
         expect(page.get_by_text("Status unavailable", exact=True).first).to_be_visible()
         page.locator("div.cursor-pointer").first.click()
         expect(page.get_by_text("Global setting", exact=True)).to_have_count(2)
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="Requires disposable dashboard accounts"
+)
+@pytest.mark.parametrize("scenario", ["cached", "late", "sibling"])
+def test_dashboard_switch_account(page: Page, admin_session, scenario):
+    """Retire earlier queries in this dashboard and other tabs sharing its session."""
+    import secrets
+    from urllib.parse import urlsplit
+
+    assert urlsplit(BASE_URL).hostname in ("127.0.0.1", "localhost")
+    username = f"dashboard-{secrets.token_hex(5)}"
+    password = secrets.token_urlsafe(24)
+    created = admin_session.post(
+        f"{BASE_URL}/api/users",
+        json={"username": username, "password": password, "role": "user"},
+        timeout=10,
+    )
+    assert created.status_code == 200
+    user_id = created.json()["id"]
+    marker = f"fixture-{secrets.token_hex(6)}"
+    provider_id = None
+    held = []
+
+    def hold(route):
+        held.append((route, route.fetch()))
+        page.evaluate("window.providerReplyHeld = true")
+
+    try:
+        created = admin_session.post(
+            f"{BASE_URL}/api/providers",
+            json={
+                "name": marker,
+                "provider_type": "ollama",
+                "base_url": "http://127.0.0.1:11434",
+                "default_model": "fixture",
+                "enabled": False,
+            },
+            timeout=10,
+        )
+        assert created.status_code in (200, 201)
+        provider_id = created.json()["id"]
+        login(page)
+        entry = page.get_by_text(marker, exact=True)
+        expect(entry.first).to_be_visible()
+        sign_out = page.get_by_title("Sign out", exact=True)
+        if scenario == "late":
+            page.route("**/api/providers", hold, times=1)
+            with page.expect_request("**/api/providers"):
+                page.reload(wait_until="domcontentloaded")
+            page.wait_for_function("() => window.providerReplyHeld === true", timeout=10_000)
+            assert len(held) == 1 and held[0][1].status == 200
+            assert marker in held[0][1].text()
+        if scenario == "sibling":
+            other = page.context.new_page()
+            other.goto(f"{BASE_URL}/")
+            expect(other.get_by_text(marker, exact=True).first).to_be_visible()
+            page.bring_to_front()
+        sign_out.click()
+        expect(page).to_have_url(f"{BASE_URL}/login")
+        assert page.request.get(f"{BASE_URL}/api/providers").status in (401, 403)
+
+        if scenario == "sibling":
+            expect(other).to_have_url(f"{BASE_URL}/login")
+            expect(other.get_by_text(marker, exact=True)).to_have_count(0)
+
+        # Watch for a brief display as well as a persistent result.
+        page.evaluate(
+            """name => {
+                window.sawPreviousEntry = false
+                new MutationObserver(() => {
+                    if (document.body.innerText.includes(name)) window.sawPreviousEntry = true
+                }).observe(document.body, {subtree: true, childList: true, characterData: true})
+            }""",
+            marker,
+        )
+        page.fill('input[autocomplete="username"]', username)
+        page.fill('input[autocomplete="current-password"]', password)
+        page.click('button[type="submit"]')
+        expect(sign_out).to_be_visible()
+        assert page.request.get(f"{BASE_URL}/api/providers").status == 403
+        if scenario == "late":
+            route, response = held.pop()
+            route.fulfill(response=response)
+        page.wait_for_load_state("networkidle")
+        assert page.evaluate("window.sawPreviousEntry") is False
+        expect(entry).to_have_count(0)
+        if scenario == "sibling":
+            expect(other.get_by_title("Sign out", exact=True)).to_be_visible()
+            expect(other.get_by_text(marker, exact=True)).to_have_count(0)
+            assert other.request.get(f"{BASE_URL}/api/providers").status == 403
+    finally:
+        if provider_id:
+            admin_session.delete(f"{BASE_URL}/api/providers/{provider_id}", timeout=10)
+        admin_session.delete(f"{BASE_URL}/api/users/{user_id}", timeout=10)

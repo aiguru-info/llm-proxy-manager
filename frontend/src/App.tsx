@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider, useAuth } from '@/context/AuthContext'
@@ -21,9 +22,26 @@ import { CompliancePage } from '@/pages/CompliancePage'
 import { McpPage } from '@/pages/McpPage'
 import { IntegrationPage } from '@/pages/IntegrationPage'
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 10_000 } },
-})
+function SessionViews() {
+  // Remount the whole client on identity changes. A delayed response can only
+  // update the retired client, even when both users visit the same route.
+  const [client] = useState(() => new QueryClient({
+    defaultOptions: { queries: { retry: 1, staleTime: 10_000 } },
+  }))
+  useEffect(() => () => client.clear(), [client])
+
+  return (
+    <QueryClientProvider client={client}>
+      <AppRoutes />
+      <Toaster />
+    </QueryClientProvider>
+  )
+}
+
+function SessionBoundary() {
+  const { user } = useAuth()
+  return <SessionViews key={JSON.stringify([user?.username, user?.role])} />
+}
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
@@ -43,7 +61,6 @@ function AdminGate({ children }: { children: React.ReactNode }) {
 }
 
 function AppRoutes() {
-  const { user } = useAuth()
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -52,7 +69,7 @@ function AppRoutes() {
       <Route
         element={
           <RequireAuth>
-            <Layout key={JSON.stringify([user?.username, user?.role])} />
+            <Layout />
           </RequireAuth>
         }
       >
@@ -77,15 +94,12 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <BrowserRouter basename={getBasePath()}>
-          <AuthProvider>
-            <AppRoutes />
-            <Toaster />
-          </AuthProvider>
-        </BrowserRouter>
-      </ThemeProvider>
-    </QueryClientProvider>
+    <ThemeProvider>
+      <BrowserRouter basename={getBasePath()}>
+        <AuthProvider>
+          <SessionBoundary />
+        </AuthProvider>
+      </BrowserRouter>
+    </ThemeProvider>
   )
 }

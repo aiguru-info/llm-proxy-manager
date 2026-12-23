@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.63 (unreleased)
+
+- Isolate dashboard queries and notifications when the account or role changes.
+  Keep in-progress reads with the session that started them.
+
 ### v5.23.62 (unreleased)
 
 - Count simultaneous provider requests and keep their token, cost and

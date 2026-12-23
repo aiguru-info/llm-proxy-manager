@@ -1,3 +1,10 @@
+# Dashboard account changes (5.23.63 candidate)
+
+The dashboard gives each signed-in identity and role a fresh query cache.
+Sign-in and sign-out tell other open tabs to check their session again.
+Browsers without BroadcastChannel check on focus. Reload each open tab
+after an upgrade to use the updated dashboard.
+
 # Provider metrics (5.23.62 candidate)
 
 Simultaneous completions increment the same five-minute provider row.
