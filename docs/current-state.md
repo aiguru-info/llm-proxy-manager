@@ -1,3 +1,11 @@
+# Memory inventory (5.23.24 candidate)
+
+The administrator inventory reports RAM and swap sizes in MiB.
+Unavailable swap readings appear as `null`. A missing swap measurement
+does not erase valid RAM. If neither RAM source provides a reliable pair,
+the existing RAM admission check still refuses new work. Linux paging
+rate checks use their separate traffic counters.
+
 # Linux swap activity (5.23.23 candidate)
 
 The default `LOCAL_ACCEL_SWAP_ALERT_PAGES_SEC=0` disables the extra

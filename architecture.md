@@ -23,6 +23,14 @@ one generation, the earliest registration wins. The node identifier and
 claim fields break exact ties. Peers can receive removals before the
 corresponding registrations. They keep these markers to reject late copies.
 
+## Host memory readings
+
+The probe validates physical capacity and availability together, before
+rounding to MiB. An invalid pair falls through to the platform source.
+Optional swap readings cannot invalidate reliable physical RAM. Linux
+memory counters are converted to bytes before the same validation.
+The Windows fallback reports only physical memory.
+
 ## Optional host paging limit
 
 A positive `LOCAL_ACCEL_SWAP_ALERT_PAGES_SEC` adds an off-thread Linux

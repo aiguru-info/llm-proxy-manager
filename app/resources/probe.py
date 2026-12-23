@@ -297,57 +297,67 @@ def _probe_gpus() -> tuple[list[GpuSnapshot], list[str]]:
 # ── RAM / swap ───────────────────────────────────────────────────────────────
 
 
+def _memory_reading(
+    total: int,
+    available: int,
+    swap_total: int | None = None,
+    swap_used: int | None = None,
+) -> tuple[int, int, int | None, int | None] | None:
+    """Validate counters in bytes before rounding each one to MiB."""
+    total_mb = _bytes_to_mb(total)
+    available_mb = _bytes_to_mb(available)
+    if not total_mb or available_mb is None or available > total:
+        return None
+
+    swap_mb = _bytes_to_mb(swap_total)
+    used_mb = None
+    if swap_mb is not None and swap_total is not None and swap_used is not None:
+        candidate = _bytes_to_mb(swap_used)
+        if candidate is not None and swap_used <= swap_total:
+            used_mb = candidate
+    return total_mb, available_mb, swap_mb, used_mb
+
+
 def _ram_via_psutil() -> tuple[int, int, int | None, int | None] | None:
     try:
         import psutil  # type: ignore
+
+        vm = psutil.virtual_memory()
+        total, available = vm.total, vm.available
     except Exception:
         return None
     try:
-        vm = psutil.virtual_memory()
         sm = psutil.swap_memory()
-        return (
-            _bytes_to_mb(vm.total) or 0,
-            _bytes_to_mb(vm.available) or 0,
-            _bytes_to_mb(sm.total),
-            _bytes_to_mb(sm.used),
-        )
+        return _memory_reading(total, available, sm.total, sm.used)
     except Exception:
-        return None
+        # Unavailable page file statistics should not discard a RAM reading.
+        return _memory_reading(total, available)
 
 
 def _ram_via_proc_meminfo() -> tuple[int, int, int | None, int | None] | None:
-    path = Path("/proc/meminfo")
-    if not path.is_file():
-        return None
     try:
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    kv: dict[str, int] = {}
+    counters: dict[str, int] = {}
     for line in raw.splitlines():
-        if ":" not in line:
+        key, _, rest = line.partition(":")
+        if key not in {"MemTotal", "MemAvailable", "SwapTotal", "SwapFree"}:
             continue
-        key, rest = line.split(":", 1)
-        num = rest.strip().split()[0]
+        parts = rest.split()
+        if len(parts) != 2 or parts[1] != "kB":
+            continue
         try:
-            kv[key] = int(num)  # kB
+            value = int(parts[0]) * 1024
         except ValueError:
             continue
-    total_kb = kv.get("MemTotal")
-    avail_kb = kv.get("MemAvailable")
-    if total_kb is None or avail_kb is None:
+        if 0 <= value < 2**64:
+            counters[key] = value
+    if "MemTotal" not in counters or "MemAvailable" not in counters:
         return None
-    swap_total = kv.get("SwapTotal")
-    swap_free = kv.get("SwapFree")
-    swap_used = (
-        (swap_total - swap_free) if swap_total is not None and swap_free is not None else None
-    )
-    return (
-        total_kb // 1024,
-        avail_kb // 1024,
-        (swap_total // 1024 if swap_total is not None else None),
-        swap_used,
-    )
+    total, free = counters.get("SwapTotal"), counters.get("SwapFree")
+    used = total - free if total is not None and free is not None else None
+    return _memory_reading(counters["MemTotal"], counters["MemAvailable"], total, used)
 
 
 def _ram_via_windows() -> tuple[int, int, int | None, int | None] | None:
@@ -374,14 +384,9 @@ def _ram_via_windows() -> tuple[int, int, int | None, int | None] | None:
         stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
         if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
             return None
-        total = _bytes_to_mb(stat.ullTotalPhys) or 0
-        avail = _bytes_to_mb(stat.ullAvailPhys) or 0
-        swap_total = _bytes_to_mb(stat.ullTotalPageFile)
-        swap_avail = _bytes_to_mb(stat.ullAvailPageFile)
-        swap_used = None
-        if swap_total is not None and swap_avail is not None:
-            swap_used = max(0, swap_total - swap_avail)
-        return total, avail, swap_total, swap_used
+        # The PageFile fields describe commit limits. GlobalMemoryStatusEx
+        # cannot establish the number of bytes currently in the page file.
+        return _memory_reading(stat.ullTotalPhys, stat.ullAvailPhys)
     except Exception:
         return None
 

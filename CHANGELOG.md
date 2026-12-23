@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.24 (unreleased)
+
+- Preserve physical RAM readings when swap statistics are unavailable.
+  Correct Linux fallback swap units. On Windows, leave page file usage
+  unknown when only the memory commit limit is available.
+
 ### v5.23.23 (unreleased)
 
 - Add an optional Linux swap traffic limit for local accelerator admission.
