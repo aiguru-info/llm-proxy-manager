@@ -137,6 +137,12 @@ These requests bypass the semantic cache to keep prompts out of external
 embedding calls. Background run summaries and cache embeddings also skip
 batch providers.
 
+When a batch provider opts into single-slot admission, requests share a
+process-local reservation by IPv4 address and port. The local egress scope
+holds it through streaming and releases it on exit. A conflicting request
+stops before dispatch and does not record an upstream failure. This control
+is independent of Ollama admission and does not require GPU telemetry.
+
 ### Gateway runtime identity
 
 In the 5.22.69 candidate the gateway image defines its own runtime identity

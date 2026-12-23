@@ -1,3 +1,16 @@
+# One-slot batch servers (5.23.7 candidate)
+
+For an explicit local batch provider, set `extra_config.local_batch_single_slot`
+to the boolean `true` in its private configuration to allow one request at
+a time. It defaults to false. Apply it to every entry for the same endpoint
+and direct all clients through one gateway process. Other workers, peer
+nodes, opted-out entries and direct callers cannot see the reservation.
+
+A competing request receives `503 accelerator_busy` with a 15-second retry
+time. It creates no queued job and never starts an upstream attempt. The
+`local` label makes no claim about GPU placement. To restore the previous
+behavior, clear the setting after active work drains.
+
 # API key concurrency (5.23.6 candidate)
 
 A free-tier key can have two active HTTP requests per gateway process.

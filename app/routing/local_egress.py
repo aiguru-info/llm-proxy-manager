@@ -9,6 +9,7 @@ from app.config import settings
 from app.models.db import Provider
 from app.providers.local_batch import is_local_batch
 from app.providers.ollama_endpoint import ollama_endpoint
+from app.resources.batch_capacity import batch_request
 from app.routing.aliases import (
     SELF_HOSTED_PROVIDER_TYPES,
     is_logical_alias,
@@ -80,6 +81,7 @@ async def local_egress_scope():
     """Scope secondary selection and callbacks through the final streaming byte."""
     token = local_egress.set(None)
     try:
-        yield
+        with batch_request():
+            yield
     finally:
         local_egress.reset(token)

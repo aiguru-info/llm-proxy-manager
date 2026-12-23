@@ -10,7 +10,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 from app.config import settings
+from app.providers.local_batch import is_local_batch
 from app.providers.ollama_endpoint import ollama_endpoint
+from app.resources.batch_capacity import admit_batch
 from app.resources.errors import ResourceUnavailable, resource_unavailable
 from app.resources.hysteresis import swap_policy
 from app.resources.probe import HostSnapshot, collect_snapshot, reset_probe_cache
@@ -144,6 +146,9 @@ class AcceleratorRequestScope:
 
 
 async def admit_route(provider, litellm_model: str, hint, api_key_id: str | None) -> None:
+    if is_local_batch(provider):
+        admit_batch(provider)
+        return
     if not settings.local_accel_enabled or provider.provider_type != "ollama":
         return
     if ollama_endpoint(provider) != settings.local_accel_ollama_url.rstrip("/"):
