@@ -225,6 +225,14 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run stream resume
+
+Each listener subscribes before yielding its replay snapshot. New
+events queue while the caller processes that snapshot. The listener
+drains pending events even if the Run closes during replay. A closed
+channel or an evicted subscriber with an empty queue returns immediately,
+including when a full queue prevented the terminal sentinel from fitting.
+
 ## Run event delivery
 
 Each progress writer stages an event alongside its database changes.

@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.50 (unreleased)
+
+- A Run listener now receives events published while it replays earlier
+  updates. A slow listener that fills its queue drains the available
+  events and disconnects so it can resume from its last event ID.
+
 ### v5.23.49 (unreleased)
 
 - Run progress, recovery and local queue events reach listeners only

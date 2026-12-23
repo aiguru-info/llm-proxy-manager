@@ -1,3 +1,11 @@
+# Run stream resume (5.23.50 candidate)
+
+A Run may finish while a caller is reading earlier events. The gateway
+registers the listener before replaying the in-memory history. If an
+event queue overflows, reconnect with Last-Event-ID set to the last
+processed sequence number. The authenticated endpoint reads committed
+events from the database. No configuration change is required.
+
 # Run progress and recovery events (5.23.49 candidate)
 
 A failed write no longer announces progress or closes a local job stream

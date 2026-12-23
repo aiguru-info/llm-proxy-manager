@@ -215,3 +215,71 @@ def test_idempotency_cache_lru_eviction():
     assert c.get("k", "b") is None
     assert c.get("k", "c") == "run_c"
     assert c.get("k", "d") == "run_d"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["completed", "failed", "expired", "cancelled"])
+async def test_finish_during_replay_preserves_live_tail(kind):
+    from app.runs import event_bus
+
+    for seq in (1, 2, 3):
+        event_bus.publish("example", seq=seq, kind="progress", payload={}, ts=seq)
+    stream = event_bus.stream_events("example", last_event_id=1, keepalive_sec=0.01)
+    assert (await anext(stream)).seq == 2
+    event_bus.publish("example", seq=4, kind="progress", payload={}, ts=4)
+    event_bus.publish("example", seq=5, kind=kind, payload={}, ts=5)
+    async with asyncio.timeout(1):
+        seen = [(ev.seq, ev.kind) async for ev in stream]
+    assert seen == [(3, "progress"), (4, "progress"), (5, kind)]
+    assert not event_bus.get("example")._subscribers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overflow", [False, True])
+async def test_full_listener_exits_and_can_resume(monkeypatch, overflow):
+    from app.runs import event_bus
+
+    monkeypatch.setattr(event_bus, "RING_SIZE", 2)
+    event_bus.publish("example", seq=1, kind="progress", payload={}, ts=1)
+    stream = event_bus.stream_events("example", keepalive_sec=0.01)
+    assert (await anext(stream)).seq == 1
+    # Four slots. Either the terminal event or its sentinel cannot fit.
+    last = 6 if overflow else 5
+    for seq in range(2, last + 1):
+        kind = "completed" if seq == last else "progress"
+        event_bus.publish("example", seq=seq, kind=kind, payload={}, ts=seq)
+    async with asyncio.timeout(1):
+        seen = [ev.seq async for ev in stream]
+    assert seen == [2, 3, 4, 5]
+    assert not event_bus.get("example")._subscribers
+    resumed = event_bus.stream_events("example", last_event_id=seen[-1])
+    assert [ev.seq async for ev in resumed] == ([6] if overflow else [])
+
+
+@pytest.mark.asyncio
+async def test_disconnect_during_replay_releases_subscription():
+    from app.runs import event_bus
+
+    event_bus.publish("example", seq=1, kind="progress", payload={}, ts=1)
+    stream = event_bus.stream_events("example")
+    assert (await anext(stream)).seq == 1
+    channel = event_bus.get("example")
+    assert len(channel._subscribers) == 1
+    await stream.aclose()
+    assert not channel._subscribers
+
+
+@pytest.mark.asyncio
+async def test_overflow_of_open_run_does_not_leave_an_idle_reader(monkeypatch):
+    from app.runs import event_bus
+
+    monkeypatch.setattr(event_bus, "RING_SIZE", 2)
+    event_bus.publish("example", seq=1, kind="progress", payload={}, ts=1)
+    stream = event_bus.stream_events("example", keepalive_sec=0.01)
+    assert (await anext(stream)).seq == 1
+    for seq in range(2, 7):
+        event_bus.publish("example", seq=seq, kind="progress", payload={}, ts=seq)
+    async with asyncio.timeout(1):
+        assert [ev.seq async for ev in stream] == [2, 3, 4, 5]
+    channel = event_bus.get("example")
+    assert not channel.closed and not channel._subscribers
