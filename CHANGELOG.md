@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.39 (unreleased)
+
+- Omit the registering application and server from public routing
+  directory responses. Descriptions and examples remain public.
+  Registration ownership and replication are unchanged.
+- Prevent caching of private registration and proposal responses.
+  Keep submitted names, application labels and key IDs out of proposal logs.
+
 ### v5.23.38 (unreleased)
 
 - Read recent request activity using the stored timestamp and metadata

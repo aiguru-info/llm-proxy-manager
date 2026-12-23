@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Routing directory
+
+The anonymous registry list and detail handlers select the same public
+columns from active registrations. Descriptions and examples are public.
+Registration and peer replication still use application, key and node
+identifiers to resolve repeat requests and concurrent edits. Proposal
+review and removal require an administrator. Authenticated routes apply
+the private no-store policy. Proposal events log only their action.
+
 ## Optional traffic reviews
 
 The rate reviewer selects recent request measurements for one enabled

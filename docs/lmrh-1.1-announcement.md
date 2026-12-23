@@ -74,8 +74,9 @@ intersection as the candidate pool.
 
 ## Self-extension endpoints
 
-All endpoints are mounted at the proxy root (e.g.
-`https://www.voipguru.org/llm-proxy2/lmrh/...`).
+Append these paths to the proxy base URL, including any deployment prefix.
+Anyone can read registered names, types, descriptions and examples.
+Use synthetic examples and keep private details out of these fields.
 
 ### `POST /lmrh/register` — allocate a dimension name (auth-required)
 
@@ -141,14 +142,20 @@ Lists every dimension the proxy currently understands — built-ins plus
 runtime registrations. Useful at startup to learn what canonical names
 exist before allocating your own.
 
+The following excerpt shows a registered entry. Both discovery endpoints
+omit the owner application, key identifier and registering server.
+
 ```json
 {
-  "builtins": ["task", "safety-min", "safety-max", "modality", "region",
-               "latency", "cost", "context-length", "max-ttft",
-               "max-cost-per-1k", "exclude", "provider-hint", ...],
   "registered": [
-    {"name": "audit-mode", "owner_app": "ai-analyzer",
-     "registered_at": 1714540800.0, "kind": "advisory", ...}
+    {
+      "name": "audit-mode",
+      "kind": "advisory",
+      "value_type": "token",
+      "semantics": "Record an audit trail row for this request",
+      "examples": ["audit-mode=on", "audit-mode=off"],
+      "registered_at": 1714540800.0
+    }
   ]
 }
 ```
