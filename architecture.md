@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Local admission metrics
+
+An HTTP request owns one admission decision. Its first local reservation,
+committed queue entry or final resource refusal updates a process-local
+counter when collection is enabled. Polls, replays and worker checks
+have no decision to record. The administrator endpoint renders fixed
+labels and current ticket depth in a separate Prometheus registry.
+Restarting the gateway clears the counters.
+
 ## Model visibility
 
 The model catalog scopes providers before combining defaults and aliases.

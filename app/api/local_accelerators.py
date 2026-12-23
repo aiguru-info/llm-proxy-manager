@@ -10,6 +10,8 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import BaseModel, Field
 
 from app.auth.admin import AdminUser, require_admin
@@ -32,6 +34,22 @@ async def list_accelerators(_: AdminUser = Depends(require_admin)) -> dict[str, 
             [model.name for model in snap.ollama_models], snap.ollama_ok
         )
     return result
+
+
+@router.get("/accelerators/metrics", response_class=Response)
+async def admission_metrics(_: AdminUser = Depends(require_admin)) -> Response:
+    """Process-local counters and queue depth for a current administrator."""
+    from app.observability import local_admission
+    from app.resources.queue import waiting_room
+
+    headers = {"Cache-Control": "private, no-store"}
+    if not local_admission.enabled():
+        raise HTTPException(404, "Not Found", headers=headers)
+    return Response(
+        content=local_admission.render(waiting_room.depth),
+        media_type=CONTENT_TYPE_LATEST,
+        headers=headers,
+    )
 
 
 class DesiredResidency(BaseModel):

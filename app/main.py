@@ -102,7 +102,7 @@ from app.observability.prometheus import (
     observe_circuit_breaker_state,
     set_service_info,
 )
-from app.resources.admission import AcceleratorRequestScope
+from app.resources.admission import AcceleratorRequestScope, record_refusal
 from app.resources.errors import ResourceUnavailable
 from app.routing.lmrh.parse import parse_hint as _lmrh_parse
 
@@ -648,6 +648,7 @@ app.add_middleware(AcceleratorRequestScope)
 
 @app.exception_handler(ResourceUnavailable)
 async def accelerator_refusal(request: Request, exc: ResourceUnavailable):
+    record_refusal(exc)
     return exc.to_response()
 
 

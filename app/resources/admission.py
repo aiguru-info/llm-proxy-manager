@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 from app.config import settings
+from app.observability import local_admission
 from app.providers.local_batch import is_local_batch
 from app.providers.ollama_endpoint import ollama_endpoint
 from app.resources.batch_capacity import admit_batch
@@ -91,6 +92,7 @@ class RequestSlot:
     model: str | None = None
     cold_load: bool = False
     affinity: tuple[str, bytes] | None = None
+    count_decision: bool = False
 
     def remember_answer(self) -> None:
         if self.model is not None and self.affinity is not None:
@@ -100,6 +102,24 @@ class RequestSlot:
 _slot: ContextVar[RequestSlot | None] = ContextVar("accelerator_request_slot", default=None)
 _in_flight: Counter[str] = Counter()
 _models_in_flight: Counter[str] = Counter()
+
+
+def _record_decision(decision: str, reason: str) -> None:
+    # Only the outer HTTP request owns a decision. Repeated routing, worker
+    # admission checks and an already accepted Run cannot add another one.
+    slot = _slot.get()
+    if slot is not None and slot.active and slot.count_decision:
+        slot.count_decision = False
+        local_admission.observe(decision, reason)
+
+
+def record_queued() -> None:
+    _record_decision("queued", "wait")
+
+
+def record_refusal(exc: ResourceUnavailable) -> None:
+    if exc.accelerator != "local":  # Separate CPU batch capacity.
+        _record_decision("reject", exc.code)
 
 
 def local_requests_in_flight() -> int:
@@ -151,6 +171,7 @@ class AcceleratorRequestScope:
         conversation = dict(scope.get("headers", ())).get(b"x-conversation-id")
         prefers_async = dict(scope.get("headers", ())).get(b"x-llmp-async") == b"allow"
         with request_slot(conversation, prefers_async=prefers_async) as slot:
+            slot.count_decision = local_admission.enabled()
             if not settings.local_accel_hysteresis_enabled:
                 return await self.app(scope, receive, send)
             successful = False
@@ -296,3 +317,4 @@ def _reserve(slot: RequestSlot, key_id: str, model: str) -> None:
         slot.model = tag
         _in_flight[key_id] += 1
         _models_in_flight[tag] += 1
+        _record_decision("admit", "direct")

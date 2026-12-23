@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 from app.config import settings
 from app.models.database import AsyncSessionLocal
 from app.models.db import ApiKey, Run, RunIdempotency
-from app.resources.admission import request_slot
+from app.resources.admission import record_queued, request_slot
 from app.resources.errors import ResourceUnavailable
 from app.resources.queue import waiting_room
 from app.resources.queued_dispatch import DispatchDenied, Pin, authorize, infer
@@ -209,6 +209,7 @@ async def enqueue(db, pin: Pin, messages, max_tokens, hint, *, idempotency_key, 
                 waiting_room.release(ticket)
 
             task.add_done_callback(done)
+            record_queued()
             return run_id
         except BaseException:
             waiting_room.release(ticket)
