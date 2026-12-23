@@ -96,6 +96,10 @@ class _RunChannel:
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subscribers.discard(q)
 
+    def drained(self, q: asyncio.Queue) -> bool:
+        """A closed or evicted subscription cannot receive another event."""
+        return q.empty() and (self._closed or q not in self._subscribers)
+
     @property
     def closed(self) -> bool:
         return self._closed
@@ -152,9 +156,9 @@ async def stream_events(
 ) -> AsyncIterator[Event]:
     """Yield events for an SSE consumer.
 
-    First yields any ring entries with ``seq > last_event_id`` (replay).
-    Then subscribes and yields live events until the channel closes
-    (terminal event seen) OR the consumer cancels the iterator.
+    Subscribe before yielding replay entries. Drain events that arrived
+    during replay, then finish on closure or eviction so the caller can
+    resume from its last delivered ID.
 
     Keepalive: when idle for ``keepalive_sec``, yield a sentinel ``Event``
     with kind=``__keepalive__`` so the SSE handler can emit a
@@ -162,16 +166,16 @@ async def stream_events(
     output as needed.
     """
     ch = get_or_create(run_id)
-    # Replay first
-    for ev in ch.replay_since(last_event_id):
-        yield ev
-        last_event_id = ev.seq
-    if ch.closed:
-        return
-
     q = await ch.subscribe()
     try:
-        while True:
+        # Yielding even one replay entry lets the producer finish the Run.
+        # Register first so that the queued tail survives a slow reader.
+        for ev in ch.replay_since(last_event_id):
+            yield ev
+            last_event_id = ev.seq
+
+        # A full queue can prevent the final sentinel from fitting.
+        while not ch.drained(q):
             try:
                 ev = await asyncio.wait_for(q.get(), timeout=keepalive_sec)
             except TimeoutError:
@@ -180,6 +184,8 @@ async def stream_events(
             if ev is None:
                 # Terminal sentinel
                 return
+            if ev.seq <= last_event_id:
+                continue
             yield ev
             last_event_id = ev.seq
     finally:
