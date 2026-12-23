@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.14 (unreleased)
+
+- Count time spent creating a queued local Run toward its wait limit.
+  An expired wait cannot start inference or count a reserved call as sent.
+
 ### v5.23.13 (unreleased)
 
 - Align accelerator reporting with routing evidence. An older in-flight

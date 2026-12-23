@@ -2,6 +2,15 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Local queue deadline
+
+A single monotonic deadline covers creation lock contention, persistence,
+admission and the dispatch reservation. The Run records the corresponding
+wall-clock deadline for clients. The creation transaction can finish even
+if the deadline passes during a write. The worker expires the saved Run
+before preparing a model in that case. Only an admitted request enters
+the separate inference timeout.
+
 ## Accelerator observations
 
 The probe orders concurrent reads by start sequence and uses a monotonic
