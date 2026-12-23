@@ -81,7 +81,8 @@ the destination cannot establish freshness.
 1. Restore a working copy into a fresh isolated volume with the correct
    service ownership. Preserve the original backup. Check the digest before
    opening the copy. Run both SQLite checks above and compare expected
-   schema and application counts with the capture record.
+   schema and application counts with the capture record. Check the
+   [access history](#check-access-history) before starting the copy.
 2. Boot the matching image against the copy with restricted runtime settings,
    no external network, no peer access and no published ports. Verify
    readiness, version, expected users, administrator access restrictions and
@@ -94,13 +95,46 @@ the destination cannot establish freshness.
    the original volume and image available for backout.
 4. Keep traffic and replication paused while reconciling changes since
    capture. Check an independent record for revoked keys, disabled accounts,
-   role changes and invalidated sessions. Verify the intended access state
-   on the isolated copy with approved test identities. Never try recovered
-   credentials. If a change cannot be reconciled, keep the copy isolated.
+   role changes, password changes, logouts and invalidated reset links.
+   Verify the intended access state on the isolated copy with approved
+   test identities. Never try recovered credentials or reset links. If a
+   change cannot be reconciled, keep the copy isolated.
 5. Recheck identity, mounts, integrity, access and readiness before allowing
    traffic or replication. Stop on drift or failed checks and preserve both
    copies for review. Reverting after new writes requires reconciling those
    writes first.
+
+### Check access history
+
+A backup can pass both SQLite checks and contain the expected number of
+users and keys even when it predates a revocation. Compare the capture
+window with the independent access change record for **each node**.
+Sessions persist across restarts. Password reset links are local to the
+issuing node. A peer sync cannot confirm that a link was used or cancelled.
+
+With a verified clock, use a read-only connection to the isolated working
+copy to count potentially active reset links. The query rounds down to
+the second so it includes links at the expiry boundary.
+
+```sql
+SELECT COUNT(*) AS pending_reset_links
+FROM password_reset_tokens
+WHERE used_at IS NULL
+  AND expires_at >= CAST(strftime('%s', 'now') AS INTEGER);
+```
+
+Record only the count and the check result. A positive count calls for
+reconciliation with the issuing node's history. A zero count says nothing
+about active sessions, account roles or API keys. If the query fails or
+the history is incomplete, keep the copy isolated and obtain a verified
+recovery point. Repeat the comparison through the final write cutoff.
+
+In a rehearsal with synthetic identities, take snapshots before and after
+a key revocation, role reduction, account removal, logout and reset link
+invalidation. Confirm the older copy is held back. Start the reconciled
+copy twice and check that the retired key is denied, an active key still
+has its expected access and an ordinary user cannot open admin routes.
+Preserve the original snapshots throughout the exercise.
 
 ## Historical release records
 
