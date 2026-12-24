@@ -211,6 +211,12 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
 
     await _section_commit("providers")
 
+    # Dedicated switches are intentionally outside the generic settings schema.
+    from app.cluster.system_switches import apply_system_switches
+
+    if not await apply_system_switches(db, payload.get("settings", [])):
+        failed_sections.append("system_switches")
+
     # Merge settings — last-write-wins by updated_at timestamp
     from app import config_runtime
 
