@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import types
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -187,6 +188,58 @@ class TestAcompletionWithRetry:
 
 # v3.0.14 — runtime model-deprecation auto-bump
 class TestDeprecationAutoBump:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("limit", [0, 1, 2])
+    async def test_final_lookup_error_does_not_attempt_replacement(self, monkeypatch, limit):
+        class Missing(Exception):
+            pass
+
+        failure = Missing("unavailable")
+        errors = [_rate_limit_error() for _ in range(limit)] + [failure]
+        call = AsyncMock(side_effect=errors)
+        save = AsyncMock()
+        check = AsyncMock()
+        monkeypatch.setattr(_retry_mod, "NotFoundError", Missing)
+        monkeypatch.setattr(_retry_mod.litellm, "acompletion", call)
+        monkeypatch.setattr(_retry_mod, "_persist_default_model_bump", save)
+        monkeypatch.setattr(_retry_mod, "_backoff", lambda *_: 0)
+
+        with pytest.raises(Missing) as error:
+            await acompletion_with_retry(
+                "gemini/gemini-2.0-flash", [], max_retries=limit, before_attempt=check
+            )
+        assert error.value is failure
+        assert call.await_count == check.await_count == limit + 1
+        save.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_replacement_logs_omit_exception_text(self, monkeypatch, caplog):
+        class Missing(Exception):
+            pass
+
+        marker = "synthetic-private-detail"
+        call = AsyncMock(side_effect=[Missing(marker), {"ok": True}])
+        save = AsyncMock(side_effect=RuntimeError(marker))
+        monkeypatch.setattr(_retry_mod, "NotFoundError", Missing)
+        monkeypatch.setattr(_retry_mod.litellm, "acompletion", call)
+        monkeypatch.setattr(_retry_mod, "_persist_default_model_bump", save)
+        result = await acompletion_with_retry("gemini/gemini-2.0-flash", [], max_retries=1)
+        assert result == {"ok": True}
+        assert [c.kwargs["model"] for c in call.await_args_list] == [
+            "gemini/gemini-2.0-flash",
+            "gemini/gemini-2.5-flash",
+        ]
+        assert "deprecation.runtime_bump_persist_failed" in caplog.text
+        assert marker not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_negative_retry_limit_makes_no_call(self, monkeypatch):
+        call = AsyncMock()
+        monkeypatch.setattr(_retry_mod.litellm, "acompletion", call)
+        with pytest.raises(ValueError, match="max_retries"):
+            await acompletion_with_retry("fixture", [], max_retries=-1)
+        call.assert_not_awaited()
+
     def test_replacement_for_with_prefix(self):
         from app.routing.retry import _replacement_for
 

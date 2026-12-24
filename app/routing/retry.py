@@ -7,7 +7,7 @@ Billing errors are never retried — caller's record_outcome handles CB trip.
 
 v3.0.14: also catches NotFoundError when the failing model is in our
 deprecation registry, persists the replacement on providers.default_model,
-and retries once with the new model on the same upstream.
+and retries once on the same upstream when the retry budget permits.
 """
 
 import asyncio
@@ -113,6 +113,9 @@ async def acompletion_with_retry(
     if await is_llm_stopped_session_less():
         raise LLMEmergencyStopError()
 
+    if max_retries < 0:
+        raise ValueError("max_retries must be nonnegative")
+
     # v5.3.6 — cursor-bridge content-shape emulation. The third-party
     # JiuZ-Chn cursor-to-openai bridge that backs cursor-oauth
     # providers rejects messages where ``content`` is a list (it
@@ -143,32 +146,20 @@ async def acompletion_with_retry(
         try:
             with restrict_metadata(native_base):
                 return await litellm.acompletion(model=current_model, messages=messages, **kwargs)
-        except NotFoundError as exc:
-            # v3.0.14: catch model-deprecation 404s and auto-bump if the
-            # registry knows the replacement. One retry per call — if the
-            # new model also fails, fall through to the caller's CB / next-
-            # provider flow.
-            if deprecation_retry_done:
+        except NotFoundError:
+            # Model replacement and rate limits share one attempt budget.
+            # Preserve the original error when the caller cannot retry.
+            if attempt >= max_retries or deprecation_retry_done:
                 raise
             replacement = _replacement_for(current_model)
             if not replacement:
                 raise
             try:
                 bumped = await _persist_default_model_bump(current_model, replacement)
-            except Exception as bump_exc:
-                logger.warning(
-                    "deprecation.runtime_bump_persist_failed model=%s err=%s",
-                    current_model,
-                    bump_exc,
-                )
+            except Exception:
+                logger.warning("deprecation.runtime_bump_persist_failed")
                 bumped = 0
-            logger.warning(
-                "deprecation.runtime_bump model=%s -> %s persisted_rows=%d cause=%s",
-                current_model,
-                replacement,
-                bumped,
-                str(exc)[:200],
-            )
+            logger.warning("deprecation.runtime_bump persisted_rows=%d", bumped)
             current_model = replacement
             deprecation_retry_done = True
             # don't sleep — the upstream is responsive, only the model id was stale

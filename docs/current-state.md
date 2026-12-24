@@ -1,3 +1,10 @@
+# Model lookup retries (5.23.55 candidate)
+
+A request that cannot retry keeps its original lookup error. Local
+batch requests with zero retries make one attempt. A failed final
+lookup leaves all saved defaults unchanged. This change preserves
+the startup migration and replacement behavior when retries remain.
+
 # Completed Run listeners (5.23.54 candidate)
 
 A finished Run releases its event channel when the final listener
