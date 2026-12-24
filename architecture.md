@@ -2,6 +2,14 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Pricing catalog
+
+The daily worker compares a catalog snapshot and batches additions and
+changes. Inserts leave conflicting rows alone. Updates require upstream
+ownership at write time. The skipped count covers malformed, unchanged and
+protected entries. The timestamp records the last change. Cache loads check
+rates and output limits independently so a bad value affects only that field.
+
 ## Subscription reset estimates
 
 A ChatGPT subscription probe accepts a reset estimate from an HTTP 429

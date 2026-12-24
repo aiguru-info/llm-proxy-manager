@@ -21,8 +21,11 @@ which would have also returned zero for the same input.
 """
 
 import logging
+import math
 
 import litellm
+
+from app.monitoring._catalog_values import token_limit, token_price, valid_text
 
 logger = logging.getLogger(__name__)
 
@@ -79,18 +82,20 @@ def _load_catalog_cache_sync() -> None:
                     "max_output_tokens FROM model_pricing_catalog"
                 )
             ).fetchall()
-        for row in rows:
-            _CATALOG_CACHE[row[0]] = (float(row[1]), float(row[2]))
-            # v5.22.13 — the catalog also carries each model's OUTPUT cap
-            # (90% coverage as of 2026-08-18). Cache it alongside pricing so
-            # the router can refuse to send a request to a provider that
-            # physically cannot emit the requested max_tokens. NULL stays
-            # absent from the map, and absent means "unknown, do not filter".
-            if row[3] is not None:
-                try:
-                    _MAX_OUTPUT_CACHE[row[0]] = int(row[3])
-                except (TypeError, ValueError):
-                    pass
+        for key, input_c, output_c, cap in rows:
+            if not valid_text(key, 256):
+                continue
+            # Older rows can contain invalid prices or caps. Treat each independently.
+            try:
+                _CATALOG_CACHE[key] = (token_price(input_c), token_price(output_c))
+            except ValueError:
+                pass
+            try:
+                limit = token_limit(cap)
+            except ValueError:
+                continue
+            if limit is not None:
+                _MAX_OUTPUT_CACHE[key] = limit
     except Exception:
         # Table may not exist yet on a fresh boot before init_db() —
         # that's fine, the cache stays empty and lookups fall through
@@ -164,7 +169,9 @@ def estimate_cost_split(
     if catalog_hit is not None:
         in_per, out_per = catalog_hit
         if in_per > 0 or out_per > 0:
-            return (input_tokens * in_per, output_tokens * out_per)
+            costs = (input_tokens * in_per, output_tokens * out_per)
+            if math.isfinite(sum(costs)):
+                return costs
 
     # 2) litellm's built-in cost lookup
     try:
@@ -173,9 +180,9 @@ def estimate_cost_split(
             prompt_tokens=input_tokens,
             completion_tokens=output_tokens,
         )
-        in_cost_f = float(in_cost)
-        out_cost_f = float(out_cost)
-        if in_cost_f > 0 or out_cost_f > 0:
+        in_cost_f = token_price(float(in_cost))
+        out_cost_f = token_price(float(out_cost))
+        if math.isfinite(in_cost_f + out_cost_f):
             return (in_cost_f, out_cost_f)
     except Exception:
         pass

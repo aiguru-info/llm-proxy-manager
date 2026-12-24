@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.59 (unreleased)
+
+- Preserve operator prices during catalog refresh and skip malformed entries.
+  Record actual upstream changes, including output limits, and keep exception
+  details out of worker warnings.
+
 ### v5.23.58 (unreleased)
 
 - Preserve the original provider edit times during peer synchronization.

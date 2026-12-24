@@ -18,8 +18,7 @@ Design:
   the existing lookup path (litellm.cost_per_token + local overrides)
   continues to work
 
-The URL is configurable (``model_cost_map_url`` setting) so a fork /
-mirror can be swapped in without a code change.
+This worker is separate from the pricing data bundled with LiteLLM.
 """
 
 from __future__ import annotations
@@ -27,6 +26,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime
+
+from app.monitoring._catalog_values import token_limit, token_price, valid_text
 
 logger = logging.getLogger(__name__)
 
@@ -41,31 +42,69 @@ _TASK: asyncio.Task | None = None
 
 
 def _parse_entry(name: str, entry: dict) -> dict | None:
-    """Normalize a single model entry from the LiteLLM JSON.
-
-    LiteLLM's JSON has a top-level ``sample_spec`` key that's just an
-    example; skip it. Other entries have varied fields — we only care
-    about the pricing + context-window ones.
-    """
-    if name == "sample_spec" or not isinstance(entry, dict):
+    """Ignore metadata, examples and malformed entries without losing their neighbors."""
+    if not valid_text(name, 256) or name == "sample_spec" or not isinstance(entry, dict):
         return None
-    # Skip entries with no pricing at all — LiteLLM includes some
-    # metadata-only ones (e.g., "flat-fee" or "not yet supported").
+    provider = entry.get("litellm_provider")
+    if provider is not None and not valid_text(provider, 64):
+        return None
     input_c = entry.get("input_cost_per_token")
     output_c = entry.get("output_cost_per_token")
     if input_c is None and output_c is None:
         return None
     try:
+        max_in = token_limit(entry.get("max_input_tokens"))
         return {
             "model_key": name,
-            "input_cost_per_token": float(input_c or 0.0),
-            "output_cost_per_token": float(output_c or 0.0),
-            "max_input_tokens": entry.get("max_input_tokens") or entry.get("max_tokens"),
-            "max_output_tokens": entry.get("max_output_tokens"),
-            "provider_family": entry.get("litellm_provider"),
+            "input_cost_per_token": token_price(0 if input_c is None else input_c),
+            "output_cost_per_token": token_price(0 if output_c is None else output_c),
+            "max_input_tokens": max_in or token_limit(entry.get("max_tokens")),
+            "max_output_tokens": token_limit(entry.get("max_output_tokens")),
+            "provider_family": provider,
         }
-    except (TypeError, ValueError):
+    except ValueError:
         return None
+
+
+async def _save_catalog(payload: dict) -> tuple[int, int, int]:
+    """Only the upstream source belongs to the worker. Recheck ownership at write time."""
+    from sqlalchemy import bindparam, select
+    from sqlalchemy.dialects.sqlite import insert
+
+    from app.models.database import AsyncSessionLocal
+    from app.models.db_model_pricing import ModelPricingEntry
+
+    table = ModelPricingEntry.__table__
+    now = datetime.now(UTC).replace(tzinfo=None)
+    upstream = "litellm_upstream"
+    new = []
+    changes = []
+    async with AsyncSessionLocal() as db:
+        rows = await db.execute(select(table))
+        existing = {row["model_key"]: row for row in rows.mappings()}
+        for name, entry in payload.items():
+            values = _parse_entry(name, entry)
+            if values is None:
+                continue
+            row = existing.get(name)
+            if row is None:
+                new.append(dict(values, source=upstream, synced_at=now))
+            elif row["source"] == upstream and any(row[k] != v for k, v in values.items()):
+                values.pop("model_key")
+                changes.append(dict(values, lookup_key=name, synced_at=now))
+
+        added = updated = 0
+        if new:
+            create = insert(table).on_conflict_do_nothing(index_elements=[table.c.model_key])
+            added = (await db.execute(create, new)).rowcount
+        if changes:
+            change = table.update().where(
+                table.c.model_key == bindparam("lookup_key"), table.c.source == upstream
+            )
+            updated = (await db.execute(change, changes)).rowcount
+        await db.commit()
+
+    return added, updated, len(payload) - added - updated
 
 
 async def _fetch_and_upsert() -> tuple[int, int, int]:
@@ -74,11 +113,7 @@ async def _fetch_and_upsert() -> tuple[int, int, int]:
     Returns ``(added, updated, skipped)`` counts. Raises on network /
     parse failure so the caller can log + back off.
     """
-    from sqlalchemy import select
-
     from app.config import settings
-    from app.models.database import AsyncSessionLocal
-    from app.models.db_model_pricing import ModelPricingEntry
 
     url = getattr(settings, "model_cost_map_url", None) or DEFAULT_URL
 
@@ -92,54 +127,7 @@ async def _fetch_and_upsert() -> tuple[int, int, int]:
     if not isinstance(payload, dict):
         raise ValueError(f"unexpected root type: {type(payload).__name__}")
 
-    now = datetime.now(UTC).replace(tzinfo=None)
-    added = 0
-    updated = 0
-    skipped = 0
-    async with AsyncSessionLocal() as db:
-        # Preload existing rows once — the catalog is small (<2k rows)
-        # so we can hold it in memory instead of one round-trip per
-        # model.
-        rs = await db.execute(select(ModelPricingEntry))
-        existing = {row.model_key: row for row in rs.scalars().all()}
-
-        for name, entry in payload.items():
-            normalized = _parse_entry(name, entry)
-            if normalized is None:
-                skipped += 1
-                continue
-            existing_row = existing.get(normalized["model_key"])
-            if existing_row is None:
-                db.add(
-                    ModelPricingEntry(
-                        model_key=normalized["model_key"],
-                        input_cost_per_token=normalized["input_cost_per_token"],
-                        output_cost_per_token=normalized["output_cost_per_token"],
-                        max_input_tokens=normalized["max_input_tokens"],
-                        max_output_tokens=normalized["max_output_tokens"],
-                        provider_family=normalized["provider_family"],
-                        source="litellm_upstream",
-                        synced_at=now,
-                    )
-                )
-                added += 1
-            else:
-                # Only mark as updated when values actually differed —
-                # this keeps the ``synced_at`` timestamp meaningful.
-                changed = (
-                    existing_row.input_cost_per_token != normalized["input_cost_per_token"]
-                    or existing_row.output_cost_per_token != normalized["output_cost_per_token"]
-                )
-                existing_row.input_cost_per_token = normalized["input_cost_per_token"]
-                existing_row.output_cost_per_token = normalized["output_cost_per_token"]
-                existing_row.max_input_tokens = normalized["max_input_tokens"]
-                existing_row.max_output_tokens = normalized["max_output_tokens"]
-                existing_row.provider_family = normalized["provider_family"]
-                existing_row.synced_at = now
-                if changed:
-                    updated += 1
-
-        await db.commit()
+    counts = await _save_catalog(payload)
 
     # v5.20.4 — invalidate the in-process pricing cache so subsequent
     # cost lookups pick up the fresh values without a proxy restart.
@@ -150,7 +138,7 @@ async def _fetch_and_upsert() -> tuple[int, int, int]:
     except Exception:
         pass
 
-    return added, updated, skipped
+    return counts
 
 
 async def _sync_worker_loop(interval_sec: int) -> None:
@@ -189,8 +177,8 @@ async def _sync_worker_loop(interval_sec: int) -> None:
             except Exception:
                 # activity_log write failure is non-fatal
                 pass
-        except Exception as exc:
-            logger.warning("model_cost_map.sync_failed err=%r", exc)
+        except Exception:
+            logger.warning("model_cost_map.sync_failed")
         await asyncio.sleep(interval_sec)
 
 

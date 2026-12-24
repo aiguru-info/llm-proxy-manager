@@ -24,11 +24,8 @@ class ModelPricingEntry(Base):
     the provider — see ``pricing.estimate_cost_split`` for the lookup
     ordering.
 
-    ``source`` distinguishes ``litellm_upstream`` rows (auto-managed
-    by the sync worker) from ``manual_override`` rows (operator-edited
-    via admin API or SQL). The sync worker does NOT touch
-    manual_override rows on upsert — see the worker's ``_fetch_and_upsert``
-    for the guard.
+    The worker owns rows marked litellm_upstream. It preserves manual_override
+    rows and other sources, including a change in ownership during a refresh.
     """
 
     __tablename__ = "model_pricing_catalog"

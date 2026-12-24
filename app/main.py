@@ -366,8 +366,8 @@ async def lifespan(app: FastAPI):
             from app.monitoring.model_cost_map_worker import start as _start_cost_map
 
             _start_cost_map()
-        except Exception as exc:
-            logger.warning("model_cost_map_worker.start_failed err=%r", exc)
+        except Exception:
+            logger.warning("model_cost_map_worker.start_failed")
     except Exception as e:
         logger.warning(f"failed to register built-in response hooks: {e}")
 
