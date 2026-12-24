@@ -3,6 +3,7 @@
 Split out from ``db.py`` in v4.4.11. Owns:
 
 - ``User`` — admin/user accounts.
+- ``LoginPolicyChange`` — permanent local-password policy history.
 - ``SystemSetting`` — the runtime-tunable settings store.
 
 The auth ``Session`` model lives in ``db_base.py`` (alongside Base
@@ -10,8 +11,10 @@ itself).
 """
 
 import secrets
+import time
 
-from sqlalchemy import Column, DateTime, Float, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
 from app.models.db_base import Base
@@ -39,6 +42,22 @@ class User(Base):
     last_user_edit_at = Column(Float, nullable=True)
 
 
+class LoginPolicyChange(Base):
+    """One committed choice. Never update it, expire it or cascade from User."""
+
+    __tablename__ = "login_policy_changes"
+
+    revision = Column(String(32), primary_key=True)
+    parent = Column(String(32), nullable=True)
+    generation = Column(Integer, nullable=False, index=True)
+    changed_at = Column(String, nullable=False)  # UTC ISO time, not a conflict clock
+    actor_id = Column(String, nullable=False)
+    actor_username = Column(String, nullable=False)
+    origin = Column(String, nullable=False)
+    previous = Column(Boolean, nullable=False)
+    required = Column(Boolean, nullable=False)
+
+
 class PasswordResetToken(Base):
     """v5.22.7 — single-use, short-lived password-reset tokens (option B).
 
@@ -60,6 +79,30 @@ class PasswordResetToken(Base):
     expires_at = Column(Float, nullable=False, default=0.0)
     used_at = Column(Float, nullable=True)
     requested_ip = Column(String, nullable=True)
+
+
+async def reserve_user_writer(db: AsyncSession) -> None:
+    """SQLite ignores FOR UPDATE. Reserve the writer until the caller commits."""
+    if db.get_bind().dialect.name == "sqlite":
+        await db.execute(update(User).where(False).values(role=User.role))
+
+
+async def lock_user(db: AsyncSession, *criteria) -> User | None:
+    """Read current account state under the same lock as a concurrent edit."""
+    await reserve_user_writer(db)
+    result = await db.execute(
+        select(User).where(*criteria).with_for_update().execution_options(populate_existing=True)
+    )
+    return result.scalars().first()
+
+
+async def invalidate_reset_tokens(db: AsyncSession, user_id: str) -> None:
+    """Revoke local links in the same transaction as the accepted account edit."""
+    await db.execute(
+        update(PasswordResetToken)
+        .where(PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None))
+        .values(used_at=time.time())
+    )
 
 
 class SystemSetting(Base):

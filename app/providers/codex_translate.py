@@ -24,11 +24,47 @@ Constraints discovered against a live Plus account on 2026-04-30:
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
 
 # ── Request: Chat Completions → Responses API ───────────────────────────────
+
+
+def _user_content(content: Any) -> list[dict]:
+    """Keep images between runs of text, preserving Chat's text concatenation."""
+    if not isinstance(content, list):
+        if isinstance(content, str) and content:
+            return [{"type": "input_text", "text": content}]
+        return []
+
+    parts = []
+    pending = []
+
+    def flush_text():
+        text = _extract_text(pending)
+        if text:
+            parts.append({"type": "input_text", "text": text})
+        pending.clear()
+
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "image_url":
+            pending.append(block)
+            continue
+
+        source = block.get("image_url")
+        url = source.get("url") if isinstance(source, dict) else source
+        if not isinstance(url, str) or not re.match(r"(?:https?://|data:image/)\S", url, re.I):
+            continue
+        detail = source.get("detail") if isinstance(source, dict) else block.get("detail")
+        if detail not in ("auto", "low", "high", "original"):
+            detail = "auto"
+        flush_text()
+        parts.append({"type": "input_image", "image_url": url, "detail": detail})
+
+    flush_text()
+    return parts
 
 
 def chat_completions_to_responses(body: dict, *, access_programs: dict | None = None) -> dict:
@@ -69,19 +105,16 @@ def chat_completions_to_responses(body: dict, *, access_programs: dict | None = 
                     elif isinstance(c, str):
                         system_chunks.append(c)
             continue
-        # user / assistant / tool — turn into Responses API "message" items
+        if role == "user":
+            parts = _user_content(content)
+            if parts:
+                input_items.append({"type": "message", "role": "user", "content": parts})
+            continue
+
         text = _extract_text(content)
         if not text:
             continue
-        if role == "user":
-            input_items.append(
-                {
-                    "type": "message",
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": text}],
-                }
-            )
-        elif role == "assistant":
+        if role == "assistant":
             input_items.append(
                 {
                     "type": "message",

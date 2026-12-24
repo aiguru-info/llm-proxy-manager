@@ -32,6 +32,7 @@ from app.cluster.auth import (
 from app.cluster.auth import (
     verify_payload as verify_payload,
 )
+from app.cluster.login_policy import journal as login_policy_journal
 from app.cluster.sync import apply_sync as apply_sync
 from app.cluster.sync import get_peer_total_cost as get_peer_total_cost
 from app.cluster.transport import peer_http_options
@@ -407,6 +408,9 @@ async def push_user_edits(users: list[User]) -> dict:
     return {"pending_user_sync_peers": pending} if pending else {}
 
 
+_key_snapshot_lock = asyncio.Lock()
+
+
 async def _build_sync_payload(db) -> dict:
     # v5.0.22 — include tombstoned (soft-deleted) users so peers learn
     # about deletes (BUG-070). Mirrors api_keys / providers tombstone
@@ -416,7 +420,10 @@ async def _build_sync_payload(db) -> dict:
     users = [_user_row(u) for u in users_result.scalars().all()]
     # v3.0.20: include tombstoned (soft-deleted) keys so peers learn about
     # deletes; mirrors the v2.8.2 provider-tombstone replication path.
-    keys_result = await db.execute(select(ApiKey))
+    # A slow catalog read must not give an earlier cost snapshot a later timestamp.
+    async with _key_snapshot_lock:
+        keys_result = await db.execute(select(ApiKey))
+        keys_read_at = time.time()
     keys = [
         {
             "id": k.id,
@@ -471,6 +478,9 @@ async def _build_sync_payload(db) -> dict:
             # omit this; apply handler treats absence as "legacy peer"
             # and falls through to last-sync-wins, same as today.
             "last_user_edit_at": getattr(k, "last_user_edit_at", None),
+            "mcp_tools_allow": k.mcp_tools_allow,
+            "mcp_tools_deny": k.mcp_tools_deny,
+            "mcp_schema_token_budget": k.mcp_schema_token_budget,
         }
         for k in keys_result.scalars().all()
     ]
@@ -902,8 +912,9 @@ async def _build_sync_payload(db) -> dict:
 
     return {
         "source_node": settings.cluster_node_id,
-        "timestamp": time.time(),
+        "timestamp": keys_read_at,
         "users": users,
+        "login_policy_changes": await login_policy_journal(db),
         "api_keys": keys,
         "providers": providers,
         "settings": node_settings,

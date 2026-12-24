@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import json as json
 import logging
+import math
+import sys
 import time as time
 from datetime import UTC, datetime
 from itertools import batched
@@ -739,6 +741,20 @@ def _parse_iso_keep_naive(v):
     return None
 
 
+_MCP_FIELDS = ("mcp_tools_allow", "mcp_tools_deny", "mcp_schema_token_budget")
+
+
+def _valid_tool_policy(row: dict) -> bool:
+    for field in ("mcp_tools_allow", "mcp_tools_deny"):
+        value = row.get(field)
+        if value is not None and (
+            not isinstance(value, list) or not all(isinstance(item, str) for item in value)
+        ):
+            return False
+    budget = row.get("mcp_schema_token_budget")
+    return budget is None or (type(budget) is int and budget >= 0)
+
+
 async def _apply_api_keys(
     db: AsyncSession, rows: list[dict]
 ) -> tuple[dict[str, float] | None, set[str]]:
@@ -787,15 +803,32 @@ async def _apply_api_keys(
             complete = False
             continue
         peer_user_edit_at = k_data.get("last_user_edit_at")
+        if peer_deleted_at is None and not _valid_tool_policy(k_data):
+            complete = False
+            continue
         if peer_user_edit_at is not None:
             try:
                 peer_user_edit_at = float(peer_user_edit_at)
-            except (TypeError, ValueError):
+                if not math.isfinite(peer_user_edit_at):
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                if peer_deleted_at is None:
+                    complete = False
+                    continue
                 peer_user_edit_at = None
         result = await db.execute(
             select(ApiKey).where(ApiKey.key_hash == k_data["key_hash"]).limit(1)
         )
         existing = result.scalar_one_or_none()
+        # Spending changes on every charge, independently of policy edits.
+        # Match by credential and account against this database's key ID.
+        key_id = existing.id if existing else k_data.get("id")
+        if peer_deleted_at is None and isinstance(key_id, str) and "total_cost_usd" in k_data:
+            cost = k_data["total_cost_usd"]
+            if type(cost) not in (float, int) or not 0 <= cost <= sys.float_info.max:
+                complete = False
+            else:
+                peer_costs[key_id] = max(peer_costs.get(key_id, 0.0), cost)
         if existing:
             if peer_deleted_at is not None or existing.deleted_at is not None:
                 # A normal edit cannot undo a deletion, even if it has a later edit stamp.
@@ -862,7 +895,12 @@ async def _apply_api_keys(
             # peer (omits the key) can't re-enable metered routing.
             if "metered_allowed" in k_data:
                 existing.metered_allowed = bool(k_data["metered_allowed"])
+            # A deliberate clear is stamped. Older senders omit these fields.
+            # Preserve existing decisions when neither peer can date the edit.
             if peer_user_edit_at is not None:
+                for field in _MCP_FIELDS:
+                    if field in k_data:
+                        setattr(existing, field, k_data[field])
                 existing.last_user_edit_at = peer_user_edit_at
         else:
             if any(not isinstance(k_data.get(f), str) for f in ("id", "name", "key_prefix")):
@@ -897,12 +935,10 @@ async def _apply_api_keys(
                     debug_echo_enabled=bool(k_data.get("debug_echo_enabled", False)),
                     daybreak_tier=k_data.get("daybreak_tier"),
                     metered_allowed=bool(k_data.get("metered_allowed", True)),
+                    **{field: k_data[field] for field in _MCP_FIELDS if field in k_data},
                     last_user_edit_at=peer_user_edit_at,
                 )
             )
-        key_id = k_data.get("id")
-        if peer_deleted_at is None and key_id and "total_cost_usd" in k_data:
-            peer_costs[key_id] = float(k_data["total_cost_usd"])
     return (peer_costs if complete else None), policy_keys
 
 

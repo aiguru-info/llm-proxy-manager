@@ -29,8 +29,7 @@ Semantics:
   - Default OFF. New deployments behave exactly like pre-v5.2.0.
   - Replication: stored in ``system_settings`` so the existing
     cluster-sync loop fans the flip to peers within one round (~60s).
-  - TTL cache 30s. Flips invalidate eagerly on the toggle endpoint;
-    peers converge via TTL.
+  - TTL cache 30s. Local and replicated edits invalidate it on commit.
   - Fail-OPEN on DB error. An operator who can't see whether the kill
     switch is ON has a worse mode (silent traffic drop) than one who
     sees their kill switch ineffectual.

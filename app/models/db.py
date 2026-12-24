@@ -124,6 +124,7 @@ from app.models.db_usage_reset_advisor import (
 
 # User + system settings
 from app.models.db_user import (
+    LoginPolicyChange,
     PasswordResetToken,
     SystemSetting,
     User,
@@ -149,6 +150,7 @@ __all__ = [
     "ApiKeyAiReview",
     # User + settings
     "User",
+    "LoginPolicyChange",
     "PasswordResetToken",
     "SystemSetting",
     # Activity / IP block

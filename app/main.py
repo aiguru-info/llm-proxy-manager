@@ -57,6 +57,7 @@ from app.api.integration import router as integration_router
 from app.api.llm_models import router as llm_models_router
 from app.api.lmrh import router as lmrh_router
 from app.api.local_accelerators import router as local_accelerators_router
+from app.api.login_policy import router as login_policy_router
 from app.api.memory_admin import router as memory_admin_router
 
 # v3.9.12 — api-key-scoped memory CRUD (hub-team can purge memory on
@@ -822,6 +823,7 @@ app.include_router(images_router)
 # ── Admin API ────────────────────────────────────────────────────────────────
 app.include_router(auth_router)
 app.include_router(auth_sso_router)  # v5.22.9 — /api/auth/sso/*
+app.include_router(login_policy_router)
 # v5.8.4 — providers_stats_router MUST come BEFORE providers_router. Both
 # share the /api/providers prefix; providers_router has /{provider_id}
 # (single-segment parameterized route) which would otherwise shadow the

@@ -6,14 +6,17 @@ providers, and settings received from peer nodes during cluster synchronisation.
 
 import asyncio
 import logging
+import sys
 import time
 from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cluster.login_policy import receive as receive_login_policy
 from app.models.db import ApiKey as ApiKey
 from app.models.db import Provider, SystemSetting, User
+from app.models.db_user import invalidate_reset_tokens, lock_user
 
 
 def _parse_iso_or_none(v):
@@ -41,6 +44,28 @@ _provider_review_lock = asyncio.Lock()
 # Per-peer cost accumulator: {peer_node_id: {key_id: total_cost_usd}}
 # Imported by manager.py and auth/keys.py for global spending-cap enforcement.
 _peer_key_costs: dict[str, dict[str, float]] = {}
+_peer_cost_snapshot_at: dict[str, float] = {}
+
+
+def _save_peer_costs(source: str, payload: dict, costs: dict[str, float]) -> bool:
+    """Replace a complete snapshot once, in source read order, after commit."""
+    rows = payload["api_keys"]
+    if any("total_cost_usd" not in row for row in rows):
+        # Sparse policy edits and deletions do not describe the peer's spending.
+        return True
+    previous = _peer_cost_snapshot_at.get(source) if source in _peer_key_costs else None
+    if "timestamp" in payload:
+        stamp = payload["timestamp"]
+        if type(stamp) not in (int, float) or not 0 < stamp <= sys.float_info.max:
+            return False
+        if previous is not None and stamp <= previous:
+            return True
+        _peer_cost_snapshot_at[source] = stamp
+    elif previous is not None:
+        return True
+    # A later snapshot may legitimately contain a corrected, lower total.
+    _peer_key_costs[source] = costs
+    return True
 
 
 def get_peer_total_cost(key_id: str) -> float:
@@ -153,6 +178,11 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
         else:
             local_edit = existing.last_user_edit_at or 0.0
             if incoming_edit > local_edit:
+                # A reset or another delivery can win between lookup and write.
+                # Recheck under lock before revoking any newly issued links.
+                existing = await lock_user(db, User.id == existing.id)
+                if existing is None or incoming_edit <= (existing.last_user_edit_at or 0.0):
+                    continue
                 if incoming_deleted is not None:
                     existing.deleted_at = incoming_deleted
                 else:
@@ -166,7 +196,17 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
                     if "email" in u_data:
                         existing.email = u_data.get("email")
                 existing.last_user_edit_at = incoming_edit
+                await invalidate_reset_tokens(db, existing.id)
     await _section_commit("users")
+    if "login_policy_changes" in payload:
+        try:
+            await receive_login_policy(db, payload["login_policy_changes"])
+        except Exception as exc:
+            await db.rollback()
+            logger.warning("cluster_sync.login_policy_failed error=%s", type(exc).__name__)
+            failed_sections.append("login_policy_changes")
+        else:
+            await _section_commit("login_policy_changes")
     if payload.get("user_edits_only") and payload.keys() <= {"users", "user_edits_only"}:
         if failed_sections:
             raise PartialSyncError(failed_sections)
@@ -183,16 +223,20 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
 
                 for key_id in policy_keys:
                     invalidate_blocklist_cache(key_id)
-            if peer_costs is None:
+            if peer_costs is None or not _save_peer_costs(source_node, payload, peer_costs):
                 failed_sections.append("api_keys")
-            else:
-                _peer_key_costs[source_node] = peer_costs
 
     # v5.0.10 — providers merge extracted to ``sync_handlers._apply_providers``.
     # Behavior identical; ``register_provider`` runs inside the helper.
     await _apply_providers(db, payload.get("providers", []))
 
     await _section_commit("providers")
+
+    # Dedicated switches are intentionally outside the generic settings schema.
+    from app.cluster.system_switches import apply_system_switches
+
+    if not await apply_system_switches(db, payload.get("settings", [])):
+        failed_sections.append("system_switches")
 
     # Merge settings — last-write-wins by updated_at timestamp
     from app import config_runtime

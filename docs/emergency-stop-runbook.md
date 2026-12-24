@@ -10,8 +10,11 @@ When engaged:
 - Every background `acompletion_with_retry` call (run worker, run compaction, COT branches, structured output, cascade retry) raises `LLMEmergencyStopError` before any upstream call.
 - Every blocked request writes a `compliance_events` row; the toggle itself writes a `compliance_policy_changes` row.
 - Per-key blocklists are bypassed — this is the master switch, deny is unconditional.
-- Cluster sync replicates the flag to peers in ~60s.
-- Local node honors immediately (cache invalidates on toggle); peers converge via 30s TTL after sync.
+- The local switch takes effect on commit. Signed sync normally sends it
+  during the next round. Network outages and older versions can prevent
+  delivery. Check each peer directly.
+- A receiver records acceptance and clears its cache after commit.
+  If timestamps tie, stopping takes priority over resuming.
 
 When disengaged:
 - Routing returns to normal. Per-key + system policy applies as configured.
@@ -38,7 +41,9 @@ When disengaged:
 1. Navigate to `/llm-proxy2/compliance` (or your deployment's equivalent path).
 2. The first panel is **LLM Emergency Stop**. It shows ROUTING (normal) or ENGAGED (red bordered card).
 3. Click **Engage Emergency Stop**, fill in the audit reason ("incident-2026-06-06 — exfil suspected on key X"), confirm.
-4. The change is immediate on this node and replicates to peers within ~60s.
+4. Verify the status independently on every peer. If a peer is still
+   allowing requests, use the same administrator control on that peer.
+   A successful sync response from an older peer does not prove enforcement.
 5. Verify by hitting `/v1/messages` from a test client — expect 503 with `code: llm-emergency-stop`.
 
 ### API (for scripted incident response)
@@ -124,7 +129,8 @@ The daily `ComplianceAuditChain` hash sweeper covers both tables; tampering with
 - Default OFF preserves pre-v5.2 behavior.
 - Engage / disengage / no-op flip flow + audit row written each time.
 - Cache invalidates eagerly on toggle (no 30s wait for local node).
-- Direct DB write propagates after TTL refresh (simulates cluster sync apply).
+- Direct database writes are visible after the cache expires. Signed peer
+  delivery clears the receiving process cache as soon as the write commits.
 - `acompletion_with_retry` raises `LLMEmergencyStopError` BEFORE the litellm call (covers background callers).
 - Orthogonal to v5.1.0 logging stop (different `SETTING_KEY`).
 - Handler helper is no-op when disengaged.

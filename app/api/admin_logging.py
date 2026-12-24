@@ -5,11 +5,9 @@ Two endpoints under ``/api/admin/logging``:
   - GET /api/admin/logging/status   → current state + last-flip metadata
   - POST /api/admin/logging/toggle  → flip the toggle (body: {enabled, reason})
 
-Cluster-sync semantics: the underlying ``system_settings`` row IS
-replicated by the existing settings-sync loop, so a flip on www1
-propagates to www2 + c1conv within one sync round (≤60s). The audit
-row (in compliance_policy_changes) replicates separately via the
-compliance-sync path.
+The signed settings transfer carries the switch. A receiver records its
+application and invalidates its cache on commit. The operator audit travels
+separately through the policy history transfer.
 """
 
 from __future__ import annotations

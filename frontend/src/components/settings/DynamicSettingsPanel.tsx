@@ -142,9 +142,7 @@ function SettingField({
         type={inputType}
         value={value == null ? '' : String(value)}
         onChange={(e) => onChange((e.target as HTMLInputElement).value)}
-        // Secrets are pre-filled with a mask from the backend; clearing the
-        // field is how the user says "don't change it". Leaving the mask in
-        // is fine too — the backend drops it from PUT bodies.
+        tooltip={item.secret ? 'Leave the mask unchanged to keep this setting. Empty the field and save to clear it.' : undefined}
         autoComplete={item.secret ? 'new-password' : 'off'}
       />
       {item.help && <p className="text-xs text-gray-400 mt-1">{item.help}</p>}

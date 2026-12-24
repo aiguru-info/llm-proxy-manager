@@ -61,15 +61,13 @@ def test_apply_sync_helper_swallows_commit_errors():
 
 
 @pytest.mark.asyncio
-async def test_apply_sync_commits_at_least_4_times_on_empty_payload():
+async def test_apply_sync_commits_at_least_4_times_on_empty_payload(isolated_sessions):
     """End-to-end behavior: even an empty payload triggers all the
     section commits (no early-return paths skip them). Counted via a
     monkeypatched commit method that records each call."""
-    from app.models.database import AsyncSessionLocal
-
     commit_calls = []
 
-    async with AsyncSessionLocal() as db:
+    async with isolated_sessions() as db:
         real_commit = db.commit
 
         async def counted_commit():

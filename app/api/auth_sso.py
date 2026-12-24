@@ -24,8 +24,8 @@ sessions, so the defaults are deliberately conservative:
   quietly granted access to a compliance-scoped service.
 * **Domain allow-list.** ``sso_allowed_domains`` restricts which email
   domains may sign in at all.
-* **email_verified required** — an unverified address at the IdP could be
-  someone else's.
+* **Verified email required.** The complete address must match exactly
+  one active local account. A username never establishes an email link.
 * Single-use, short-lived, server-side state (never a client-supplied
   round-trip), so a replayed callback cannot mint a second session.
 """
@@ -33,6 +33,7 @@ sessions, so the defaults are deliberately conservative:
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import time
 from urllib.parse import urlencode
@@ -40,7 +41,8 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.admin import (
@@ -287,30 +289,38 @@ async def sso_callback(
     if claims.get("nonce") != pending["nonce"]:
         return _fail(request, "invalid", "nonce mismatch")
 
-    identity = extract_identity(claims)
-    email = (identity.email or "").strip().lower()
-    if not email:
-        return _fail(request, "no_email", "no email claim")
-    if claims.get("email_verified") is False:
-        return _fail(request, "unverified", "email_verified=false")
+    raw_email = claims.get("email")
+    email = raw_email.strip().lower() if isinstance(raw_email, str) else ""
+    if not email.isprintable() or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+        return _fail(request, "no_email", "missing or malformed email claim")
+    if claims.get("email_verified") is not True:
+        return _fail(request, "unverified", "email verification required")
     if cfg["allowed_domains"] and email.rsplit("@", 1)[-1] not in cfg["allowed_domains"]:
-        return _fail(request, "domain", f"domain not allowed: {email.rsplit('@', 1)[-1]}")
+        return _fail(request, "domain", "domain not allowed")
 
-    row = await db.execute(select(User).where(User.email == email, User.deleted_at.is_(None)))
-    user = row.scalars().first()
-    if user is None:
-        # Fall back to matching the local part as a username — covers accounts
-        # that predate the email column.
-        row = await db.execute(
-            select(User).where(User.username == email.split("@", 1)[0], User.deleted_at.is_(None))
-        )
-        user = row.scalars().first()
-        if user is not None and not user.email:
-            user.email = email  # bind it for next time
-
-    if user is None:
+    # Multiple accounts can share an address. Never choose one by query order.
+    same_email = func.lower(func.trim(User.email)) == email
+    row = await db.execute(select(User).where(same_email, User.deleted_at.is_(None)).limit(2))
+    matches = row.scalars().all()
+    if len(matches) > 1:
+        return _fail(request, "no_account", "ambiguous email")
+    if matches:
+        user = matches[0]
+    else:
         if not cfg["auto_provision"]:
-            return _fail(request, "no_account", f"no local account for {email}")
+            return _fail(request, "no_account", "no linked account")
+
+        # A tombstone can still reserve an address or username. Only an
+        # administrator may restore the account or correct the link.
+        reserved = await db.execute(
+            select(User.id)
+            .where(or_(same_email, func.lower(func.trim(User.username)) == email))
+            .limit(1)
+        )
+        if reserved.scalars().first() is not None:
+            return _fail(request, "no_account", "account unavailable")
+
+        identity = extract_identity(claims)
         user = User(
             id=secrets.token_hex(8),
             username=email,
@@ -323,9 +333,15 @@ async def sso_callback(
             last_user_edit_at=now,
         )
         db.add(user)
-        logger.info("sso.provisioned user=%s role=%s", email, user.role)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # A concurrent provisioning request can reserve the username first.
+        await db.rollback()
+        return _fail(request, "no_account", "account unavailable")
+    if not matches:
+        logger.info("sso.provisioned user_id=%s role=%s", user.id, user.role)
     token = await create_session(user.id, user.username, user.role)
     redirect = RedirectResponse(f"{_base_path(request)}/", status_code=302)
     redirect.set_cookie(
@@ -337,5 +353,5 @@ async def sso_callback(
         max_age=SESSION_COOKIE_MAX_AGE,
         path=SESSION_COOKIE_PATH,
     )
-    logger.info("sso.login_ok user=%s role=%s", user.username, user.role)
+    logger.info("sso.login_ok user_id=%s role=%s", user.id, user.role)
     return redirect

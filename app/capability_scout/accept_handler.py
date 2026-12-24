@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime
 
 from sqlalchemy import select
@@ -85,8 +86,6 @@ async def _known_tool_names() -> set[str]:
         # only need the inner ``mcp`` reference. Memoize after first
         # build (FastMCP is idempotent + we only need the tool names).
         global _CACHED_TOOLS, _CACHED_TS
-        import time
-
         now = time.time()
         if _CACHED_TOOLS is not None and (now - _CACHED_TS) < 5.0:
             return _CACHED_TOOLS
@@ -133,7 +132,9 @@ async def _append_to_allow_list(
     for t in new_tools:
         if t not in after:
             after.append(t)
-    key.mcp_tools_allow = after
+    if after != before:
+        key.mcp_tools_allow = after
+        key.last_user_edit_at = time.time()
     await db.commit()
     return (before, after)
 

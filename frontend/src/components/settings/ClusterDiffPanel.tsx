@@ -26,17 +26,23 @@ export function ClusterDiffPanel() {
         </div>
       </CardHeader>
       <CardContent>
-        {!result && !diffMut.isPending && (
+        {diffMut.isError ? (
+          <p className="text-sm text-red-500">Comparison unavailable.</p>
+        ) : !result && !diffMut.isPending && (
           <p className="text-xs text-gray-400">
-            Click "Check Nodes" to compare settings across cluster nodes.
+            Compare non-secret settings across nodes. Credentials are excluded.
           </p>
         )}
         {result && result.cluster_enabled && (
           <div className="space-y-3">
-            {result.all_synced ? (
+            {!result.comparison_complete ? (
+              <p className="text-sm text-amber-600 dark:text-amber-400">
+                Comparison incomplete. Check peer availability and versions.
+              </p>
+            ) : result.all_synced ? (
               <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
                 <CheckCircle className="h-4 w-4" />
-                All nodes are in sync
+                Non-secret settings match on all nodes
               </div>
             ) : (
               <div className="flex items-center gap-2 text-sm text-amber-600 dark:text-amber-400">
@@ -50,7 +56,7 @@ export function ClusterDiffPanel() {
                   <div className="flex items-center gap-2 mb-1">
                     {peer.status === 'unreachable' || peer.status === 'error'
                       ? <WifiOff className="h-3.5 w-3.5 text-red-500" />
-                      : peer.diffs.length === 0
+                      : peer.diffs.length === 0 && result.comparison_complete
                         ? <CheckCircle className="h-3.5 w-3.5 text-green-500" />
                         : <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
                     }

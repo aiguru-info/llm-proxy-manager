@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import config_runtime
 from app.__version__ import __version__
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.cluster.auth import sign_payload as sign_payload
 from app.cluster.auth import verify_cluster_request, verify_payload
@@ -324,10 +325,13 @@ async def cluster_local_metrics(
     }
 
 
-@router.get("/cluster/settings")
+_comparison = APIRouter(route_class=PrivateResponseRoute)
+
+
+@_comparison.get("/cluster/settings")
 async def cluster_settings(request: Request):
     """
-    Returns this node's current effective settings.
+    Returns this node's comparable non-secret settings.
     Used by peers during cluster-diff queries.
     Secured with the same HMAC shared secret as /cluster/sync.
     """
@@ -338,11 +342,10 @@ async def cluster_settings(request: Request):
     if not node_id or not verify_payload(node_id.encode(), sig):
         raise HTTPException(403, "Invalid cluster signature")
 
-    s = config_runtime.settings
-    result = {}
-    for key, meta in config_runtime.SCHEMA.items():
-        result[key] = getattr(s, key, meta["default"])
-    return {"node_id": settings.cluster_node_id, "settings": result}
+    return {"node_id": settings.cluster_node_id, "settings": config_runtime.comparable_settings()}
+
+
+router.include_router(_comparison)
 
 
 @router.post("/cluster/circuit-breaker/{provider_id}/reset")

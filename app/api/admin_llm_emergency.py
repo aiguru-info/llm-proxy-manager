@@ -9,8 +9,7 @@ endpoints under ``/api/admin/llm-emergency-stop``:
 Cluster-sync: the backing ``system_settings`` row replicates via the
 existing settings-sync loop within one round (~60s). The audit row in
 ``compliance_policy_changes`` replicates via the compliance-sync path.
-Cache invalidation on peer arrival is via TTL (30s), matching the
-logging-controls pattern.
+The receiving node records application and invalidates its cache on commit.
 """
 
 from __future__ import annotations

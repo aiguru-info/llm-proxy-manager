@@ -15,7 +15,7 @@ int-valued with an env-default fallback and a different cache TTL.
 Folding it into this factory would add a dispatcher branch for every
 method without sharing meaningful code.
 
-Behavior preserved verbatim:
+Behavior:
 - 30s TTL cache (matched on both existing modules).
 - Fail-OPEN on DB read errors (returns the configured ``default``).
   Both toggles default to fail-open today; the parameter is explicit
@@ -23,7 +23,7 @@ Behavior preserved verbatim:
 - Audit row written on every set, including no-ops (re-affirmations).
   Same precedent as logging_controls / llm_emergency_stop pre-refactor.
 - Cache invalidates eagerly on every set so the local node honors the
-  flip immediately (peers converge via 30s TTL after cluster sync).
+  flip immediately. Peers invalidate on successful receipt.
 - ``get_session_less()`` opens its own short-lived session via
   ``AsyncSessionLocal`` for callers (like ``acompletion_with_retry``)
   that don't carry a session in scope. Shares the same cache.
@@ -33,12 +33,13 @@ from __future__ import annotations
 
 import json as _json
 import logging
+import math
 import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import false, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -79,19 +80,38 @@ class BoolSystemSetting:
     # Mutable per-instance cache state.
     _cache_value: bool | None = field(default=None, init=False, repr=False)
     _cache_at: float = field(default=0.0, init=False, repr=False)
+    _generation: int = field(default=0, init=False, repr=False)
 
     def invalidate_cache(self) -> None:
+        self._generation += 1
         self._cache_value = None
         self._cache_at = 0.0
+
+    async def lock_row(self, db: AsyncSession):
+        """Serialize the read/compare/write with local edits, even on first insert."""
+        from app.models.db import SystemSetting
+
+        if db.get_bind().dialect.name == "sqlite":
+            # SQLite lacks row locks. Reserve its writer before reading the prior state.
+            await db.execute(update(SystemSetting).where(false()).values(value=SystemSetting.value))
+        return await db.get(
+            SystemSetting,
+            self.setting_key,
+            with_for_update=True,
+            populate_existing=True,
+        )
+
+    def state(self, row) -> bool:
+        return self.default if row is None else (row.value or "").strip().lower() in _TRUTHY
 
     async def _read_from_db(self, db: AsyncSession) -> bool:
         from app.models.db import SystemSetting
 
-        rs = await db.execute(select(SystemSetting).where(SystemSetting.key == self.setting_key))
-        row = rs.scalar_one_or_none()
-        if row is None:
-            return self.default
-        return (row.value or "").strip().lower() in _TRUTHY
+        # Read the scalar, even if this session still has an older ORM instance.
+        raw = await db.scalar(
+            select(SystemSetting.value).where(SystemSetting.key == self.setting_key)
+        )
+        return self.default if raw is None else raw.strip().lower() in _TRUTHY
 
     async def get(self, db: AsyncSession) -> bool:
         """Hot-path read used by the request handlers. TTL-cached.
@@ -99,6 +119,7 @@ class BoolSystemSetting:
         Fail-OPEN: on DB error the configured ``default`` is returned.
         See class docstring for the rationale on each existing module.
         """
+        generation = self._generation
         now = time.time()
         if self._cache_value is not None and (now - self._cache_at) < self.ttl_sec:
             return self._cache_value
@@ -113,8 +134,10 @@ class BoolSystemSetting:
                 self.default,
             )
             val = self.default
-        self._cache_value = val
-        self._cache_at = now
+        # A peer or administrator may have committed while this read was pending.
+        if generation == self._generation:
+            self._cache_value = val
+            self._cache_at = now
         return val
 
     async def get_session_less(self) -> bool:
@@ -122,6 +145,7 @@ class BoolSystemSetting:
         Opens a short-lived session via ``AsyncSessionLocal`` only on
         cache miss; the TTL cache absorbs the steady-state cost so
         background hot paths don't pay for the session per call."""
+        generation = self._generation
         now = time.time()
         if self._cache_value is not None and (now - self._cache_at) < self.ttl_sec:
             return self._cache_value
@@ -139,8 +163,10 @@ class BoolSystemSetting:
                 self.default,
             )
             val = self.default
-        self._cache_value = val
-        self._cache_at = now
+        # A peer or administrator may have committed while this read was pending.
+        if generation == self._generation:
+            self._cache_value = val
+            self._cache_at = now
         return val
 
     async def set(
@@ -160,12 +186,11 @@ class BoolSystemSetting:
         """
         from app.models.db import CompliancePolicyChange, SystemSetting
 
-        prior = await self._read_from_db(db)
+        row = await self.lock_row(db)
+        prior = self.state(row)
         noop = prior == enabled
         new_state_str = "true" if enabled else "false"
 
-        rs = await db.execute(select(SystemSetting).where(SystemSetting.key == self.setting_key))
-        row = rs.scalar_one_or_none()
         if row is None:
             db.add(
                 SystemSetting(
@@ -177,7 +202,9 @@ class BoolSystemSetting:
             )
         else:
             row.value = new_state_str
-            row.updated_at = time.time()
+            row.value_type = "bool"
+            # A deliberate local edit must supersede the last accepted peer timestamp.
+            row.updated_at = max(time.time(), math.nextafter(row.updated_at or 0.0, math.inf))
 
         audit_id = secrets.token_urlsafe(16)
         verb = self.on_label if enabled else self.off_label

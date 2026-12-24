@@ -109,6 +109,7 @@ async def put_mcp_policy(
     key.mcp_tools_allow = body.mcp_tools_allow
     key.mcp_tools_deny = body.mcp_tools_deny
     key.mcp_schema_token_budget = body.mcp_schema_token_budget
+    key.last_user_edit_at = time.time()
     after = {
         "mcp_tools_allow": body.mcp_tools_allow,
         "mcp_tools_deny": body.mcp_tools_deny,
@@ -165,6 +166,7 @@ async def clear_mcp_policy(
     key.mcp_tools_allow = None
     key.mcp_tools_deny = None
     key.mcp_schema_token_budget = None
+    key.last_user_edit_at = time.time()
 
     audit_id = f"ppc_{int(time.time() * 1000):013x}{secrets.token_hex(6)}"
     db.add(

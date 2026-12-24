@@ -47,7 +47,9 @@ tests use a mock transport and never generate gateway traffic.
   stores synthetic requests in memory until teardown.
 - Shared checks require separate authorization for the specific proxy,
   both `LLMPROXY_TEST_LIVE=1` and `LLMPROXY_TEST_BASE_URL`, and an
-  explicit HTTPS origin at the root or under `/llm-proxy2/`. HTTP is
+  explicit HTTPS origin at the root or under `/llm-proxy/`. The older
+  `/llm-proxy2/` mount remains available for installations serving the
+  entire dashboard there. An API-only alias cannot run the checks. HTTP is
   accepted only on the IPv4 or IPv6 loopback literal. Leave credentials,
   query strings and fragments out of the URL.
 - Only the four anonymous tests in `test_auth.py::TestUnauthorized` can run

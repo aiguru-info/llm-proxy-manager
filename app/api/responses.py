@@ -62,6 +62,40 @@ logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(local_egress_scope)])
 
 
+def _chat_content(content: list) -> str | list[dict]:
+    """Join adjacent text with newlines and keep each image in its original position."""
+    parts = []
+    text = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if kind in ("input_text", "text", "output_text"):
+            value = block.get("text")
+            if isinstance(value, str) and value:
+                text.append(value)
+        elif kind in ("input_image", "image"):
+            url = block.get("image_url") or block.get("url")
+            if not isinstance(url, str) or not url.strip():
+                continue
+            if text:
+                parts.append({"type": "text", "text": "\n".join(text)})
+                text.clear()
+            image = {"url": url}
+            if block.get("detail") in ("low", "high", "auto", "original"):
+                image["detail"] = block["detail"]
+            parts.append({"type": "image_url", "image_url": image})
+        else:
+            # Preserve the existing fallback for unknown blocks.
+            text.append(_json.dumps(block))
+
+    if not parts:
+        return "\n".join(text)
+    if text:
+        parts.append({"type": "text", "text": "\n".join(text)})
+    return parts
+
+
 def _translate_request(body: dict[str, Any]) -> dict[str, Any]:
     """Responses-shape body → ChatCompletions-shape body.
 
@@ -89,40 +123,8 @@ def _translate_request(body: dict[str, Any]) -> dict[str, Any]:
                     role = item.get("role", "user")
                     content = item.get("content")
                     if isinstance(content, list):
-                        # Responses content blocks: [{"type":"input_text","text":...}, ...]
-                        # Flatten to a single concatenated string for the most
-                        # common case; multimodal blocks pass through as-is.
-                        text_parts = []
-                        multimodal = []
-                        for block in content:
-                            if not isinstance(block, dict):
-                                continue
-                            btype = block.get("type")
-                            if btype in ("input_text", "text", "output_text"):
-                                text_parts.append(block.get("text", ""))
-                            elif btype in ("input_image", "image"):
-                                # ChatCompletions vision-shape
-                                multimodal.append(
-                                    {
-                                        "type": "image_url",
-                                        "image_url": {
-                                            "url": block.get("image_url") or block.get("url", "")
-                                        },
-                                    }
-                                )
-                            else:
-                                # Unknown block — pass as text representation
-                                text_parts.append(_json.dumps(block))
-                        joined_text = "\n".join(t for t in text_parts if t)
-                        if multimodal:
-                            mm_content = []
-                            if joined_text:
-                                mm_content.append({"type": "text", "text": joined_text})
-                            mm_content.extend(multimodal)
-                            messages.append({"role": role, "content": mm_content})
-                        else:
-                            messages.append({"role": role, "content": joined_text})
-                    elif isinstance(content, str):
+                        content = _chat_content(content)
+                    if isinstance(content, (str, list)):
                         messages.append({"role": role, "content": content})
                 elif item.get("type") == "function_call":
                     # Tool-call replay (rare in Responses input but possible)
