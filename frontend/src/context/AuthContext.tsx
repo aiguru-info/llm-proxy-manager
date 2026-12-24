@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { authApi } from '@/api'
+import { getBasePath } from '@/lib/basePath'
 import type { AuthUser } from '@/types'
 
 interface AuthContextValue {
@@ -16,48 +17,77 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
 
-  const checkSession = useCallback(async (isInitial = false) => {
-    try {
-      // BUG-020: /session is unauthenticated-safe (always 200) — a logged-out
-      // probe returns {authenticated:false} instead of a 401 console error.
-      const s = await authApi.session()
-      setUser(s.authenticated ? (s as AuthUser) : null)
-    } catch (err: any) {
-      // Only clear user on the initial session probe (no prior state) or on
-      // an explicit auth-expired signal (handled by window event listener).
-      // Network blips / 502s during a deploy must NOT log the user out.
-      if (isInitial) {
-        setUser(null)
-      }
-      // For non-initial checks: keep existing user, let auth:expired clear it
-      // if and only if the backend truly invalidated the session.
-    } finally {
-      setLoading(false)
-    }
+  const revision = useRef(0)
+  const channel = useRef<BroadcastChannel | null>(null)
+
+  const replaceSession = useCallback((next: AuthUser | null) => {
+    revision.current++
+    setUser(next)
+    setLoading(false)
   }, [])
 
+  const checkSession = useCallback(async (initial = false) => {
+    // Ignore a slow session probe after sign-out, sign-in or a newer check.
+    const current = ++revision.current
+    try {
+      const s = await authApi.session()
+      if (revision.current === current) {
+        replaceSession(s.authenticated ? (s as AuthUser) : null)
+      }
+    } catch {
+      // A failed periodic check during a restart does not invalidate the session.
+      if (initial && revision.current === current) replaceSession(null)
+    }
+  }, [replaceSession])
+
   useEffect(() => {
-    checkSession(true)  // initial probe — clears user if unauthed
-    const handler = () => setUser(null)
-    window.addEventListener('auth:expired', handler)
-    // Touch /me every 5 minutes so last_seen_at stays fresh.
-    // Pass isInitial=false so transient failures (deploy windows, network
-    // blips) don't log the user out — only real 401s via auth:expired.
-    const interval = window.setInterval(() => { checkSession(false) }, 5 * 60 * 1000)
+    const expire = () => replaceSession(null)
+    const recheck = () => {
+      setUser(null)
+      setLoading(true)
+      void checkSession(true)
+    }
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) recheck()
+    }
+    const onFocus = () => { void checkSession() }
+
+    // A sibling tab may share cookies. Exchange only a change signal and
+    // obtain the session from the server, including after a history restore.
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel.current = new BroadcastChannel('dashboard-session:' + getBasePath())
+      channel.current.onmessage = event => {
+        if (event.data === 'changed') recheck()
+      }
+    } else {
+      window.addEventListener('focus', onFocus)
+    }
+
+    void checkSession(true)
+    window.addEventListener('auth:expired', expire)
+    window.addEventListener('pageshow', restore)
+    const interval = window.setInterval(() => { void checkSession() }, 5 * 60 * 1000)
     return () => {
-      window.removeEventListener('auth:expired', handler)
+      revision.current++
+      channel.current?.close()
+      channel.current = null
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('auth:expired', expire)
+      window.removeEventListener('pageshow', restore)
       window.clearInterval(interval)
     }
-  }, [checkSession])
+  }, [checkSession, replaceSession])
 
   const login = async (username: string, password: string) => {
     const me = await authApi.login(username, password)
-    setUser(me)
+    replaceSession(me)
+    channel.current?.postMessage('changed')
   }
 
   const logout = async () => {
     await authApi.logout()
-    setUser(null)
+    replaceSession(null)
+    channel.current?.postMessage('changed')
   }
 
   const refresh = useCallback(async () => {
