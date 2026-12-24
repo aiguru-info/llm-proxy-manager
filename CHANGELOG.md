@@ -2,6 +2,51 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.79 (unreleased)
+
+- Invalidate outstanding password reset links when an account edit
+  takes effect, including a change received from a peer. Accept only
+  one concurrent confirmation for an account.
+- Replicate per-key tool permissions and schema budgets. Repeated or
+  late syncs preserve peer spending independently of policy edits.
+- Apply the emergency stop and activity logging switches on receipt.
+  Record acceptance and invalidate the receiving process cache on commit.
+  Upgrade every peer before relying on these controls.
+- Refresh the password sign-in rule against the current peer list. Warn
+  administrators about uncertain saves, superseded choices and missing
+  recovery addresses.
+
+### v5.23.78 (unreleased)
+
+- Add a cluster-wide email requirement for local password sign-in.
+  It starts off. Every change requires an administrator's password
+  and records the actor, time, node, previous rule and new rule.
+  Check the delivery status and history in Settings. Upgrade all peers
+  before enabling the rule. Older releases ignore it.
+
+### v5.23.77 (unreleased)
+
+- Mask credentials in Settings and remove them from schema defaults and
+  peer comparisons. Save only edited fields and flag incomplete comparisons.
+  Deliberate replacements, clearing and signed settings transfer still work.
+
+### v5.23.76 (unreleased)
+
+- Require a verified email address for single sign-on. Match existing
+  accounts by the full address and refuse ambiguous matches. Local
+  password sign-in still works without email.
+
+### v5.23.75 (unreleased)
+
+- Preserve private provider routing when an administrator saves a form
+  that omits the owning key. Explicit transfers and sharing still work.
+
+### v5.23.74 (unreleased)
+
+- Keep user images, their detail settings and surrounding text in order on
+  Codex routes. Image-only messages now survive translation. Codex uses the
+  replacement text when routing strips or transcribes an image.
+
 ### v5.23.73 (unreleased)
 
 - Limit ordinary dashboard navigation to four pages. Allow personal

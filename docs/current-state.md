@@ -1,3 +1,56 @@
+# Peer enforcement (5.23.79 candidate)
+
+Upgrade all peers and confirm restrictions with disposable identities
+before returning traffic. On older databases, re-save the intended
+per-key tool policy where peers disagree and no edit time establishes
+which decision is newest. Check both operator switches on each node.
+After a restart, wait for a complete fresh cost snapshot from every
+other node before admitting budget-controlled traffic. Read the
+[upgrade checks](deployment.md#backup-upgrade-and-recovery) for reset
+links, policy history and older peers.
+
+# Cluster password sign-in policy (5.23.78 candidate)
+
+Email remains optional for local passwords until an administrator turns
+on the requirement in Settings. Verify the same rule and complete history
+on all nodes before relying on it. A disconnected node keeps its last
+committed rule. Keep a recovery administrator with an assigned address on
+every node. Single sign-on always needs a verified address.
+
+# Private settings views (5.23.77 candidate)
+
+Refresh open Settings tabs after upgrading. The dashboard saves edited
+fields only. **Check Nodes** compares non-secret settings and reports an
+incomplete comparison if peers or fields are missing. Update every peer
+before relying on the new comparison behavior. Older versions can return
+credentials in settings views and comparisons, including after rollback.
+This change leaves saved credentials and functional replication intact.
+
+# Single sign-on by verified email (5.23.76 candidate)
+
+For an existing account, an administrator must record the full email
+address verified by the identity provider. If two active accounts share
+the address, correct their email assignments before retrying. A deleted
+account or a reserved username can block automatic provisioning. Review
+the existing account before restoring or relinking it. Automatic
+provisioning remains off by default. Local passwords follow the separate
+sign-in policy. This change leaves stored accounts untouched.
+
+# Provider ownership on edit (5.23.75 candidate)
+
+Saving a provider form without `owned_by_key_id` preserves its current
+owner. Older versions can clear that restriction on save. Review any
+provider intended for a single key after earlier edits. This change
+cannot reconstruct a previously cleared owner.
+
+# Codex image input (5.23.74 candidate)
+
+Chat Completions and Responses clients can send user images alone or
+interleaved with text to a vision-capable Codex route. Earlier versions
+can drop images or entire image-only messages. Offline fixtures cover
+translation and the routing decision to strip images. Upstream image
+acceptance still depends on the selected model.
+
 # Ordinary dashboard navigation (5.23.73 candidate)
 
 Ordinary accounts see Dashboard, Routing / LMRH, My Compliance and Settings.

@@ -1,19 +1,23 @@
 # Release checklist — manual post-deploy verification
 
-`tools/cut-release.sh` automates the release ceremony (tag, GitHub release,
-image push, backup) and the unit + integration suites cover the automatable
-checks. This file lists the **manual** checks a human must do after a
-fleet deploy — the things that cannot be verified by headless automation.
+Complete the [release review](release-readiness.md) before rollout.
+The optional release script creates tags and publishes source and image
+artifacts. Review its destinations and publication order first. A source
+archive cannot recover a database, a deployment configuration or a volume.
 
-Run these on each release, on a **real browser**, against the live fleet.
+Use an authorized browser session for the checks below. Run write and
+inference tests only in an isolated deployment or under a separate test
+plan approved for that environment.
 
 ## Every release
 
-- [ ] Check `GET /llm-proxy/health` on both gateways. Verify the expected
-      version, provider count, individual breaker states and fresh peer sync.
+- [ ] Check `GET /health` under the configured mount on each gateway.
+      Verify status, version and the two aggregate provider counts. Use
+      an administrator session for individual breaker states and peer sync.
       A half-open breaker still needs successful requests to confirm recovery.
-- [ ] Verify that the legacy `/llm-proxy2/v1/models` requires authentication
-      and the retired `/llm-proxy2/health` returns HTTP 410.
+- [ ] Verify anonymous denial for protected routes and ensure the metrics
+      endpoint is restricted at ingress. If an older API mount is enabled,
+      verify the same access rules there and check that retired routes stay closed.
 - [ ] Log in on a real browser; the dashboard and the Routing/LMRH page
       render with no console errors.
 - [ ] Spot-check the release's headline feature end-to-end.

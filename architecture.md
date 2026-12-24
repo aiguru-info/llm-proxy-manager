@@ -2,6 +2,88 @@
 
 See [current deployment status](docs/current-state.md) and the [Grok bridge release gates](docs/grok-bridge-security.md).
 
+## Enforcement on peer delivery
+
+Key policy updates carry the tool allowlist, denylist and schema budget.
+Missing fields from legacy senders preserve an existing decision. A dated
+edit can clear a restriction deliberately. A key's lifetime spend is a
+separate observation. The sender dates the key read and the receiver
+matches by key hash before evaluating the policy timestamp. A complete
+newer snapshot replaces that source's in-memory totals after commit.
+Older snapshots and sparse edits do not replace a known newer snapshot.
+This protects against replay. Cross-node accounting still has a delay
+between snapshots and the totals must be relearned after a worker restart.
+
+Emergency stop and activity logging have dedicated write paths. The
+receiver validates the switch, orders by edit time, favors stopping or
+turning off capture on ties and commits a receipt with the new value.
+The originating administrator's audit record travels separately. The
+receiving process invalidates its cached switch after commit.
+
+An accepted account edit invalidates local reset links in the same
+transaction. Link issuance and confirmation take an account lock. Every
+confirmation checks the account edit time and consumes sibling links.
+Reset credentials remain on the issuing node in this version.
+
+## Password sign-in policy
+
+An empty `login_policy_changes` table permits local password sign-in
+without an email address. Each change appends a permanent row with an
+administrator snapshot, UTC time, origin and both values. The latest row
+is also the rule. There is no separate boolean in generic settings that
+could diverge from the history. Login reads the account and rule in one
+query. Administrator changes require current credentials and the revision
+the administrator reviewed. A database lock serializes these writes with
+removal of the last local administrator who has an address.
+
+An edit references its parent revision. Each generation flips the rule
+once. Concurrent changes at equal depth have the same effect and retain
+both actors. Highest generation wins, with revision as a deterministic
+tie breaker. Receivers reject missing ancestors and conflicting reuse of
+a revision. A signed immediate delivery and regular full sync carry the
+entire journal, including changes from disconnected nodes. Confirmation
+checks a fresh signed receipt covering the target and every saved row.
+An unreachable or older peer leaves delivery unverified. Account
+revocations take priority over the availability of local sign-in.
+
+## Settings privacy
+
+The runtime schema marks credential fields as secret. The administrator
+settings view returns a mask for each configured secret. Its schema view
+returns a null default. The signed comparison route and the dashboard
+comparison both select known non-secret fields. Each side filters its own
+response so older peer replies cannot reintroduce credential fields.
+A complete comparison requires a usable response covering all comparable
+fields from every configured peer.
+
+The separate signed sync protocol still transfers saved settings between
+trusted peers. A mask in a settings update preserves the stored value.
+Explicit replacements and clears use the normal settings transaction.
+
+## Single sign-on identity
+
+After the existing OIDC claim checks, the callback requires a complete
+email address and a boolean `email_verified` claim set to `true`. The
+domain allow-list still applies. The callback trims and lowercases the
+address and matches it against active accounts. One match uses the
+account's existing role. Multiple matches prevent sign-in. A username
+never supplies or updates the account's email.
+
+Automatic provisioning defaults to off. When enabled, a new identity
+gets a separate account named for its full email address. A deleted
+account with that email or an existing username equal to the full address
+blocks creation. An administrator must resolve the conflict.
+
+## Codex image input
+
+The Responses adapter maps each user image to a Chat Completions
+`image_url` part in place. Adjacent Responses text blocks retain their
+newline separators. When a route replaces images with text, Codex dispatch
+uses those processed messages. Otherwise the Codex translator converts
+user images to `input_image` parts, carrying HTTP, HTTPS and image data
+URLs and defaulting missing or unsupported detail to `auto`. Neither
+translator fetches or decodes images.
+
 ## Pricing catalog
 
 The gateway package configures LiteLLM to read bundled data before
@@ -242,6 +324,14 @@ deadline, owner and permission again after waiting. The retry helper
 accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
+
+## Provider ownership on update
+
+The administrator PUT handler checks whether the request supplied
+`owned_by_key_id`. When omitted, the update leaves that column untouched
+even if another administrator changed it after the form opened. An
+explicit key ID restricts routing to that key. Explicit `null` makes the
+provider shared, subject to the other routing rules.
 
 ## Provider edit times during synchronization
 
