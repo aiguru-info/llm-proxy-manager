@@ -265,10 +265,11 @@ Administrative priority changes continue through the ordinary edit path.
 ## Model lookup retry budget
 
 A mapped replacement uses one of the same retries as a rate limit.
-The router checks the remaining budget before attempting any default
-update. With no retries left, the original error reaches the caller.
-A replacement has its own permission check before dispatch. Logging
-records the update count or failure category and omits exception text.
+The router checks the remaining budget before requesting a replacement.
+With no retries left, the original error reaches the caller. Each new
+attempt runs the caller's permission check when one is supplied. The
+registry supplies advice and a request-local retry. Startup and routing
+leave saved model defaults alone. Logs omit exception text.
 
 ## Run channel lifetime
 

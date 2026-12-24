@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.66 (unreleased)
+
+- Keep replacement models local to one request. Startup and retries
+  leave saved defaults unchanged. Operators can review the suggested
+  replacement when testing a provider.
+
 ### v5.23.65 (unreleased)
 
 - Weight reported latency by requests and first-token timing by measured
