@@ -5,9 +5,8 @@ Wraps litellm.acompletion: on RateLimitError, reads Retry-After header,
 waits (capped at 30 s), and retries up to max_retries times.
 Billing errors are never retried — caller's record_outcome handles CB trip.
 
-v3.0.14: also catches NotFoundError when the failing model is in our
-deprecation registry, persists the replacement on providers.default_model,
-and retries once on the same upstream when the retry budget permits.
+An unknown model with a registered successor gets one replacement
+attempt within the retry budget. This never changes a saved default.
 """
 
 import asyncio
@@ -60,34 +59,6 @@ def _replacement_for(model: str) -> str | None:
             return bare_repl
         return f"{prefix}/{bare_repl}"
     return bare_repl
-
-
-async def _persist_default_model_bump(old_model: str, new_model: str) -> int:
-    """Update every active provider whose ``default_model`` equals
-    ``old_model`` (prefix-stripped) to ``new_model`` (prefix-stripped).
-    Returns the number of rows updated.
-    """
-    from sqlalchemy import select
-
-    from app.models.database import AsyncSessionLocal
-    from app.models.db import Provider
-
-    bare_old = _strip_prefix(old_model)
-    bare_new = _strip_prefix(new_model)
-    updated = 0
-    async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(Provider).where(
-                Provider.default_model == bare_old,
-                Provider.deleted_at.is_(None),
-            )
-        )
-        for p in result.scalars().all():
-            p.default_model = bare_new
-            updated += 1
-        if updated:
-            await db.commit()
-    return updated
 
 
 async def acompletion_with_retry(
@@ -154,12 +125,7 @@ async def acompletion_with_retry(
             replacement = _replacement_for(current_model)
             if not replacement:
                 raise
-            try:
-                bumped = await _persist_default_model_bump(current_model, replacement)
-            except Exception:
-                logger.warning("deprecation.runtime_bump_persist_failed")
-                bumped = 0
-            logger.warning("deprecation.runtime_bump persisted_rows=%d", bumped)
+            logger.warning("deprecation.retry_with_replacement")
             current_model = replacement
             deprecation_retry_done = True
             # don't sleep — the upstream is responsive, only the model id was stale

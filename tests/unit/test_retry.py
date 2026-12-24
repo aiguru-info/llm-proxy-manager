@@ -186,8 +186,8 @@ class TestAcompletionWithRetry:
         assert call_count["n"] == 2
 
 
-# v3.0.14 — runtime model-deprecation auto-bump
-class TestDeprecationAutoBump:
+# A retry is scoped to one request.
+class TestModelReplacement:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("limit", [0, 1, 2])
     async def test_final_lookup_error_does_not_attempt_replacement(self, monkeypatch, limit):
@@ -197,11 +197,9 @@ class TestDeprecationAutoBump:
         failure = Missing("unavailable")
         errors = [_rate_limit_error() for _ in range(limit)] + [failure]
         call = AsyncMock(side_effect=errors)
-        save = AsyncMock()
         check = AsyncMock()
         monkeypatch.setattr(_retry_mod, "NotFoundError", Missing)
         monkeypatch.setattr(_retry_mod.litellm, "acompletion", call)
-        monkeypatch.setattr(_retry_mod, "_persist_default_model_bump", save)
         monkeypatch.setattr(_retry_mod, "_backoff", lambda *_: 0)
 
         with pytest.raises(Missing) as error:
@@ -210,7 +208,6 @@ class TestDeprecationAutoBump:
             )
         assert error.value is failure
         assert call.await_count == check.await_count == limit + 1
-        save.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_replacement_logs_omit_exception_text(self, monkeypatch, caplog):
@@ -219,17 +216,15 @@ class TestDeprecationAutoBump:
 
         marker = "synthetic-private-detail"
         call = AsyncMock(side_effect=[Missing(marker), {"ok": True}])
-        save = AsyncMock(side_effect=RuntimeError(marker))
         monkeypatch.setattr(_retry_mod, "NotFoundError", Missing)
         monkeypatch.setattr(_retry_mod.litellm, "acompletion", call)
-        monkeypatch.setattr(_retry_mod, "_persist_default_model_bump", save)
         result = await acompletion_with_retry("gemini/gemini-2.0-flash", [], max_retries=1)
         assert result == {"ok": True}
         assert [c.kwargs["model"] for c in call.await_args_list] == [
             "gemini/gemini-2.0-flash",
             "gemini/gemini-2.5-flash",
         ]
-        assert "deprecation.runtime_bump_persist_failed" in caplog.text
+        assert "deprecation.retry_with_replacement" in caplog.text
         assert marker not in caplog.text
 
     @pytest.mark.asyncio
@@ -240,6 +235,62 @@ class TestDeprecationAutoBump:
             await acompletion_with_retry("fixture", [], max_retries=-1)
         call.assert_not_awaited()
 
+    @pytest.mark.parametrize("outcome", ["success", "failed", "revoked"])
+    @pytest.mark.asyncio
+    async def test_replacement_preserves_provider_defaults(self, monkeypatch, outcome):
+        from sqlalchemy import select
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        from app.models import database
+        from app.models.db import Provider
+        from app.providers.deprecations import check_model_deprecation
+
+        class Missing(Exception):
+            pass
+
+        old = "gemini-2.0-flash"
+        assert check_model_deprecation(old) == "gemini-2.5-flash"
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(database, "AsyncSessionLocal", sessions)
+        monkeypatch.setattr(_retry_mod, "NotFoundError", Missing)
+        monkeypatch.setattr(
+            "app.monitoring.llm_emergency_stop.is_llm_stopped_session_less",
+            AsyncMock(return_value=False),
+        )
+        check = AsyncMock(side_effect=[None, PermissionError() if outcome == "revoked" else None])
+        call = AsyncMock(side_effect=[Missing(), Missing() if outcome == "failed" else "ok"])
+        monkeypatch.setattr(_retry_mod.litellm, "acompletion", call)
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Provider.__table__.create)
+            async with sessions() as db:
+                for name in ["one", "two", "disabled"]:
+                    db.add(
+                        Provider(
+                            id=name,
+                            name=name,
+                            provider_type="google",
+                            enabled=name != "disabled",
+                            default_model=old,
+                            last_user_edit_at=42,
+                        )
+                    )
+                await db.commit()
+            request = acompletion_with_retry(f"gemini/{old}", [], before_attempt=check)
+            if outcome == "success":
+                assert await request == "ok"
+            else:
+                with pytest.raises(PermissionError if outcome == "revoked" else Missing):
+                    await request
+            assert call.await_count == (1 if outcome == "revoked" else 2)
+            async with sessions() as db:
+                query = select(Provider.default_model, Provider.last_user_edit_at)
+                values = await db.execute(query)
+                assert values.all() == [(old, 42)] * 3
+        finally:
+            await engine.dispose()
+
     def test_replacement_for_with_prefix(self):
         from app.routing.retry import _replacement_for
 
@@ -248,7 +299,7 @@ class TestDeprecationAutoBump:
         assert _replacement_for("totally-fictional-model") is None
 
     @pytest.mark.asyncio
-    async def test_not_found_triggers_bump_and_retry(self, monkeypatch):
+    async def test_not_found_retries_known_replacement(self, monkeypatch):
         import litellm
 
         import app.routing.retry as _r
@@ -267,11 +318,7 @@ class TestDeprecationAutoBump:
                 raise _NF("404 model not found")
             return {"ok": True, "model": model}
 
-        async def _fake_persist(old, new):
-            return 1
-
         monkeypatch.setattr(litellm, "acompletion", _fake_completion)
-        monkeypatch.setattr(_r, "_persist_default_model_bump", _fake_persist)
 
         result = await _r.acompletion_with_retry(
             "gemini/gemini-2.0-flash",

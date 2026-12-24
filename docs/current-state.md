@@ -1,3 +1,11 @@
+# Retired model defaults (5.23.66 candidate)
+
+A known replacement can be tried once when retries remain. A saved
+default stays in place until an administrator edits it. Provider tests
+and model scans still show retirement advice. Review earlier changes
+on every peer before upgrading. Older nodes may still rewrite defaults
+at startup or on a missing model. No previous value is reconstructed.
+
 # Reported latency (5.23.65 candidate)
 
 The dashboard weights provider latency by request volume. Each provider
