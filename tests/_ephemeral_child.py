@@ -47,9 +47,25 @@ def main() -> None:
         return
     if len(sys.argv) != 5 or sys.argv[1:4] != ["serve", "--host", "127.0.0.1"]:
         raise SystemExit("Invalid disposable test command")
+    import httpx
     import uvicorn
 
-    uvicorn.run("app.main:app", host="127.0.0.1", port=int(sys.argv[4]), log_level="warning")
+    from app.integration import chat
+
+    # The packaged service uses a fixed internal port. In this test process the
+    # management request must go back to this particular disposable gateway.
+    port = int(sys.argv[4])
+
+    async def local_messages(*, timeout, json, headers):
+        async with httpx.AsyncClient(
+            timeout=timeout, trust_env=False, follow_redirects=False
+        ) as client:
+            return await client.post(
+                f"http://127.0.0.1:{port}/v1/messages", json=json, headers=headers
+            )
+
+    chat.post_internal_messages = local_messages
+    uvicorn.run("app.main:app", host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":

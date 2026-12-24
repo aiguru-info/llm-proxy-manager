@@ -67,6 +67,12 @@ tests use a mock transport and never generate gateway traffic.
 
 ## Streaming and dashboard coverage
 
+The integration protocol checks use only a disposable gateway and its mock
+provider. They generate a temporary passphrase, reject an incorrect one,
+issue and retire a test key, then restore the settings. These checks ignore
+the previous address and passphrase overrides. Management requests return
+to the same disposable gateway on its assigned loopback port.
+
 The ephemeral integration suite has no exclusions. With a tool-capable mock,
 planning and critique can run independently. With a compatible mock lacking
 native tools, check that the combined streaming path makes one upstream call
