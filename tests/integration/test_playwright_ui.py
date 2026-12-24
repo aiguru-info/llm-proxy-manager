@@ -2189,3 +2189,65 @@ def test_dashboard_switch_account(page: Page, admin_session, scenario):
         if provider_id:
             admin_session.delete(f"{BASE_URL}/api/providers/{provider_id}", timeout=10)
         admin_session.delete(f"{BASE_URL}/api/users/{user_id}", timeout=10)
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="Requires disposable dashboard accounts"
+)
+@pytest.mark.parametrize("available", [True, False])
+def test_ordinary_dashboard_home(page: Page, admin_session, available):
+    """Only public health and the user's own summary belong on this path."""
+    import secrets
+    from urllib.parse import urlsplit
+
+    base = urlsplit(BASE_URL)
+    assert base.hostname in ("127.0.0.1", "localhost")
+    credentials = {
+        "username": f"reader-{uuid.uuid4().hex[:10]}",
+        "password": secrets.token_urlsafe(),
+    }
+    response = admin_session.post(
+        f"{BASE_URL}/api/users", json={**credentials, "role": "user"}, timeout=10
+    )
+    assert response.status_code == 200
+    user_id = response.json()["id"]
+    try:
+        assert page.request.post(f"{BASE_URL}/api/auth/login", data=credentials).status == 200
+        paths = set()
+
+        def record(request):
+            if request.resource_type in ("fetch", "xhr"):
+                paths.add(urlsplit(request.url).path.removeprefix(base.path.rstrip("/")))
+
+        def health(route):
+            if not available:
+                return route.fulfill(status=503, json={})
+            return route.fulfill(
+                json={
+                    "status": "degraded",
+                    "version": "fixture",
+                    "totalProviders": 7,
+                    "healthyProviders": 5,
+                }
+            )
+
+        page.on("request", record)
+        page.route(f"{BASE_URL}/health", health)
+        page.goto(f"{BASE_URL}/")
+        main = page.get_by_role("main")
+        expect(main.get_by_role("heading", name="Dashboard")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        assert paths == {"/api/auth/session", "/health"}
+        summary = "5 of 7 providers healthy" if available else "Health unavailable"
+        expect(main.get_by_text(summary, exact=True)).to_be_visible()
+        panels = ("Requests", "Cost (24h)", "Avg Latency", "Circuit Breakers", "Probe Back-off")
+        for title in panels:
+            expect(main.get_by_text(title, exact=True)).to_have_count(0)
+        link = main.get_by_role("link", name="My Compliance")
+        expect(link).to_have_attribute("href", base.path.rstrip("/") + "/compliance")
+        link.click()
+        expect(main.get_by_role("heading", name="My Compliance")).to_be_visible()
+        page.wait_for_load_state("networkidle")
+        assert paths == {"/api/auth/session", "/health", "/api/me/compliance/summary"}
+    finally:
+        admin_session.delete(f"{BASE_URL}/api/users/{user_id}", timeout=10)

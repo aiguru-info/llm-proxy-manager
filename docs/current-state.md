@@ -1,3 +1,11 @@
+# Dashboard home for ordinary accounts (5.23.71 candidate)
+
+Ordinary accounts see the existing provider health count and a link to
+My Compliance. If the health check fails, the page shows that the count
+is unavailable. The administrator view keeps the charts, provider list
+and manual override banner. API permissions and navigation are unchanged.
+Refresh an older dashboard to stop its rejected requests.
+
 # Local model load timeouts (5.23.70 candidate)
 
 If a managed Ollama load times out, the gateway still reports the failure.
