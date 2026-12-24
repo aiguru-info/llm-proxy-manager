@@ -1,3 +1,14 @@
+# Provider availability during fallback (5.23.72 candidate)
+
+The router checks removal and local session state before considering
+capacity. When no eligible provider remains, selection stops. A fully
+booked eligible provider can still handle a request under the existing
+fallback policy. Private batch requests keep their stricter rules.
+Provider details and edits return 404 after a removal. An administrator
+with an older form must refresh the list. This leaves the removal in place
+and does not repair stored records or change peer conflict handling. Older releases may reconsider a provider without confirmed
+local readiness.
+
 # Dashboard home for ordinary accounts (5.23.71 candidate)
 
 Ordinary accounts see the existing provider health count and a link to
