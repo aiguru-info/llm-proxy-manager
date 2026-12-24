@@ -164,3 +164,78 @@ class TestBumpPriorityConflicts:
         assert n == 2
         by_name = {r.name: r.priority for r in (await db.execute(select(Provider))).scalars().all()}
         assert by_name == {"a": 1, "b": 3, "c": 3}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stamp", [None, 123.0])
+async def test_background_order_keeps_edit_times_and_manual_changes(db, stamp):
+    from app.api.providers import normalize_priority_ties
+
+    rows = [_make("a", 1), _make("b", 1, created_offset_s=2), _make("c", 2)]
+    off = _make("disabled", 1)
+    off.enabled = False
+    deleted = _make("deleted", 1)
+    deleted.deleted_at = datetime(2000, 1, 1)
+    batch = _make("batch", 1)
+    batch.extra_config = {"local_batch": True}
+    rows.extend([off, deleted, batch])
+    for row in rows:
+        row.last_user_edit_at = stamp
+        row.updated_at = datetime(2001, 1, 1)
+    db.add_all(rows)
+    await db.commit()
+    assert await normalize_priority_ties(db) == 2
+    await db.commit()
+    assert [p.priority for p in rows] == [1, 2, 3, 1, 1, 1]
+    for row in rows:
+        await db.refresh(row)
+        assert row.last_user_edit_at == stamp
+        assert row.updated_at == datetime(2001, 1, 1)
+    assert [p.priority for p in rows] == [1, 2, 3, 1, 1, 1]
+    assert await normalize_priority_ties(db) == 0
+    rows[1].priority = 9
+    await db.commit()
+    await db.refresh(rows[1])
+    assert rows[1].last_user_edit_at > (stamp or 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["disable", "move", "edit", "delete"])
+async def test_background_repair_skips_changed_rows(db, change):
+    from sqlalchemy import update
+
+    from app.models._user_edit_stamp import repair_priority
+
+    row = _make("pending", 1)
+    row.last_user_edit_at = 110
+    db.add(row)
+    await db.commit()
+    values = {
+        "disable": {"enabled": False},
+        "move": {"priority": 6},
+        "edit": {"last_user_edit_at": 120},
+        "delete": {"deleted_at": datetime(2001, 1, 1)},
+    }
+    await db.execute(
+        update(Provider)
+        .where(Provider.id == row.id)
+        .values(**values[change])
+        .execution_options(synchronize_session=False)
+    )
+    assert not await repair_priority(db, row, 2)
+    await db.commit()
+    await db.refresh(row)
+    assert row.priority == (6 if change == "move" else 1)
+
+
+@pytest.mark.asyncio
+async def test_automatic_repair_rolls_back_with_parent_transaction(db):
+    from app.api.providers import normalize_priority_ties
+
+    a, b = _make("a", 1), _make("b", 1)
+    db.add_all([a, b])
+    await db.commit()
+    assert await normalize_priority_ties(db) == 1
+    await db.rollback()
+    await db.refresh(b)
+    assert b.priority == 1 and b.last_user_edit_at is None

@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.56 (unreleased)
+
+- Background priority repairs preserve both provider edit timestamps.
+  Explicit priority changes still count as administrator edits.
+
 ### v5.23.55 (unreleased)
 
 - A final model lookup failure now reaches the caller without changing

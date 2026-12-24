@@ -79,8 +79,7 @@ async def normalize_priority_ties(db: AsyncSession, *, provider_model, logger_na
     v3.0.24 (#136): scope changed to ``deleted_at IS NULL AND enabled=True``.
     Tombstoned and disabled rows don't participate in routing — letting them
     contribute to tie detection caused observed ping-pong on the first gateway (45 fires
-    in 3h with count=2 each, while peers fired 0). Logs the bumped row IDs
-    so future debugging knows what moved.
+    in 3h with count=2 each, while peers fired 0). Only the count is logged.
 
     Example before: [a@1, b@2, c@2, d@3, e@3] (b created before c, d before e)
     After: [a@1, b@2, c@3, d@4, e@5] — younger row at each tie shifts up,
@@ -88,6 +87,8 @@ async def normalize_priority_ties(db: AsyncSession, *, provider_model, logger_na
     a strict total order by (priority, created_at) within the active set.
     """
     from sqlalchemy import select as _select
+
+    from app.models._user_edit_stamp import repair_priority
 
     rows = (
         (
@@ -104,7 +105,7 @@ async def normalize_priority_ties(db: AsyncSession, *, provider_model, logger_na
         .scalars()
         .all()
     )
-    bumped: list[tuple[str, int, int]] = []  # (id, old, new)
+    bumped = 0
     seen_priorities: set[int] = set()
     for row in rows:
         if is_local_batch(row):
@@ -117,19 +118,17 @@ async def normalize_priority_ties(db: AsyncSession, *, provider_model, logger_na
         new_pri = old_pri
         while new_pri in seen_priorities:
             new_pri += 1
-        row.priority = new_pri
+        if not await repair_priority(db, row, new_pri):
+            continue
         seen_priorities.add(new_pri)
-        bumped.append((row.id, old_pri, new_pri))
+        bumped += 1
     if bumped:
-        await db.flush()
         try:
             import logging as _logging
 
             _logging.getLogger(logger_name).info(
-                "providers.normalize_priority_ties bumped=%d details=%s",
-                len(bumped),
-                [{"id": pid, "from": o, "to": n} for (pid, o, n) in bumped],
+                "providers.normalize_priority_ties bumped=%d", bumped
             )
         except Exception:
             pass
-    return len(bumped)
+    return bumped

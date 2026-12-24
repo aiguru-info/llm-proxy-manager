@@ -57,8 +57,9 @@ from __future__ import annotations
 import logging
 import time
 
-from sqlalchemy import event, inspect
-from sqlalchemy.orm.attributes import History
+from sqlalchemy import event, inspect, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import History, set_committed_value
 
 from app.models.db import Provider
 
@@ -115,3 +116,26 @@ def _bump_user_edit_at_on_meaningful_change(mapper, connection, target):
         target.id,
         new_ts,
     )
+
+
+async def repair_priority(db: AsyncSession, row: Provider, priority: int) -> bool:
+    """Resolve a background tie without claiming a new operator decision."""
+    # Both timestamps affect sync. An ORM assignment stamps a user edit,
+    # and a Core update alone would still advance the secondary tie-breaker.
+    changed = await db.scalar(
+        update(Provider)
+        .where(
+            Provider.id == row.id,
+            Provider.enabled.is_(True),
+            Provider.deleted_at.is_(None),
+            Provider.priority == row.priority,
+            Provider.last_user_edit_at.is_not_distinct_from(row.last_user_edit_at),
+        )
+        .values(priority=priority, updated_at=Provider.updated_at)
+        .returning(Provider.id)
+        .execution_options(synchronize_session=False)
+    )
+    if changed is None:
+        return False
+    set_committed_value(row, "priority", priority)
+    return True
