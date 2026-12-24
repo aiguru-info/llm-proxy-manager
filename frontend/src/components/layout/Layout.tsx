@@ -1,3 +1,4 @@
+import { useAuth } from '@/context/AuthContext'
 import { useGatewayHealth } from '@/api/useGatewayHealth'
 import { useState, useEffect, useRef } from 'react'
 import { Outlet } from 'react-router-dom'
@@ -7,6 +8,7 @@ import { TopBar } from './TopBar'
 import { ManualOverrideBanner } from './ManualOverrideBanner'
 
 export function Layout() {
+  const { user } = useAuth()
   // Remember the choice only while this signed-in layout is mounted.
   const [showAllKeys, setShowAllKeys] = useState(false)
   useEffect(() => {
@@ -71,7 +73,7 @@ export function Layout() {
       />
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <TopBar onMenuClick={() => setMobileOpen(true)} />
-        <ManualOverrideBanner />
+        {user?.role === 'admin' && <ManualOverrideBanner />}
         {staleVersion && !bannerDismissed && (
           <div className="bg-indigo-600 text-white px-4 py-2 flex items-center gap-3 text-sm shrink-0">
             <RefreshCw className="h-4 w-4 shrink-0" />

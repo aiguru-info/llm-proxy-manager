@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useAuth } from '@/context/AuthContext'
 import { formatTimeForUser } from '@/utils/time'
 import { useGatewayHealth } from '@/api/useGatewayHealth'
@@ -11,7 +12,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Spinner } from '@/components/ui/Spinner'
 import { ActivityEventRow } from '@/components/activity/ActivityEventRow'
 import { CircuitBreakerBadge } from '@/components/providers/CircuitBreakerBadge'
-import type { Provider } from '@/types'
+import type { AuthUser, Provider } from '@/types'
 
 function fmtCost(v: number) {
   if (v === 0) return '$0.00'
@@ -26,17 +27,47 @@ function fmtLatency(ms: number | null) {
 
 export function DashboardPage() {
   const { user } = useAuth()
-  const showProbes = user?.role === 'admin'
+  return user?.role === 'admin' ? <AdminDashboard user={user} /> : <UserDashboard />
+}
+
+function UserDashboard() {
+  const { data: health, isLoading } = useGatewayHealth()
+  return (
+    <div className="p-6 space-y-6 max-w-3xl">
+      <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">Dashboard</h1>
+      <Card>
+        <CardContent className="space-y-4">
+          <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+            <Server aria-hidden="true" className="h-4 w-4" />
+            <h2>Gateway health</h2>
+          </div>
+          <p role="status" className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            {isLoading ? 'Checking health…' : !health ? 'Health unavailable' : (
+              <>{health.healthyProviders} of {health.totalProviders} providers healthy</>
+            )}
+          </p>
+          <Link
+            to="/compliance"
+            className="inline-block text-sm font-medium text-indigo-700 dark:text-indigo-300 underline underline-offset-4"
+          >
+            My Compliance
+          </Link>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function AdminDashboard({ user }: { user: AuthUser }) {
   const { data: health } = useGatewayHealth()
   const { data: metrics } = useQuery({ queryKey: ['metrics', 24], queryFn: () => monitoringApi.metrics(24), refetchInterval: 60_000 })
   const { data: providers } = useQuery({ queryKey: ['providers'], queryFn: providersApi.list, refetchInterval: 30_000 })
   const { data: activity } = useQuery({ queryKey: ['activity'], queryFn: () => monitoringApi.activity({ limit: 20 }), refetchInterval: 10_000 })
   const { data: extStatus, isError: statusError } = useQuery({ queryKey: ['status-pages'], queryFn: monitoringApi.statusPages, refetchInterval: 300_000 })
   const { data: probeState, isError: probeError, isLoading: probesLoading } = useQuery({
-    queryKey: ['probe-state', user?.username],
+    queryKey: ['probe-state', user.username],
     queryFn: monitoringApi.probeState,
     refetchInterval: 30_000,
-    enabled: showProbes,
     retry: false,
     gcTime: 0,
   })
@@ -248,49 +279,47 @@ export function DashboardPage() {
             </CardContent>
           </Card>
 
-          {showProbes && (
-            <Card>
-              <CardHeader><CardTitle>Probe Back-off</CardTitle></CardHeader>
-              <CardContent>
-                {probesLoading ? (
-                  <p>Checking probes…</p>
-                ) : probeError || !probeState?.providers_in_backoff ? (
-                  <p role="alert">Probe status unavailable.</p>
-                ) : Object.keys(probeState.providers_in_backoff).length === 0 ? (
-                  <Badge variant="muted">No active backoff</Badge>
-                ) : (
-                  <div className="space-y-3">
-                    {Object.entries(probeState.providers_in_backoff).map(([pid, state]) => {
-                      const name = providers?.find(p => p.id === pid)?.name ?? 'Provider'
-                      const seconds = Math.ceil(state.backoff_remaining_sec)
-                      return (
-                        <div key={pid} className="text-sm">
-                          <p className="font-medium break-words">{name}</p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">
-                            {state.usage_resets_at ? (
-                              <>
-                                Estimated reset{' '}
-                                <time dateTime={new Date(state.usage_resets_at * 1000).toISOString()}>
-                                  {formatTimeForUser(state.usage_resets_at, user)}
-                                </time>
-                                <br />
-                                Next automatic check in {Math.floor(seconds / 60)}m {seconds % 60}s
-                              </>
-                            ) : (
-                              <>{state.consecutive_rate_limits}× 429 · {Math.floor(seconds / 60)}m {seconds % 60}s left</>
-                            )}
-                          </p>
-                        </div>
-                      )
-                    })}
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Check times are estimates for this gateway. Requests follow normal routing rules.
-                    </p>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
+          <Card>
+            <CardHeader><CardTitle>Probe Back-off</CardTitle></CardHeader>
+            <CardContent>
+              {probesLoading ? (
+                <p>Checking probes…</p>
+              ) : probeError || !probeState?.providers_in_backoff ? (
+                <p role="alert">Probe status unavailable.</p>
+              ) : Object.keys(probeState.providers_in_backoff).length === 0 ? (
+                <Badge variant="muted">No active backoff</Badge>
+              ) : (
+                <div className="space-y-3">
+                  {Object.entries(probeState.providers_in_backoff).map(([pid, state]) => {
+                    const name = providers?.find(p => p.id === pid)?.name ?? 'Provider'
+                    const seconds = Math.ceil(state.backoff_remaining_sec)
+                    return (
+                      <div key={pid} className="text-sm">
+                        <p className="font-medium break-words">{name}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">
+                          {state.usage_resets_at ? (
+                            <>
+                              Estimated reset{' '}
+                              <time dateTime={new Date(state.usage_resets_at * 1000).toISOString()}>
+                                {formatTimeForUser(state.usage_resets_at, user)}
+                              </time>
+                              <br />
+                              Next automatic check in {Math.floor(seconds / 60)}m {seconds % 60}s
+                            </>
+                          ) : (
+                            <>{state.consecutive_rate_limits}× 429 · {Math.floor(seconds / 60)}m {seconds % 60}s left</>
+                          )}
+                        </p>
+                      </div>
+                    )
+                  })}
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Check times are estimates for this gateway. Requests follow normal routing rules.
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
       </div>
 

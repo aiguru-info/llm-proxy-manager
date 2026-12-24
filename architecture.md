@@ -556,6 +556,11 @@ After access and availability filtering, the router reads matching model capabil
 
 ## Dashboard and API-key access
 
+The dashboard home page chooses the view before mounting queries. An ordinary
+account uses the public health summary and can open My Compliance. Only an
+administrator mounts the monitoring panels and the shared provider override
+banner. API endpoints enforce permissions independently of these views.
+
 A new database has no dashboard login until an operator runs the local bootstrap command described in the README. Each dashboard request resolves the session against its active user. A newer account edit invalidates the session, including edits received through replication. When an API-key route policy cannot be read, the gateway returns HTTP 503 before dispatch.
 
 After committing an account edit, the sender signs a message containing only the changed user rows and waits up to five seconds for peers in parallel. A missing acknowledgment leaves the local edit intact. Admin operations report a pending peer count, and periodic full sync retries delivery. Revocation on another node takes effect when the edit is applied there. Partial commits raise a dashboard activity warning when logging is enabled.
