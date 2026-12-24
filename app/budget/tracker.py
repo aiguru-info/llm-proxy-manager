@@ -1,11 +1,11 @@
 """Budget enforcement + bucket maintenance.
 
-Two call sites:
+Usage:
 - `check_budget_pre_request(db, key)` — called from verify_api_key; resets
   stale buckets, raises HTTPException on hard-cap breach, returns
   BudgetStatus for header emission.
-- `record_cost(db, key_id, cost_usd)` — called from record_outcome after
-  a successful request; increments the per-hour/per-day counters.
+- Successful request accounting applies budget_increments with lifetime usage.
+- record_cost applies the same increments for callers tracking only budgets.
 """
 
 import logging
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db import ApiKey
@@ -120,22 +120,20 @@ async def check_budget_pre_request(db: AsyncSession, key: ApiKey) -> BudgetStatu
     )
 
 
-async def record_cost(db: AsyncSession, key_id: str, cost_usd: float) -> None:
-    """Increment per-hour and per-day buckets after a successful request.
-
-    Called from record_outcome. Bucket reset is handled by check_budget_pre_request,
-    so here we just add — the stored bucket_ts is already current.
-    """
+def budget_increments(cost_usd: float) -> dict:
+    """SQL expressions for the current buckets established at admission."""
     if cost_usd <= 0:
-        return
-    await db.execute(
-        update(ApiKey)
-        .where(ApiKey.id == key_id)
-        .values(
-            hour_cost_usd=ApiKey.hour_cost_usd + cost_usd,
-            day_cost_usd=ApiKey.day_cost_usd + cost_usd,
-        )
-    )
+        return {}
+    return {
+        "hour_cost_usd": func.coalesce(ApiKey.hour_cost_usd, 0.0) + cost_usd,
+        "day_cost_usd": func.coalesce(ApiKey.day_cost_usd, 0.0) + cost_usd,
+    }
+
+
+async def record_cost(db: AsyncSession, key_id: str, cost_usd: float) -> None:
+    """Increment just the hourly and daily counters in the caller's transaction."""
+    if values := budget_increments(cost_usd):
+        await db.execute(update(ApiKey).where(ApiKey.id == key_id).values(**values))
 
 
 def warnings_for(status: BudgetStatus) -> dict[str, str]:

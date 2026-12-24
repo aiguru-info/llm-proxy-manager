@@ -12,7 +12,6 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.budget.tracker import record_cost
 from app.config import settings
 from app.models.db import Provider
 from app.monitoring.activity import log_event
@@ -687,7 +686,6 @@ async def record_outcome(
             is_probe=is_probe,
             cost_split=(cost_in, cost_out),
         )
-        await record_cost(db, key_record_id, cost)
         observe_request(
             provider=provider_id,
             model=model,

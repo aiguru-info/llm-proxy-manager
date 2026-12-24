@@ -86,7 +86,6 @@ async def test_success_meta_includes_api_key_prefix(fixture_db, monkeypatch):
 
     monkeypatch.setattr("app.monitoring.helpers.record_success", _noop)
     monkeypatch.setattr("app.monitoring.helpers.record_request", _noop)
-    monkeypatch.setattr("app.monitoring.helpers.record_cost", _noop)
     monkeypatch.setattr("app.monitoring.helpers.observe_request", lambda **kw: None)
     monkeypatch.setattr("app.monitoring.helpers.observe_ttft", lambda *a: None)
     monkeypatch.setattr("app.monitoring.helpers.record_ttft_sample", lambda *a: None)
@@ -175,7 +174,6 @@ async def test_probe_keepalive_gets_literal_prefix(fixture_db, monkeypatch):
 
     monkeypatch.setattr("app.monitoring.helpers.record_success", _noop)
     monkeypatch.setattr("app.monitoring.helpers.record_request", _noop)
-    monkeypatch.setattr("app.monitoring.helpers.record_cost", _noop)
     monkeypatch.setattr("app.monitoring.helpers.observe_request", lambda **kw: None)
     monkeypatch.setattr("app.monitoring.helpers.observe_ttft", lambda *a: None)
     monkeypatch.setattr("app.monitoring.helpers.record_ttft_sample", lambda *a: None)
@@ -218,7 +216,6 @@ async def test_unknown_key_prefix_is_none(fixture_db, monkeypatch):
 
     monkeypatch.setattr("app.monitoring.helpers.record_success", _noop)
     monkeypatch.setattr("app.monitoring.helpers.record_request", _noop)
-    monkeypatch.setattr("app.monitoring.helpers.record_cost", _noop)
     monkeypatch.setattr("app.monitoring.helpers.observe_request", lambda **kw: None)
     monkeypatch.setattr("app.monitoring.helpers.observe_ttft", lambda *a: None)
     monkeypatch.setattr("app.monitoring.helpers.record_ttft_sample", lambda *a: None)

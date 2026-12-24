@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.budget.tracker import budget_increments
 from app.models.db import ApiKey, ProviderMetric
 from app.routing.circuit_breaker import get_all_states
 from app.utils.timefmt import utc_iso
@@ -136,14 +137,15 @@ async def record_request(
         )
         db.add(metric)
 
-    # Update API key cumulative stats
+    # Persist lifetime and interval totals together. Activity logging is optional.
     if api_key_id and success:
         await db.execute(
             update(ApiKey)
             .where(ApiKey.id == api_key_id)
             .values(
-                total_tokens=ApiKey.total_tokens + input_tokens + output_tokens,
-                total_cost_usd=ApiKey.total_cost_usd + cost_usd,
+                total_tokens=func.coalesce(ApiKey.total_tokens, 0) + input_tokens + output_tokens,
+                total_cost_usd=func.coalesce(ApiKey.total_cost_usd, 0.0) + cost_usd,
+                **budget_increments(cost_usd),
             )
         )
 
