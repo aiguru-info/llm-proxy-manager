@@ -44,16 +44,16 @@ export function Sidebar({
   const version = health?.version ? `v${health.version}` : 'v2.x'
   const navItems: (NavItem | 'divider')[] = [
     { to: '/',         icon: LayoutDashboard, label: 'Dashboard' },
-    { to: '/providers', icon: Server,          label: 'Providers',
+    { to: '/providers', hidden: !isAdmin, icon: Server,          label: 'Providers',
       badge: openCircuitBreakers > 0 ? String(openCircuitBreakers) : undefined },
     { to: '/routing',  icon: GitBranch,        label: 'Routing / LMRH' },
     'divider',
-    { to: '/keys',     icon: Key,              label: 'API Keys' },
-    { to: '/users',    icon: Users,            label: 'Users' },
+    { to: '/keys', hidden: !isAdmin,     icon: Key,              label: 'API Keys' },
+    { to: '/users', hidden: !isAdmin,    icon: Users,            label: 'Users' },
     'divider',
-    { to: '/cluster',  icon: Network,          label: 'Cluster' },
-    { to: '/metrics',  icon: BarChart2,        label: 'Metrics' },
-    { to: '/activity', icon: Activity,         label: 'Activity',
+    { to: '/cluster', hidden: !isAdmin,  icon: Network,          label: 'Cluster' },
+    { to: '/metrics', hidden: !isAdmin,  icon: BarChart2,        label: 'Metrics' },
+    { to: '/activity', hidden: !isAdmin, icon: Activity,         label: 'Activity',
       badge: liveActivity ? '●' : undefined },
     'divider',
     // v5.0.0 — compliance routes. /compliance is per-caller (always
@@ -101,6 +101,7 @@ export function Sidebar({
       <nav className="flex-1 overflow-y-auto py-3 space-y-0.5 px-2">
         {navItems.map((item, i) => {
           if (item === 'divider') {
+            if (!isAdmin) return null
             return <div key={i} className="h-px bg-gray-800 mx-1 my-2" />
           }
           if (item.hidden) return null

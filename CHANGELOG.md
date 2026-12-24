@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.73 (unreleased)
+
+- Limit ordinary dashboard navigation to four pages. Allow personal
+  preferences to load independently of administrator settings.
+
 ### v5.23.72 (unreleased)
 
 - Exclude deleted providers from routing and keep local session checks

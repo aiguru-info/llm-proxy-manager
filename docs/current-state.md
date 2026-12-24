@@ -1,3 +1,11 @@
+# Ordinary dashboard navigation (5.23.73 candidate)
+
+Ordinary accounts see Dashboard, Routing / LMRH, My Compliance and Settings.
+They can save their own display preferences. The routing page shows the guide
+without administrator data. Bookmarks for administrator pages return these
+accounts to Dashboard. Refresh an existing tab to pick up the navigation.
+API permissions and administrator controls are unchanged.
+
 # Provider availability during fallback (5.23.72 candidate)
 
 The router checks removal and local session state before considering

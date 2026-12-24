@@ -1,3 +1,4 @@
+import { useAuth } from '@/context/AuthContext'
 import { useQuery } from '@tanstack/react-query'
 import { providersApi } from '@/api'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card'
@@ -31,7 +32,8 @@ const EXAMPLES = [
 ]
 
 export function RoutingPage() {
-  const { data: providers, isLoading } = useQuery({ queryKey: ['providers'], queryFn: providersApi.list })
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-5xl">
@@ -40,12 +42,15 @@ export function RoutingPage() {
         <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">LLM Model Routing Hint protocol — draft-blagbrough-lmrh-00</p>
       </div>
 
-      {/* v4.0 — AIRI (renders only when the airi_enabled flag is on) */}
-      <AiriChatPanel />
-      <AiriRulesPanel />
-      <AiriAutomationPanel />
-      <AiriChangesPanel />
-      <AiriNotificationsPanel />
+      {isAdmin && (
+        <>
+          <AiriChatPanel />
+          <AiriRulesPanel />
+          <AiriAutomationPanel />
+          <AiriChangesPanel />
+          <AiriNotificationsPanel />
+        </>
+      )}
 
       {/* Protocol overview */}
       <Card>
@@ -176,41 +181,48 @@ export function RoutingPage() {
         </CardContent>
       </Card>
 
-      {/* Provider capabilities */}
-      <Card>
-        <CardHeader><CardTitle>Provider Capability Profiles</CardTitle></CardHeader>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="flex justify-center py-8"><Spinner /></div>
-          ) : (providers?.length ?? 0) === 0 ? (
-            <p className="text-center text-gray-500 dark:text-gray-400 py-8 text-sm">No providers configured</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-100 dark:border-gray-700">
-                    {['Provider', 'Type', 'Priority', 'Status'].map(h => (
-                      <th key={h} className="text-left px-5 py-3 text-xs text-gray-400 font-medium">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50 dark:divide-gray-800">
-                  {(providers ?? []).map(p => (
-                    <tr key={p.id}>
-                      <td className="px-5 py-3 font-medium text-gray-900 dark:text-gray-100">{p.name}</td>
-                      <td className="px-5 py-3 text-gray-600 dark:text-gray-400">{p.provider_type}</td>
-                      <td className="px-5 py-3 text-gray-600 dark:text-gray-400">{p.priority}</td>
-                      <td className="px-5 py-3">
-                        <Badge variant={p.enabled ? 'success' : 'muted'}>{p.enabled ? 'Active' : 'Disabled'}</Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {isAdmin && <ProviderProfiles />}
     </div>
+  )
+}
+
+function ProviderProfiles() {
+  const { data: providers, isLoading } = useQuery({ queryKey: ['providers'], queryFn: providersApi.list })
+
+  return (
+    <Card>
+      <CardHeader><CardTitle>Provider Capability Profiles</CardTitle></CardHeader>
+      <CardContent className="p-0">
+        {isLoading ? (
+          <div className="flex justify-center py-8"><Spinner /></div>
+        ) : (providers?.length ?? 0) === 0 ? (
+          <p className="text-center text-gray-500 dark:text-gray-400 py-8 text-sm">No providers configured</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-100 dark:border-gray-700">
+                  {['Provider', 'Type', 'Priority', 'Status'].map(h => (
+                    <th key={h} className="text-left px-5 py-3 text-xs text-gray-400 font-medium">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-50 dark:divide-gray-800">
+                {(providers ?? []).map(p => (
+                  <tr key={p.id}>
+                    <td className="px-5 py-3 font-medium text-gray-900 dark:text-gray-100">{p.name}</td>
+                    <td className="px-5 py-3 text-gray-600 dark:text-gray-400">{p.provider_type}</td>
+                    <td className="px-5 py-3 text-gray-600 dark:text-gray-400">{p.priority}</td>
+                    <td className="px-5 py-3">
+                      <Badge variant={p.enabled ? 'success' : 'muted'}>{p.enabled ? 'Active' : 'Disabled'}</Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }

@@ -74,13 +74,13 @@ function AppRoutes() {
         }
       >
         <Route index element={<DashboardPage />} />
-        <Route path="providers" element={<ProvidersPage />} />
+        <Route path="providers" element={<AdminGate><ProvidersPage /></AdminGate>} />
         <Route path="routing" element={<RoutingPage />} />
-        <Route path="keys" element={<APIKeysPage />} />
-        <Route path="users" element={<UsersPage />} />
-        <Route path="cluster" element={<ClusterPage />} />
-        <Route path="metrics" element={<MetricsPage />} />
-        <Route path="activity" element={<ActivityPage />} />
+        <Route path="keys" element={<AdminGate><APIKeysPage /></AdminGate>} />
+        <Route path="users" element={<AdminGate><UsersPage /></AdminGate>} />
+        <Route path="cluster" element={<AdminGate><ClusterPage /></AdminGate>} />
+        <Route path="metrics" element={<AdminGate><MetricsPage /></AdminGate>} />
+        <Route path="activity" element={<AdminGate><ActivityPage /></AdminGate>} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="compliance" element={<MyCompliancePage />} />
         <Route path="admin/compliance" element={<AdminGate><CompliancePage /></AdminGate>} />
