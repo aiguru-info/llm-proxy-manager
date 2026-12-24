@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -7,6 +8,16 @@ import tempfile
 from pathlib import Path
 
 import pytest
+
+from app.__version__ import __version__
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_release_readme_version():
+    # Check the release script's input even on runners without a Git executable.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert re.findall(r"Current version: \*\*v(\d+\.\d+\.\d+)\*\*", readme) == [__version__]
 
 
 def test_release_build_and_backup_match_commit():
@@ -18,10 +29,8 @@ def test_release_build_and_backup_match_commit():
         repo, bin_dir, backups = root / "repo", root / "bin", root / "backups"
         for d in (repo / "tools", repo / "app", bin_dir, backups):
             d.mkdir(parents=True, exist_ok=True)
-        script = (Path(__file__).resolve().parents[2] / "tools/cut-release.sh").read_text()
-        (repo / "tools/cut-release.sh").write_text(script)
-        (repo / "app/__version__.py").write_text('__version__ = "9.9.9"\n')
-        (repo / "README.md").write_text("Current version: **v9.9.9**\n")
+        for filename in ("tools/cut-release.sh", "app/__version__.py", "README.md"):
+            shutil.copyfile(ROOT / filename, repo / filename)
         (repo / "marker").write_text("reviewed commit\n")
         executable_marker = repo / "executable-marker"
         executable_marker.write_text("#!/bin/sh\nexit 0\n")
@@ -272,7 +281,7 @@ def test_release_build_and_backup_match_commit():
         assert build_error.returncode != 0
         assert (
             subprocess.run(
-                [real_git, "rev-parse", "-q", "--verify", "refs/tags/v9.9.9"],
+                [real_git, "rev-parse", "-q", "--verify", f"refs/tags/v{__version__}"],
                 cwd=repo,
                 check=False,
                 capture_output=True,
@@ -346,7 +355,7 @@ def test_release_build_and_backup_match_commit():
             capture_output=True,
             umask=0o077,
         )
-        tag = run(real_git, "rev-parse", "v9.9.9^{}").stdout.strip()
+        tag = run(real_git, "rev-parse", f"v{__version__}^{{}}").stdout.strip()
         assert tag == commit
         archives = list(backups.glob("*.tar.gz"))
         assert len(archives) == 1
