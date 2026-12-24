@@ -681,6 +681,9 @@ def _validate_refuse_tolerance(val: str | None) -> str | None:
 
 
 def _serialize(k: ApiKey) -> dict:
+    from app.budget.tracker import current_costs
+
+    hour_cost, day_cost = current_costs(k)
     # v5.9.5 — coalesce counter fields to 0. Pre-v5.9.5 these came back
     # as raw column values; a never-used key (e.g. just-created) or a
     # key written before the columns existed could land as NULL. The
@@ -725,8 +728,8 @@ def _serialize(k: ApiKey) -> dict:
         # disabled (default); [] treated as disabled too (server-side
         # normalization).
         "self_edit_permissions": list(getattr(k, "self_edit_permissions", None) or []) or None,
-        "day_cost_usd": float(k.day_cost_usd or 0.0),
-        "hour_cost_usd": float(k.hour_cost_usd or 0.0),
+        "day_cost_usd": day_cost,
+        "hour_cost_usd": hour_cost,
         "can_reveal": bool(k.encrypted_key),
         "last_used_at": utc_iso(k.last_used_at),
         "created_at": utc_iso(k.created_at),

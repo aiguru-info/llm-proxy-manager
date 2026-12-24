@@ -513,6 +513,11 @@ The gateway commits the request count and any budget resets before dispatch.
 When a key snapshot needs a reset, SQLite checks both interval timestamps
 in the update. Each counter resets only if its interval is missing or older.
 The returned row supplies the current totals for admission and warnings.
+Request middleware captures UTC time before routing. The request context
+carries it across retries and streams. At completion the lifetime counters
+advance once. Each active counter advances only if the stored period matches
+the start time. The storage model retains one active hour and one active day.
+Key details ignore expired counters without writing to the database.
 SQLite BUSY and LOCKED errors during verification roll the transaction back
 and return 503. The gateway does not repeat verification internally because
 an in-memory rate limit may already have counted the attempt.
