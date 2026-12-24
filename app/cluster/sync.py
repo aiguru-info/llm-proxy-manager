@@ -6,6 +6,7 @@ providers, and settings received from peer nodes during cluster synchronisation.
 
 import asyncio
 import logging
+import sys
 import time
 from datetime import datetime
 
@@ -43,6 +44,28 @@ _provider_review_lock = asyncio.Lock()
 # Per-peer cost accumulator: {peer_node_id: {key_id: total_cost_usd}}
 # Imported by manager.py and auth/keys.py for global spending-cap enforcement.
 _peer_key_costs: dict[str, dict[str, float]] = {}
+_peer_cost_snapshot_at: dict[str, float] = {}
+
+
+def _save_peer_costs(source: str, payload: dict, costs: dict[str, float]) -> bool:
+    """Replace a complete snapshot once, in source read order, after commit."""
+    rows = payload["api_keys"]
+    if any("total_cost_usd" not in row for row in rows):
+        # Sparse policy edits and deletions do not describe the peer's spending.
+        return True
+    previous = _peer_cost_snapshot_at.get(source) if source in _peer_key_costs else None
+    if "timestamp" in payload:
+        stamp = payload["timestamp"]
+        if type(stamp) not in (int, float) or not 0 < stamp <= sys.float_info.max:
+            return False
+        if previous is not None and stamp <= previous:
+            return True
+        _peer_cost_snapshot_at[source] = stamp
+    elif previous is not None:
+        return True
+    # A later snapshot may legitimately contain a corrected, lower total.
+    _peer_key_costs[source] = costs
+    return True
 
 
 def get_peer_total_cost(key_id: str) -> float:
@@ -200,10 +223,8 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
 
                 for key_id in policy_keys:
                     invalidate_blocklist_cache(key_id)
-            if peer_costs is None:
+            if peer_costs is None or not _save_peer_costs(source_node, payload, peer_costs):
                 failed_sections.append("api_keys")
-            else:
-                _peer_key_costs[source_node] = peer_costs
 
     # v5.0.10 — providers merge extracted to ``sync_handlers._apply_providers``.
     # Behavior identical; ``register_provider`` runs inside the helper.
