@@ -29,6 +29,7 @@ services:
     image: ${LLM_PROXY_IMAGE:?Set a verified gateway image}
     pull_policy: never
     restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3000", "--workers", "1", "--no-access-log"]
     environment:
       SECRET_KEY: ${LLM_PROXY_SECRET_KEY:?Set a stable private secret}
       MODEL_COST_MAP_ENABLED: "false"
@@ -91,11 +92,14 @@ print("Fresh gateway checks passed", __version__)
 PY
 ```
 
-6. Run `docker compose exec llm-proxy2 python -m app.auth.bootstrap`
+6. **Only on a standalone gateway or the first node of a new cluster**,
+   run `docker compose exec llm-proxy2 python -m app.auth.bootstrap`
    interactively. At the hidden prompt enter a unique password of 12 to
    72 UTF-8 bytes for `admin`. Any existing user, including a deleted one,
    blocks bootstrap. If this is unexpected, verify the volume and project
    identity before proceeding. Never empty the users table to regain access.
+   To join an existing cluster, skip steps 6 and 7 and follow
+   [Adding a peer](#adding-a-peer).
 7. Start the gateway again with `docker compose restart llm-proxy2` and
    check readiness. Subsequent starts use the same volumes and settings
    unattended. Sign in over the protected HTTPS path below. Create a
@@ -116,6 +120,7 @@ untrusted forwarding headers. Use an explicit trusted proxy address for
 Uvicorn's `FORWARDED_ALLOW_IPS` so it recognizes the HTTPS scheme.
 
 ```nginx
+access_log off;
 merge_slashes on;
 location = /metrics { return 403; }
 location ^~ /metrics/ { return 403; }
@@ -149,8 +154,14 @@ Recheck upstream name resolution after replacing a container.
   including trailing slashes and any alternate mounts. Protect monitoring
   APIs, admin tools, cluster traffic and API documentation separately.
   Set `CORS_ALLOW_ORIGINS` to approved browser origins.
-  Disable caching of authenticated responses. Exclude query strings,
-  authorization headers, cookies and bodies from proxy logs.
+  Disable caching of authenticated responses. Reset links and sign-in
+  callbacks carry sensitive query parameters. The examples disable
+  request-line logging in Uvicorn and nginx. The image alone still
+  logs request lines by default. If you need access records, use a
+  restricted log format that omits query strings, headers, cookies and
+  bodies. Check every proxy, server and log collector with a harmless
+  query marker before enabling password resets or single sign-on.
+  Keep error logs private. Check activity capture settings separately.
 - nginx matches normalized paths. The exact and prefix rules deny direct
   access to both metrics paths, including encoded characters and repeated
   slashes. They apply to all content types. To view dashboard charts,
@@ -198,7 +209,7 @@ From the repository root, with paths to a trusted localhost certificate
 and its protected key in PowerShell variables, run
 
 ```powershell
-python -m uvicorn app.main:app --host 127.0.0.1 --port 3000 --ssl-certfile $certPath --ssl-keyfile $keyPath
+python -m uvicorn app.main:app --host 127.0.0.1 --port 3000 --no-access-log --ssl-certfile $certPath --ssl-keyfile $keyPath
 ```
 
 Startup creates `%USERPROFILE%/.llm-proxy/llmproxy.db`. If overriding
@@ -212,6 +223,36 @@ setup. Use password sign-in here and leave SSO and email recovery off.
 Use the mounted HTTPS setup for shared access, SSO and password reset
 links. Pending OIDC sign-ins are short lived and process local. Keep the
 callback on the initiating node and repeat sign-in after a restart.
+
+## Adding a peer
+
+Each gateway has its own SQLite database. A signed sync copies selected
+records. It cannot turn independent databases into one shared database.
+
+1. Back up the working node. Confirm that its users, restrictions and
+   revoked keys are correct. Keep ordinary traffic off the new node.
+   Give it fresh, separate volumes and the same reviewed software version.
+   Perform the empty installation checks in steps 1–5. Leave its users
+   table empty. Running bootstrap twice can leave two different passwords
+   for the same administrator name, even after repeated syncs.
+2. Configure [peer sync](operator-help.md#operations-and-peers) on both
+   nodes. Connect the isolated network only to the required trusted
+   destinations. Verify signed delivery over HTTPS in both directions.
+   Let the existing gateway send the users to the new one. If delivery
+   fails, check node IDs, clocks, trust, URLs and the saved peer list
+   before retrying. Keep the peer isolated from clients throughout.
+3. Sign in directly on each node. Verify administrator and ordinary roles,
+   the password policy and its history, a denied action and a revoked
+   test key. Confirm [which requests must return to the same node](operator-help.md#routing-in-a-cluster)
+   before admitting clients. If checks fail, remove the new node from
+   routing, pause replication and keep both databases for review.
+
+If administrators already initialized both nodes independently, first
+verify the account owners and compare roles. For the same confirmed
+administrator, preserve a separate recovery login, set a new password
+on one node and verify that both nodes reject the old sign-ins and
+accept the new one. This changes the password and leaves existing user
+IDs in place. Reconcile any identity differences before admitting traffic.
 
 ## Backup, upgrade and recovery
 

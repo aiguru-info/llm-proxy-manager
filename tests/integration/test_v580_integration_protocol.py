@@ -1,112 +1,122 @@
-"""v5.8.0 — end-to-end integration-protocol test.
+"""Exercise integration provisioning only on the suite's disposable gateway."""
 
-Hits the live smoke instance:
+import secrets
 
-  1. GET /announce — describes the proxy.
-  2. POST /api/integration/chat — the integrating AI describes its
-     project; the management AI mints a key via tool-call.
-  3. POST /v1/messages with the new key — proves the minted key works.
-
-Set ``LLMPROXY_BASE`` + ``INTEGRATION_PASSPHRASE`` env vars to run
-against a non-default target.
-"""
-
-from __future__ import annotations
-
-import json as _json
-import os
-import ssl
-import urllib.request
-
+import httpx
 import pytest
 
-# v5.22.38 — was its own LLMPROXY_BASE defaulting to the smoke instance, so it
-# could not run ephemerally and ignored the live gate. LLMPROXY_BASE still wins
-# if set, for anyone driving this against a specific deployment by hand.
-from tests.conftest import BASE_URL as _CONFTEST_BASE_URL
-
-BASE = os.environ.get("LLMPROXY_BASE") or _CONFTEST_BASE_URL
-PASSPHRASE = os.environ.get("INTEGRATION_PASSPHRASE", "")
+from tests.conftest import BASE_URL, LIVE_TARGET_IS_SHARED, LIVE_TESTS_ENABLED
 
 
-def _http(method: str, path: str, body: dict | None = None, headers: dict | None = None):
-    ctx = ssl._create_unverified_context()
-    req = urllib.request.Request(
-        f"{BASE}{path}",
-        method=method,
-        data=_json.dumps(body).encode() if body is not None else None,
-        headers={"Content-Type": "application/json", **(headers or {})},
-    )
-    try:
-        with urllib.request.urlopen(req, context=ctx, timeout=180) as r:
-            return r.status, _json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        return e.code, _json.loads(e.read())
+@pytest.fixture
+def client():
+    if not LIVE_TESTS_ENABLED or LIVE_TARGET_IS_SHARED:
+        pytest.skip("Integration provisioning requires a disposable gateway")
+    with httpx.Client(
+        base_url=BASE_URL, trust_env=False, follow_redirects=False, timeout=30
+    ) as session:
+        yield session
 
 
-def test_announce_is_public_and_describes_proxy():
-    status, body = _http("GET", "/announce")
-    assert status == 200
+def test_announce_is_public_and_describes_proxy(client):
+    response = client.get("/announce")
+    assert response.status_code == 200
+    body = response.json()
     assert body["name"] == "llm-proxy v2"
-    # Endpoint catalog present
     assert "/v1/messages" in body["endpoints"]["messages"]["path"]
-    # Integration mechanism described
     assert body["integration"]["endpoint"] == "/api/integration/chat"
     assert "passphrase" in body["integration"]["request_shape"]
 
 
-def test_integration_chat_rejects_bad_passphrase():
-    status, _ = _http(
-        "POST",
+def test_integration_chat_rejects_bad_passphrase(client):
+    response = client.post(
         "/api/integration/chat",
-        {
-            "passphrase": "wrong-secret",
-            "project_name": "test",
-            "message": "hi",
+        json={"passphrase": secrets.token_urlsafe(), "project_name": "test", "message": "hi"},
+    )
+    assert response.status_code == 401
+
+
+def test_full_integration_flow_mints_a_key_and_the_key_works(
+    client, admin_session, only_mock_routing, mock_ctl, request
+):
+    """Use the mock for both the provisioning decision and the caller's request."""
+    settings_url = f"{BASE_URL}/api/settings"
+    baseline = admin_session.get(settings_url, allow_redirects=False)
+    assert baseline.status_code == 200
+    original = baseline.json()
+    fields = (
+        "integration_enabled",
+        "integration_passphrase",
+        "ai_provider_supervisor_internal_api_key",
+    )
+    if any(original[field] for field in fields):
+        pytest.fail("Expected a clean disposable integration configuration")
+
+    phrase = secrets.token_urlsafe()
+    # Keep raw keys out of pytest's fixture representations on failure.
+    overrides = {
+        "integration_enabled": True,
+        "integration_model": "mock-gpt",
+        "integration_passphrase": phrase,
+        "ai_provider_supervisor_internal_api_key": request.getfixturevalue("test_api_key"),
+    }
+    mock_ctl.queue(
+        type="tool_emulation",
+        tool_name="create_api_key",
+        tool_input={
+            "name": "disposable-protocol",
+            "key_type": "standard",
+            "daily_budget_usd": 2,
+            "mcp_tools_allow": [],
         },
     )
-    assert status == 401
-
-
-@pytest.mark.skipif(not PASSPHRASE, reason="INTEGRATION_PASSPHRASE not set")
-def test_full_integration_flow_mints_a_key_and_the_key_works():
-    """End-to-end: integrating AI front-loads everything; management
-    AI mints a key on turn 1; we use the key to /v1/messages."""
-    status, body = _http(
-        "POST",
-        "/api/integration/chat",
-        {
-            "passphrase": PASSPHRASE,
-            "project_name": "v580-e2e-test",
-            "message": (
-                "I'm building an automated test client to verify the "
-                "v5.8.0 integration protocol. AI use case: single "
-                "/v1/messages calls per test run, claude-haiku class "
-                "model. No tools needed; mcp_tools_allow=[] so the "
-                "proxy doesn't inject anything. Daily budget $2 "
-                "(this is automated testing only). Please provision."
-            ),
-        },
-    )
-    assert status == 200, f"chat returned {status}: {body}"
-    assert body.get("provisioned") is not None, (
-        f"Expected key minted on turn 1; got response={body.get('response')!r}"
-    )
-    new_key = body["provisioned"]["api_key"]
-    assert new_key.startswith("llmp-") or new_key.startswith("sk-")
-
-    # Use the new key
-    status, chat = _http(
-        "POST",
-        "/v1/messages",
-        {
-            "model": "claude-haiku-4-5-20251001",
+    key_id = None
+    try:
+        saved = admin_session.put(settings_url, json=overrides, allow_redirects=False)
+        assert saved.status_code == 200
+        body = {"project_name": "fixture", "message": "Please provision a test key."}
+        refused = client.post(
+            "/api/integration/chat", json={**body, "passphrase": secrets.token_urlsafe()}
+        )
+        assert refused.status_code == 401
+        assert not mock_ctl.received()
+        accepted = client.post("/api/integration/chat", json={**body, "passphrase": phrase})
+        assert accepted.status_code == 200
+        assert accepted.headers.get("cache-control") == "private, no-store"
+        issued = accepted.json().get("provisioned")
+        if not issued:
+            pytest.fail("The mock tool call did not provision a key")
+        key_id = issued["key_id"]
+        assert issued["mcp_tools_allow"] == []
+        assert issued["daily_budget_usd"] == 2
+        headers = {"x-api-key": issued["api_key"], "anthropic-version": "2023-06-01"}
+        message = {
+            "model": "mock-gpt",
             "max_tokens": 30,
-            "messages": [{"role": "user", "content": "say hi in 3 words"}],
-        },
-        headers={"x-api-key": new_key, "anthropic-version": "2023-06-01"},
-    )
-    # Either 200 (real upstream available) or a graceful 502/503 if no
-    # haiku-class provider is configured for the test environment; the
-    # key auth itself should succeed (no 401).
-    assert status != 401, f"key didn't authenticate: {chat}"
+            "messages": [{"role": "user", "content": "test"}],
+        }
+        response = client.post("/v1/messages", headers=headers, json=message)
+        assert response.status_code == 200
+        assert len(mock_ctl.received()) == 2
+    finally:
+        restored = admin_session.put(
+            settings_url, json={k: original[k] for k in overrides}, allow_redirects=False
+        )
+        if key_id:
+            retired = admin_session.delete(f"{BASE_URL}/api/keys/{key_id}", allow_redirects=False)
+            assert retired.status_code in (200, 204)
+        assert restored.status_code == 200
+    assert client.post("/v1/messages", headers=headers, json=message).status_code == 401
+    assert len(mock_ctl.received()) == 2
+    final = admin_session.get(settings_url, allow_redirects=False)
+    assert final.status_code == 200
+    current = final.json()
+    assert current["integration_enabled"] is False
+    assert current["integration_model"] == original["integration_model"]
+    # The settings API normalizes cleared strings to null.
+    for field in ("integration_passphrase", "ai_provider_supervisor_internal_api_key"):
+        if current[field] not in (None, ""):
+            pytest.fail("A temporary integration credential is still configured")
+    disabled = client.post("/api/integration/chat", json={**body, "passphrase": phrase})
+    assert disabled.status_code == 401
+    assert len(mock_ctl.received()) == 2

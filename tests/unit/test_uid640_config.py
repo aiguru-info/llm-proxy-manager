@@ -8,7 +8,9 @@ import pytest
 
 from tools import uid640_config as config
 
-pytestmark = pytest.mark.skipif(os.geteuid() != 0, reason="requires isolated root fixture")
+pytestmark = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() != 0, reason="requires isolated root fixture"
+)
 
 
 def valid_data():

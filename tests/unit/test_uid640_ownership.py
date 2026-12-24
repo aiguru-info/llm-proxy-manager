@@ -12,7 +12,9 @@ from tools.uid640_config import Config
 
 original_check_volumes = ownership.check_volumes
 
-pytestmark = pytest.mark.skipif(os.geteuid() != 0, reason="requires isolated root fixture")
+pytestmark = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() != 0, reason="requires isolated root fixture"
+)
 
 
 @pytest.fixture(autouse=True)
