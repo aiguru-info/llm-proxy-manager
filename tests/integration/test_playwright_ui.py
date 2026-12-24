@@ -1347,6 +1347,212 @@ class TestMetricsPageRender:
 # ── F2 coverage: BUG-027 + BUG-029 — Settings panel save/reload ───────────────
 
 
+@pytest.mark.skipif(os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="disposable dashboard only")
+def test_administrator_local_email_policy(page: Page):
+    """A dedicated password confirmation writes one revision. All policy calls are simulated."""
+    import secrets
+    from urllib.parse import parse_qs, urlsplit
+
+    assert urlsplit(BASE_URL).hostname in ("127.0.0.1", "localhost")
+    policy = {"required": False, "revision": None, "delivery": "standalone"}
+    attempts = []
+    reconciled = False
+    confirmation = secrets.token_urlsafe()
+
+    def handle(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.path.endswith("/history"):
+            older = parse_qs(url.query).get("before") == ["older+1"]
+            change = {
+                "revision": "first" if older else "second",
+                "actor_id": "sample",
+                "actor_username": "Earlier admin" if older else "Recent admin",
+                "previous": older,
+                "required": not older,
+                "changed_at": "2026-01-01T00:00:00Z",
+                "origin": "test",
+            }
+            rows = [change]
+            if reconciled and older:
+                rows.append({**change, "revision": "other", "actor_username": "Peer admin"})
+            return route.fulfill(
+                json={"changes": rows, "next_before": None if older else "older+1"}
+            )
+        if req.method == "GET":
+            return route.fulfill(json=policy)
+        assert req.method == "PUT"
+        body = req.post_data_json
+        assert set(body) == {"required", "current_password", "expected_revision"}
+        attempts.append(
+            (body["required"], body["expected_revision"], body["current_password"] == confirmation)
+        )
+        if len(attempts) == 1:
+            return route.fulfill(status=403, json={"detail": "private-rejection-marker"})
+        if len(attempts) == 2:
+            policy.update(required=True, revision="second", delivery="unverified")
+            return route.fulfill(status=409, json={"detail": "private-conflict-marker"})
+        policy.update(required=False, revision="third", delivery="confirmed")
+        return route.fulfill(json=policy)
+
+    page.route("**/api/auth/local-email-policy**", handle)
+    login(page)
+    page.goto(f"{BASE_URL}/settings")
+    switch = page.get_by_role("switch", name="Require email for password sign-in")
+    password = page.get_by_label("Current local password")
+    save = page.get_by_role("button", name="Save sign-in policy")
+    expect(switch).to_have_attribute("aria-checked", "false")
+    expect(password).to_have_count(0)
+    switch.click()
+    password.fill(confirmation)
+    save.click()
+    expect(page.get_by_text("Could not confirm the change.", exact=False)).to_be_visible()
+    expect(password).to_have_value("")
+    expect(page.get_by_text("private-rejection-marker", exact=False)).to_have_count(0)
+    password.fill(confirmation)
+    save.click()
+    expect(page.get_by_text("Delivery is unverified.", exact=False)).to_be_visible()
+    expect(password).to_have_count(0)
+    expect(switch).to_have_attribute("aria-checked", "true")
+    switch.click()
+    password.fill(confirmation)
+    save.click()
+    expect(page.get_by_text("All peers confirmed this rule.")).to_be_visible()
+    expect(password).to_have_count(0)
+    assert attempts == [(True, None, True), (True, None, True), (False, "second", True)]
+    page.get_by_role("button", name="Show change history").click()
+    expect(page.get_by_text("Recent admin")).to_be_visible()
+    expect(page.get_by_text("Optional → Required", exact=False)).to_be_visible()
+    page.get_by_role("button", name="Load older changes").click()
+    expect(page.get_by_text("Earlier admin")).to_be_visible()
+    expect(page.get_by_text("Required → Optional", exact=False)).to_be_visible()
+    expect(page.get_by_role("button", name="Load older changes")).to_have_count(0)
+    expect(page.get_by_text(re.compile("private-(rejection|conflict)-marker"))).to_have_count(0)
+    assert page.evaluate(
+        """marker => !JSON.stringify([localStorage, sessionStorage]).includes(marker)""",
+        confirmation,
+    )
+    # Full sync can add a concurrent branch without changing the winning revision.
+    reconciled = True
+    page.get_by_role("button", name="Refresh policy").click()
+    expect(page.get_by_role("button", name="Load older changes")).to_be_visible()
+    page.get_by_role("button", name="Load older changes").click()
+    expect(page.get_by_text("Peer admin")).to_be_visible()
+    policy.clear()
+    page.get_by_role("button", name="Refresh policy").click()
+    expect(page.get_by_text("Sign-in policy unavailable.")).to_be_visible()
+    expect(switch).to_have_count(0)
+    expect(page.get_by_text("Recent admin")).to_have_count(0)
+
+
+@pytest.mark.skipif(os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="disposable dashboard only")
+def test_local_email_policy_uncertain_and_superseded_saves(page: Page):
+    """Only an explicit status read can resolve a lost save result."""
+    import secrets
+    from urllib.parse import urlsplit
+
+    assert urlsplit(BASE_URL).hostname in ("127.0.0.1", "localhost")
+    policy = {"required": False, "revision": None, "delivery": "confirmed"}
+    attempts = []
+
+    def handle(route):
+        if route.request.method == "GET":
+            return route.fulfill(json=policy)
+        body = route.request.post_data_json
+        attempts.append((body["required"], body["expected_revision"]))
+        if len(attempts) == 1:
+            return route.fulfill(status=429, json={"detail": "private-throttle-marker"})
+        if len(attempts) == 2:
+            policy.update(
+                required=True, revision="first", delivery="unverified", recovery_warning=True
+            )
+            return route.fulfill(status=503, json={"detail": "private-failure-marker"})
+        if len(attempts) == 3:
+            policy.update(revision="third", delivery="confirmed", recovery_warning=False)
+            return route.fulfill(json=policy)
+        return route.abort()
+
+    page.route("**/api/auth/local-email-policy", handle)
+    login(page)
+    page.goto(f"{BASE_URL}/settings")
+    switch = page.get_by_role("switch", name="Require email for password sign-in")
+    password = page.get_by_label("Current local password")
+    save = page.get_by_role("button", name="Save sign-in policy")
+    refresh = page.get_by_role("button", name="Refresh policy")
+    confirmed = page.get_by_text("All peers confirmed this rule.")
+    unknown = page.get_by_text("The save result is unknown.", exact=False)
+    warning = page.get_by_text("No administrator on this gateway", exact=False)
+
+    expect(confirmed).to_be_visible()
+    switch.click()
+    password.fill(secrets.token_urlsafe())
+    save.click()
+    expect(page.get_by_text("Too many attempts.", exact=False)).to_be_visible()
+    expect(password).to_have_value("")
+    password.fill(secrets.token_urlsafe())
+    save.click()
+    expect(unknown).to_be_visible()
+    expect(confirmed).to_have_count(0)
+    expect(switch).to_have_count(0)
+    expect(password).to_have_count(0)
+    expect(page.get_by_text("Check your password", exact=False)).to_have_count(0)
+    expect(page.get_by_text(re.compile("private-(throttle|failure)-marker"))).to_have_count(0)
+    refresh.click()
+    expect(warning).to_be_visible()
+    expect(page.get_by_text("Delivery is unverified.", exact=False)).to_be_visible()
+    switch.click()
+    password.fill(secrets.token_urlsafe())
+    save.click()
+    expect(page.get_by_text("A newer change superseded", exact=False)).to_be_visible()
+    expect(page.get_by_text("Sign-in policy saved on this gateway.")).to_have_count(0)
+    expect(switch).to_have_attribute("aria-checked", "true")
+    expect(warning).to_have_count(0)
+    expect(confirmed).to_be_visible()
+    switch.click()
+    password.fill(secrets.token_urlsafe())
+    save.click()
+    expect(unknown).to_be_visible()
+    expect(confirmed).to_have_count(0)
+    refresh.click()
+    expect(confirmed).to_be_visible()
+    assert attempts == [(True, None), (True, None), (False, "first"), (False, "third")]
+
+    switch.click()
+    password.fill(secrets.token_urlsafe())
+    page.evaluate("window.dispatchEvent(new Event('offline'))")
+    expect(page.get_by_text("Your browser reported going offline.", exact=False)).to_be_visible()
+    expect(refresh).to_be_enabled()
+    expect(confirmed).to_have_count(0)
+    expect(password).to_have_count(0)
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    expect(refresh).to_be_enabled()
+    expect(switch).to_have_count(0)
+    refresh.click()
+    expect(confirmed).to_be_visible()
+    assert len(attempts) == 4
+
+    # A disconnected request can otherwise keep Refresh disabled until the browser times out.
+    page.evaluate("""() => {
+        const fetch = window.fetch.bind(window)
+        window.fetch = (url, options) => {
+            if (!String(url).endsWith('/local-email-policy') || options.method !== 'PUT')
+                return fetch(url, options)
+            return new Promise((_, reject) => {
+                options.signal.addEventListener('abort', () => reject(options.signal.reason))
+                setTimeout(() => window.dispatchEvent(new Event('offline')), 0)
+            })
+        }
+    }""")
+    switch.click()
+    password.fill(secrets.token_urlsafe())
+    save.click()
+    expect(unknown).to_be_visible()
+    expect(confirmed).to_have_count(0)
+    expect(refresh).to_be_enabled()
+    refresh.click()
+    expect(confirmed).to_be_visible()
+
+
 class TestSettingsPagePersistence:
     """BUG-027 part 3 + BUG-029 — Settings page renders and a representative
     field round-trips through save+reload.
@@ -2338,3 +2544,90 @@ def test_administrator_navigation(page: Page):
     page.goto(f"{BASE_URL}/settings")
     expect(main.get_by_text("Display Preferences", exact=True)).to_be_visible()
     expect(main.get_by_text("Chain-of-Thought Emulation (CoT-E)", exact=True)).to_be_visible()
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Settings checks require a disposable gateway",
+)
+def test_secret_settings_only_send_deliberate_edits(page):
+    login(page)
+    submitted = []
+    replacement = uuid.uuid4().hex
+    mask = "*" * 8
+
+    def settings_request(route):
+        if route.request.method == "GET":
+            route.fulfill(json={"smtp_pass": mask, "smtp_port": 2525, "sso_client_secret": None})
+            return
+        data = route.request.post_data_json
+        submitted.append(
+            (set(data), data.get("smtp_pass") == replacement, data.get("smtp_pass") == "")
+        )
+        route.fulfill(json={"saved": list(data)})
+
+    page.route("**/api/settings", settings_request)
+    page.route(
+        "**/api/settings/cluster-diff",
+        lambda route: route.fulfill(
+            json={"cluster_enabled": True, "comparison_complete": False, "peers": []}
+        ),
+    )
+    page.goto(f"{BASE_URL}/settings")
+    smtp = page.get_by_label(re.compile("^SMTP password"))
+    expect(smtp).to_have_attribute("type", "password")
+    expect(page.get_by_label(re.compile("^OIDC client secret"))).to_have_attribute(
+        "type", "password"
+    )
+    save = page.get_by_role("button", name="Save Settings")
+    expect(save).to_be_disabled()
+    smtp.fill(replacement)
+    save.click()
+    expect(smtp).to_have_value(mask)
+    expect(save).to_be_disabled()
+    page.get_by_label(re.compile("^SMTP port")).fill("2526")
+    save.click()
+    expect(save).to_be_disabled()
+    smtp.fill("")
+    save.click()
+    expect(save).to_be_disabled()
+    assert submitted == [
+        ({"smtp_pass"}, True, False),
+        ({"smtp_port"}, False, False),
+        ({"smtp_pass"}, False, True),
+    ]
+    page.get_by_role("button", name="Check Nodes").click()
+    expect(page.get_by_text(re.compile("Comparison incomplete"))).to_be_visible()
+
+
+@pytest.mark.skipif(
+    os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1",
+    reason="Settings checks require a disposable gateway",
+)
+def test_secret_settings_wait_for_a_valid_baseline(page):
+    login(page)
+    available = False
+    private_detail = uuid.uuid4().hex
+    writes = []
+
+    def settings_request(route):
+        if route.request.method != "GET":
+            writes.append(True)
+            route.fulfill(status=409, json={})
+        elif not available:
+            route.fulfill(status=503, json={"detail": private_detail})
+        else:
+            route.fulfill(json={"smtp_pass": "*" * 8, "smtp_port": 2525})
+
+    page.route("**/api/settings", settings_request)
+    page.goto(f"{BASE_URL}/settings")
+    retry = page.get_by_role("button", name="Retry settings")
+    expect(retry).to_be_visible(timeout=10000)
+    expect(page.get_by_text(private_detail)).to_have_count(0)
+    save = page.get_by_role("button", name="Save Settings")
+    expect(save).to_have_count(0)
+    available = True
+    retry.click()
+    expect(page.get_by_label(re.compile("^SMTP password"))).to_have_value("*" * 8)
+    expect(save).to_be_disabled()
+    assert not writes

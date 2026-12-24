@@ -4,13 +4,30 @@
 import { getBasePath } from '@/lib/basePath'
 const BASE = getBasePath()
 
+interface RequestOptions {
+  sensitive?: boolean
+  signal?: AbortSignal
+}
+
+export class PrivateRequestError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super('Request failed')
+    this.status = status
+  }
+}
+
 async function req<T>(
   method: string,
   path: string,
   body?: unknown,
+  options?: RequestOptions,
 ): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method,
+    signal: options?.signal,
+    ...(options?.sensitive ? { cache: 'no-store', redirect: 'error' } : {}),
     credentials: 'include',
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
@@ -36,6 +53,8 @@ async function req<T>(
   }
 
   if (!res.ok) {
+    // A rejected password confirmation can include submitted fields in validation errors.
+    if (options?.sensitive) throw new PrivateRequestError(res.status)
     const text = await res.text().catch(() => res.statusText)
     let detail = text
     try { detail = JSON.parse(text).detail ?? text } catch { /* */ }
@@ -47,9 +66,9 @@ async function req<T>(
 }
 
 export const api = {
-  get:    <T>(path: string)                => req<T>('GET',    path),
+  get:    <T>(path: string, options?: RequestOptions) => req<T>('GET', path, undefined, options),
   post:   <T>(path: string, body?: unknown) => req<T>('POST',   path, body),
-  put:    <T>(path: string, body: unknown)  => req<T>('PUT',    path, body),
+  put:    <T>(path: string, body: unknown, options?: RequestOptions) => req<T>('PUT', path, body, options),
   patch:  <T>(path: string, body?: unknown) => req<T>('PATCH',  path, body),
   delete: <T>(path: string)                => req<T>('DELETE',  path),
 }

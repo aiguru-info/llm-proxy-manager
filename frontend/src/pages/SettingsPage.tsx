@@ -1,5 +1,5 @@
 import { useAuth } from '@/context/AuthContext'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Save, RefreshCw } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card'
@@ -10,6 +10,7 @@ import { useToast } from '@/components/ui/Toast'
 import { settingsApi, type SettingSchemaItem } from '@/api'
 import { ClusterDiffPanel } from '@/components/settings/ClusterDiffPanel'
 import { DynamicSettingsPanel } from '@/components/settings/DynamicSettingsPanel'
+import { LocalEmailPolicyCard } from '@/components/settings/LocalEmailPolicyCard'
 import { UserPreferencesCard } from '@/components/settings/UserPreferencesCard'
 
 type SettingsMap = Record<string, unknown>
@@ -27,11 +28,7 @@ export function SettingsPage() {
 }
 
 function AdminSettings() {
-  const toast = useToast()
-  const qc = useQueryClient()
-  const [form, setForm] = useState<SettingsMap | null>(null)
-
-  const { data: serverSettings, isLoading } = useQuery<SettingsMap>({
+  const { data: serverSettings, isFetching, refetch } = useQuery<SettingsMap>({
     queryKey: ['settings'],
     queryFn: settingsApi.get,
   })
@@ -41,21 +38,56 @@ function AdminSettings() {
     queryFn: settingsApi.schema,
   })
 
-  // Populate form once on first load (don't overwrite in-progress edits)
-  useEffect(() => {
-    if (serverSettings && !form) {
-      setForm(serverSettings)
-    }
-  }, [serverSettings, form])
+  if (!serverSettings) {
+    return (
+      <div className="p-6 flex items-center gap-2 text-gray-400" role="status">
+        {isFetching ? (
+          <><RefreshCw className="h-4 w-4 animate-spin" /> Loading settings…</>
+        ) : (
+          <>Settings unavailable. <Button onClick={() => void refetch()}>Retry settings</Button></>
+        )}
+      </div>
+    )
+  }
+  return <SettingsForm initial={serverSettings} schema={schema} />
+}
+
+function SettingsForm({ initial, schema }: { initial: SettingsMap; schema?: SettingSchemaItem[] }) {
+  const toast = useToast()
+  const qc = useQueryClient()
+  // Capture both values on mount. A refetch must not turn unsaved edits into defaults.
+  const [original, setOriginal] = useState(initial)
+  const [form, setForm] = useState<SettingsMap | null>(initial)
 
   const saveMut = useMutation({
     mutationFn: (data: SettingsMap) => settingsApi.save(data),
-    onSuccess: () => {
+    gcTime: 0,
+    onSuccess: ({ saved }, submitted) => {
+      // Forget replacements after saving. Preserve edits made during the request.
+      const updated: SettingsMap = {}
+      for (const key of saved) {
+        const value = submitted[key]
+        const secret = schema?.some(item => item.key === key && item.secret)
+        updated[key] = secret && value ? '********' : value
+      }
+      setOriginal(prev => ({ ...prev, ...updated }))
+      setForm(prev => {
+        if (!prev) return prev
+        const next = { ...prev }
+        for (const key of saved) {
+          if (next[key] === submitted[key]) next[key] = updated[key]
+        }
+        return next
+      })
       qc.invalidateQueries({ queryKey: ['settings'] })
       toast.success('Settings saved and applied live')
     },
-    onError: (e: Error) => toast.error(`Save failed: ${e.message}`),
+    onError: () => toast.error('Settings could not be saved. Check your changes and retry.'),
   })
+
+  const changes = Object.fromEntries(
+    Object.entries(form ?? {}).filter(([key, value]) => original[key] !== value),
+  )
 
   function numField(key: string): React.InputHTMLAttributes<HTMLInputElement> {
     return {
@@ -79,13 +111,7 @@ function AdminSettings() {
     }
   }
 
-  if (isLoading || !form) {
-    return (
-      <div className="p-6 flex items-center gap-2 text-gray-400">
-        <RefreshCw className="h-4 w-4 animate-spin" /> Loading settings…
-      </div>
-    )
-  }
+  if (!form) return null
 
   return (
     <div className="p-6 space-y-6 max-w-3xl">
@@ -98,6 +124,7 @@ function AdminSettings() {
 
       {/* Per-user display prefs (timezone, time format) — saved per user, not cluster-global */}
       <UserPreferencesCard />
+      <LocalEmailPolicyCard />
 
       {/* CoT-E */}
       <Card>
@@ -292,7 +319,11 @@ function AdminSettings() {
       {schema && <DynamicSettingsPanel schema={schema} form={form} setForm={setForm} />}
 
       <div className="flex justify-end">
-        <Button onClick={() => saveMut.mutate(form)} loading={saveMut.isPending}>
+        <Button
+          onClick={() => saveMut.mutate(changes)}
+          loading={saveMut.isPending}
+          disabled={!Object.keys(changes).length}
+        >
           <Save className="h-4 w-4 mr-1.5" />Save Settings
         </Button>
       </div>
