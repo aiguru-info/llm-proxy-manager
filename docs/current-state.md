@@ -1,3 +1,10 @@
+# Routing discovery errors (5.23.57 candidate)
+
+LMRH v2 rejects invalid, unavailable or rate-limited requests with
+private, non-storable responses. Status codes and retry times stay
+the same. The public protocol description remains available and
+the discovery feature still defaults to off.
+
 # Background priority ordering (5.23.56 candidate)
 
 Startup and peer synchronization still repair priority ties for active

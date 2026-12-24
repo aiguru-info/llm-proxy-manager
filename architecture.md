@@ -225,6 +225,14 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Routing discovery cache policy
+
+The LMRH v2 router applies the private cache policy when sending
+an error response. This covers authentication, request validation,
+rate limits and unsatisfied routing hints. Successful provider lists
+and their 304 replies retain caller-specific validators. Other
+successful discovery responses keep their existing cache rules.
+
 ## Background provider ordering
 
 Automatic priority repairs use a conditional database update within
