@@ -8,7 +8,10 @@ and **`qa-notes.md`** — this file does not duplicate them.
 Run `make test` in a fresh process in an isolated development environment.
 Unit collection replaces any inherited database URL with a new SQLite file
 in a private temporary directory. Test processes do not share this file.
-The audit worker tests create a separate in-memory schema per case.
+Audit worker, AIRI and cluster sync fixtures use separate in-memory schemas.
+The sync fixture uses `create_all` to test legacy duplicates without removing
+indexes from the process database. The pruning tests use a temporary SQLite
+file so they can verify a real WAL checkpoint.
 Start a new process if a plugin has already imported the application
 settings or database. Keep deployment configuration out of the test
 environment, including the working directory.

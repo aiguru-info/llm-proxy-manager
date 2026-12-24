@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 import app.airi.agent as agent
 from app.airi import dryrun, proposals, rules
@@ -89,23 +89,12 @@ def test_dryrun_rule_change_direction():
 
 
 @pytest_asyncio.fixture
-async def db_ready():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import AiriProposal, AiriRule, AiriRuleset, Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as c:
-        await c.execute(delete(AiriProposal))
-        await c.execute(delete(AiriRule))
-        await c.execute(delete(AiriRuleset))
-        await c.execute(delete(Provider).where(Provider.name.like("airi-m3-%")))
-        await c.commit()
-    async with AsyncSessionLocal() as c:
+async def db_ready(airi_sessions):
+    async with airi_sessions() as c:
         c.add(Provider(name="airi-m3-alpha", provider_type="openai", priority=5, enabled=True))
         c.add(Provider(name="airi-m3-beta", provider_type="openai", priority=10, enabled=True))
         await c.commit()
-    yield AsyncSessionLocal
+    yield airi_sessions
 
 
 async def _provider(SessionLocal, name) -> Provider:
@@ -316,23 +305,12 @@ async def test_agent_emits_proposal_event(db_ready, monkeypatch):
 
 
 @pytest_asyncio.fixture
-async def solo_provider():
+async def solo_provider(airi_sessions):
     """A DB with exactly ONE enabled provider — for last-provider guards."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import AiriProposal, AiriRule, AiriRuleset, Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as c:
-        await c.execute(delete(AiriProposal))
-        await c.execute(delete(AiriRule))
-        await c.execute(delete(AiriRuleset))
-        await c.execute(delete(Provider))
-        await c.commit()
-    async with AsyncSessionLocal() as c:
+    async with airi_sessions() as c:
         c.add(Provider(name="airi-m3-solo", provider_type="openai", priority=5, enabled=True))
         await c.commit()
-    yield AsyncSessionLocal
+    yield airi_sessions
 
 
 @pytest.mark.asyncio

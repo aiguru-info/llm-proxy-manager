@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 # ── BUG-054: frontend title source-level check ──────────────────
 
@@ -100,24 +100,25 @@ def test_bug055_sweep_log_line_includes_orphan_count():
 
 
 @pytest_asyncio.fixture
-async def fresh_db():
-    """Reuse the module-level engine; ensure schema; clean ApiKey + Provider + ActivityLog rows."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import ActivityLog, ApiKey, Base, Provider
+async def fresh_db(tmp_path, monkeypatch):
+    """Run pruning and the WAL checkpoint on a new file owned by this test."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ActivityLog))
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.execute(delete(Provider))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ActivityLog))
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.execute(delete(Provider))
-        await cleanup.commit()
+    from app.models.db import Base
+    from app.monitoring import prune
+
+    url = f"sqlite+aiosqlite:///{(tmp_path / 'prune.db').as_posix()}"
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as conn:
+            assert (await conn.exec_driver_sql("PRAGMA journal_mode=WAL")).scalar_one() == "wal"
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(prune, "AsyncSessionLocal", sessions)
+        monkeypatch.setattr(prune.settings, "database_url", url)
+        yield sessions
+    finally:
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -359,3 +360,5 @@ async def test_bug052_wal_truncate_returns_dict_shape(fresh_db):
         assert k in result, f"missing key {k!r} in result {result!r}"
     # busy should be 0 (no concurrent readers in a unit test)
     assert result["busy"] == 0
+    assert result["size_before"] > 0
+    assert result["size_after"] == 0

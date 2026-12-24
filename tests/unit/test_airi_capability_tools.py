@@ -9,24 +9,14 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete
 
 from app.airi import tools
 from app.models.db import ModelCapability, Provider
 
 
 @pytest_asyncio.fixture
-async def cap_env():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as c:
-        await c.execute(delete(ModelCapability))
-        await c.execute(delete(Provider).where(Provider.name.like("cap-%")))
-        await c.commit()
-    async with AsyncSessionLocal() as c:
+async def cap_env(airi_sessions):
+    async with airi_sessions() as c:
         native = Provider(name="cap-anthropic", provider_type="anthropic", priority=5, enabled=True)
         emul = Provider(name="cap-grokweb", provider_type="grok-web", priority=1, enabled=True)
         c.add_all([native, emul])

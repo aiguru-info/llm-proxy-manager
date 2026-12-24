@@ -13,30 +13,7 @@ propagate.
 from datetime import UTC, datetime, timedelta
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
-
-
-@pytest_asyncio.fixture
-async def fresh_db():
-    """Reuse the module-level engine, ensure schema exists, and clean up
-    any Provider rows from prior tests. A fresh-engine-per-test fixture
-    runs into SQLAlchemy's lazy-binding rules — the app imports the
-    engine once at startup, so swapping DATABASE_URL mid-run leaves the
-    engine pinned to whatever path was active first.
-    """
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base, Provider
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(Provider))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(Provider))
-        await cleanup.commit()
+from sqlalchemy import select
 
 
 def _iso(dt: datetime) -> str:
@@ -75,7 +52,7 @@ def _provider_payload(
 
 
 @pytest.mark.asyncio
-async def test_user_edit_strict_greater_blocks_revert(fresh_db):
+async def test_user_edit_strict_greater_blocks_revert(isolated_sessions):
     """v3.0.63: a peer payload carrying the SAME last_user_edit_at as the
     local row must NOT overwrite local state. Sanity-check that the
     v3.2.7 fall-through doesn't break this when updated_at is also tied
@@ -84,7 +61,7 @@ async def test_user_edit_strict_greater_blocks_revert(fresh_db):
     from app.models.db import Provider
 
     now = datetime.now(UTC)
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         # Seed local: priority=5, last_user_edit_at=100, updated_at=now
         db.add(
             Provider(
@@ -123,7 +100,7 @@ async def test_user_edit_strict_greater_blocks_revert(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_user_edit_tie_with_newer_updated_at_accepts(fresh_db):
+async def test_user_edit_tie_with_newer_updated_at_accepts(isolated_sessions):
     """v3.2.7: when last_user_edit_at is equal but the peer's updated_at
     is strictly newer, the peer's state propagates. This is the bug the
     fix addresses — a direct DB write bumped updated_at but not
@@ -134,7 +111,7 @@ async def test_user_edit_tie_with_newer_updated_at_accepts(fresh_db):
 
     now = datetime.now(UTC)
     later = now + timedelta(seconds=30)
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p2",
@@ -176,14 +153,14 @@ async def test_user_edit_tie_with_newer_updated_at_accepts(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_peer_user_edit_newer_accepts(fresh_db):
+async def test_peer_user_edit_newer_accepts(isolated_sessions):
     """Existing v3.0.63 path: peer's last_user_edit_at strictly greater than
     local's wins regardless of updated_at."""
     from app.cluster.sync import apply_sync
     from app.models.db import Provider
 
     now = datetime.now(UTC)
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p3",
@@ -219,7 +196,7 @@ async def test_peer_user_edit_newer_accepts(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_peer_user_edit_older_rejects(fresh_db):
+async def test_peer_user_edit_older_rejects(isolated_sessions):
     """Symmetric: peer's last_user_edit_at strictly less than local's must
     NOT propagate even if peer's updated_at is newer (the v3.0.11 design —
     real admin edits beat background bumps from peers)."""
@@ -228,7 +205,7 @@ async def test_peer_user_edit_older_rejects(fresh_db):
 
     now = datetime.now(UTC)
     later = now + timedelta(seconds=60)
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p4",
@@ -267,7 +244,7 @@ async def test_peer_user_edit_older_rejects(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_bug053_tombstone_propagates_when_local_updated_at_is_newer(fresh_db):
+async def test_bug053_tombstone_propagates_when_local_updated_at_is_newer(isolated_sessions):
     """v4.4.2 BUG-053. The pre-fix gate was
     ``peer_deleted_at >= local_updated`` — when background activity
     (sync cycles, OAuth refresh, scrapes) bumped local.updated_at
@@ -287,7 +264,7 @@ async def test_bug053_tombstone_propagates_when_local_updated_at_is_newer(fresh_
     deleted_at = datetime.now(UTC) - timedelta(hours=2)
     local_updated_later = deleted_at + timedelta(hours=1)
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p_bug053_a",
@@ -330,7 +307,7 @@ async def test_bug053_tombstone_propagates_when_local_updated_at_is_newer(fresh_
 
 
 @pytest.mark.asyncio
-async def test_bug053_tombstone_propagates_with_tied_user_edit_at(fresh_db):
+async def test_bug053_tombstone_propagates_with_tied_user_edit_at(isolated_sessions):
     """Exact reproduction of the live 2026-05-20 case: peer + local
     share the same last_user_edit_at (e.g. peer's tombstone was set
     without bumping last_user_edit_at, then both sides did sync
@@ -344,7 +321,7 @@ async def test_bug053_tombstone_propagates_with_tied_user_edit_at(fresh_db):
     deleted_at = datetime.now(UTC) - timedelta(hours=18)
     local_updated = deleted_at + timedelta(hours=12)  # 12h of bg activity
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p_bug053_b",
@@ -384,7 +361,7 @@ async def test_bug053_tombstone_propagates_with_tied_user_edit_at(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_bug053_local_tombstone_not_overwritten_by_peer_tombstone(fresh_db):
+async def test_bug053_local_tombstone_not_overwritten_by_peer_tombstone(isolated_sessions):
     """Symmetric guard: when both sides already have a tombstone, the
     fix must NOT clobber local's deleted_at with peer's. The
     pre-existing 'local tombstone wins' branch (line 189-192) handles
@@ -398,7 +375,7 @@ async def test_bug053_local_tombstone_not_overwritten_by_peer_tombstone(fresh_db
     local_deleted = datetime.now(UTC) - timedelta(hours=1)
     peer_deleted_later = local_deleted + timedelta(minutes=30)
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="p_bug053_c",

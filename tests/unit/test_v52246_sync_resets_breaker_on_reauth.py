@@ -18,24 +18,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
-
-
-@pytest_asyncio.fixture
-async def fresh_db():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base, Provider
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(Provider))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(Provider))
-        await cleanup.commit()
+from sqlalchemy import select
 
 
 def _iso(dt: datetime) -> str:
@@ -71,14 +54,14 @@ async def _cb_state(provider_id: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_credential_change_closes_open_breaker(fresh_db):
+async def test_credential_change_closes_open_breaker(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import Provider
     from app.routing import circuit_breaker as cb
 
     now = datetime.now(UTC)
     later = now + timedelta(seconds=30)
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="pz",
@@ -129,7 +112,7 @@ async def test_credential_change_closes_open_breaker(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_noncredential_update_leaves_breaker_untouched(fresh_db):
+async def test_noncredential_update_leaves_breaker_untouched(isolated_sessions):
     """A non-credential edit (e.g. priority) that syncs in must NOT reset a
     legitimately-open breaker — we only give a fresh chance when the token
     itself changed."""
@@ -139,7 +122,7 @@ async def test_noncredential_update_leaves_breaker_untouched(fresh_db):
 
     now = datetime.now(UTC)
     later = now + timedelta(seconds=30)
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             Provider(
                 id="pz",

@@ -29,25 +29,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete, select
-
-
-@pytest_asyncio.fixture
-async def fresh_db():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import ApiKey, Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(ApiKey))
-        await cleanup.commit()
-
+from sqlalchemy import select
 
 # ── Push payload coverage ────────────────────────────────────────
 
@@ -81,13 +63,13 @@ def test_push_payload_includes_operator_settable_fields():
 
 
 @pytest.mark.asyncio
-async def test_semantic_cache_enabled_propagates_on_update(fresh_db):
+async def test_semantic_cache_enabled_propagates_on_update(isolated_sessions):
     """The F3 trigger case: a peer sends ``semantic_cache_enabled=1``
     for an existing local row; the local row must update."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="key-test-1",
@@ -123,12 +105,12 @@ async def test_semantic_cache_enabled_propagates_on_update(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_budget_caps_propagate_on_update(fresh_db):
+async def test_budget_caps_propagate_on_update(isolated_sessions):
     """daily_soft_cap_usd / daily_hard_cap_usd / hourly_cap_usd."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="key-test-2",
@@ -165,11 +147,11 @@ async def test_budget_caps_propagate_on_update(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_caller_memory_ttl_propagates_on_update(fresh_db):
+async def test_caller_memory_ttl_propagates_on_update(isolated_sessions):
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="key-test-3",
@@ -202,12 +184,12 @@ async def test_caller_memory_ttl_propagates_on_update(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_enabled_flag_propagates_on_update(fresh_db):
+async def test_enabled_flag_propagates_on_update(isolated_sessions):
     """Disabling on one node must propagate to peers."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="key-test-4",
@@ -240,13 +222,13 @@ async def test_enabled_flag_propagates_on_update(fresh_db):
 
 
 @pytest.mark.asyncio
-async def test_membership_test_doesnt_clobber_missing_fields(fresh_db):
+async def test_membership_test_doesnt_clobber_missing_fields(isolated_sessions):
     """A payload omitting a field (older-build peer) must NOT clobber
     the local value with None."""
     from app.cluster.sync import apply_sync
     from app.models.db import ApiKey
 
-    async with fresh_db() as db:
+    async with isolated_sessions() as db:
         db.add(
             ApiKey(
                 id="key-test-5",

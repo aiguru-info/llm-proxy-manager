@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import delete
 
 import app.airi.agent as agent
 from app.airi.tools import READ_ONLY_TOOLS, _clamp_int, run_tool
@@ -47,24 +45,11 @@ async def test_get_routing_config_shape():
     assert "fallback_enabled" in out and "note" in out
 
 
-@pytest_asyncio.fixture
-async def db_ready():
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import Base, Provider
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as cleanup:
-        await cleanup.execute(delete(Provider).where(Provider.name.like("airi-m1-%")))
-        await cleanup.commit()
-    yield AsyncSessionLocal
-
-
 @pytest.mark.asyncio
-async def test_get_provider_health_lists_providers(db_ready):
+async def test_get_provider_health_lists_providers(airi_sessions):
     from app.models.db import Provider
 
-    async with db_ready() as db:
+    async with airi_sessions() as db:
         db.add(Provider(name="airi-m1-prov", provider_type="openai", priority=5, enabled=True))
         await db.commit()
     out = await run_tool("get_provider_health", {})

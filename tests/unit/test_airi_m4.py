@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete
 
 from app.airi import evaluator, proposals, rules
 from app.models.db import ActivityLog, AiriRule, Provider
@@ -17,20 +16,9 @@ def _naive_now():
 
 
 @pytest_asyncio.fixture
-async def eval_env():
+async def eval_env(airi_sessions):
     """A provider with a known error rate (4 of 10 recent requests failed)."""
-    from app.models.database import AsyncSessionLocal, engine
-    from app.models.db import AiriProposal, AiriRule, AiriRuleset, Base
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSessionLocal() as c:
-        await c.execute(delete(AiriProposal))
-        await c.execute(delete(AiriRule))
-        await c.execute(delete(AiriRuleset))
-        await c.execute(delete(Provider).where(Provider.name.like("airi-m4-%")))
-        await c.commit()
-    async with AsyncSessionLocal() as c:
+    async with airi_sessions() as c:
         p = Provider(name="airi-m4-prov", provider_type="openai", priority=5, enabled=True)
         c.add(p)
         await c.commit()
@@ -46,7 +34,7 @@ async def eval_env():
                 )
             )
         await c.commit()
-    yield AsyncSessionLocal, pid
+    yield airi_sessions, pid
 
 
 # ── condition evaluation ─────────────────────────────────────────────────────
