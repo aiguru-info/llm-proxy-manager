@@ -6,8 +6,9 @@ Also tracks per-API-key cumulative stats.
 
 import logging
 from datetime import datetime, timedelta
+from functools import cache
 
-from sqlalchemy import func, select, update
+from sqlalchemy import bindparam, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.budget.tracker import budget_increments
@@ -24,6 +25,45 @@ def _bucket(dt: datetime | None = None) -> datetime:
     dt = dt or datetime.utcnow()
     return dt.replace(
         second=0, microsecond=0, minute=(dt.minute // BUCKET_MINUTES) * BUCKET_MINUTES
+    )
+
+
+def _next_average(average, count, sample):
+    """Build a SQL expression using the row as it was before this update."""
+    n = func.coalesce(count, 0)
+    return (func.coalesce(average, 0.0) * n + sample) / (n + 1)
+
+
+@cache
+def _metric_update(fields: tuple[str, ...], has_ttft: bool):
+    """Build each statement once. Only numeric samples and lookup values vary."""
+    oldest = (
+        select(ProviderMetric.id)
+        .where(
+            ProviderMetric.provider_id == bindparam("provider"),
+            ProviderMetric.bucket_ts == bindparam("interval"),
+        )
+        .order_by(ProviderMetric.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    changed = {}
+    for name in fields:
+        column = getattr(ProviderMetric, name)
+        changed[name] = func.coalesce(column, 0) + bindparam("add_" + name, type_=column.type)
+    changed["avg_latency_ms"] = _next_average(
+        ProviderMetric.avg_latency_ms, ProviderMetric.requests, bindparam("latency")
+    )
+    if has_ttft:
+        changed["avg_ttft_ms"] = _next_average(
+            ProviderMetric.avg_ttft_ms, ProviderMetric.ttft_requests, bindparam("ttft")
+        )
+    return (
+        update(ProviderMetric)
+        .where(ProviderMetric.id == oldest)
+        .values(**changed, circuit_state=bindparam("state"))
+        .returning(ProviderMetric)
+        .execution_options(populate_existing=True, synchronize_session=False)
     )
 
 
@@ -77,65 +117,38 @@ async def record_request(
         in_cost = cost_usd * (input_tokens / total_tok)
         out_cost = cost_usd * (output_tokens / total_tok)
 
-    # Upsert into provider_metrics bucket.
-    # v5.22.50: tolerate duplicate (provider_id, bucket_ts) rows. There is no
-    # UNIQUE constraint on that pair and record_request is a non-atomic
-    # SELECT-then-INSERT, so two concurrent writers on a cold bucket can both
-    # INSERT. A later scalar_one_or_none() then raised MultipleResultsFound,
-    # which propagated out of record_outcome and 502'd the request (the error
-    # was mis-attributed to whichever provider the except-handler re-recorded).
-    # Fold onto the oldest row; the durable fix (unique index + atomic upsert +
-    # dedupe migration) lands separately.
-    result = await db.execute(
-        select(ProviderMetric)
-        .where(
-            ProviderMetric.provider_id == provider_id,
-            ProviderMetric.bucket_ts == bucket,
+    # SQLite serializes the update before checking for a matching row. If no
+    # row exists, this transaction still owns the writer until the insert commits.
+    # Older versions could insert duplicates. Keep adding to the oldest only.
+    has_ttft = success and ttft_ms > 0
+    increments = {
+        "requests": 1,
+        "successes": int(success),
+        "failures": int(not success),
+        "total_tokens": input_tokens + output_tokens,
+        "total_cost_usd": cost_usd,
+        "input_cost_usd": in_cost,
+        "output_cost_usd": out_cost,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "ttft_requests": int(has_ttft),
+    }
+    args = {"add_" + name: value for name, value in increments.items()}
+    args.update(provider=provider_id, interval=bucket, state=circuit_state, latency=latency_ms)
+    if has_ttft:
+        args["ttft"] = ttft_ms
+    result = await db.execute(_metric_update(tuple(increments), has_ttft), args)
+    if result.scalars().first() is None:
+        db.add(
+            ProviderMetric(
+                provider_id=provider_id,
+                bucket_ts=bucket,
+                avg_latency_ms=latency_ms,
+                avg_ttft_ms=ttft_ms if has_ttft else 0.0,
+                circuit_state=circuit_state,
+                **increments,
+            )
         )
-        .order_by(ProviderMetric.id)
-    )
-    metric = result.scalars().first()
-
-    if metric:
-        metric.requests += 1
-        metric.successes += 1 if success else 0
-        metric.failures += 0 if success else 1
-        metric.total_tokens += input_tokens + output_tokens
-        metric.total_cost_usd += cost_usd
-        # v3.4.0 per-direction accumulators
-        metric.input_cost_usd = (metric.input_cost_usd or 0.0) + in_cost
-        metric.output_cost_usd = (metric.output_cost_usd or 0.0) + out_cost
-        metric.input_tokens = (metric.input_tokens or 0) + input_tokens
-        metric.output_tokens = (metric.output_tokens or 0) + output_tokens
-        # Rolling average latency
-        if metric.requests > 0:
-            metric.avg_latency_ms = (
-                metric.avg_latency_ms * (metric.requests - 1) + latency_ms
-            ) / metric.requests
-        if ttft_ms > 0 and success:
-            metric.ttft_requests = (metric.ttft_requests or 0) + 1
-            n = metric.ttft_requests
-            metric.avg_ttft_ms = ((metric.avg_ttft_ms or 0) * (n - 1) + ttft_ms) / n
-        metric.circuit_state = circuit_state
-    else:
-        metric = ProviderMetric(
-            provider_id=provider_id,
-            bucket_ts=bucket,
-            requests=1,
-            successes=1 if success else 0,
-            failures=0 if success else 1,
-            total_tokens=input_tokens + output_tokens,
-            total_cost_usd=cost_usd,
-            input_cost_usd=in_cost,
-            output_cost_usd=out_cost,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            avg_latency_ms=latency_ms,
-            avg_ttft_ms=ttft_ms if ttft_ms > 0 else 0.0,
-            ttft_requests=1 if ttft_ms > 0 and success else 0,
-            circuit_state=circuit_state,
-        )
-        db.add(metric)
 
     # Persist lifetime and interval totals together. Activity logging is optional.
     if api_key_id and success:

@@ -1,3 +1,9 @@
+# Provider metrics (5.23.62 candidate)
+
+Simultaneous completions increment the same five-minute provider row.
+Older duplicates remain readable and the oldest row receives new samples.
+This change preserves history without recalculating earlier counts.
+
 # Concurrent budget resets (5.23.61 candidate)
 
 The first checks of a UTC hour or day can overlap. Each reset now

@@ -478,6 +478,9 @@ monitoring and the application port must stay private.
 
 A successful billable request increments lifetime, hourly and daily costs
 in one key update. Provider metrics and this update share a transaction.
+SQLite updates the oldest matching provider interval using stored counts and
+weighted averages. If the interval is new, the transaction holds the writer
+until its first row is inserted. Existing duplicates are left in place.
 The optional activity log runs afterward. Probes skip request accounting.
 Subscription calls still record tokens with zero per-call cost.
 

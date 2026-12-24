@@ -1,14 +1,8 @@
 """v5.22.50 — record_request must not crash on duplicate metric buckets.
 
-`provider_metrics` has no UNIQUE constraint on (provider_id, bucket_ts) and
-`record_request` is a non-atomic SELECT-then-INSERT, so two concurrent writers
-on a cold bucket can both INSERT. The subsequent read used
-`scalar_one_or_none()`, which raised `sqlalchemy.exc.MultipleResultsFound` the
-next time that bucket was touched — propagating out of `record_outcome` and
-turning live requests into 502s (mis-attributed to whichever provider the
-except-handler re-recorded). v5.22.50 folds onto the oldest row with
-`order_by(id).scalars().first()` so a duplicate bucket can never crash the
-request path.
+Earlier versions could insert duplicate rows during an overlapping
+first write. Keep incrementing only the oldest such row. An existing
+duplicate must never cause a multiple-result error on the request path.
 
 Surfaced 2026-11-01: OpenRouter/Cohere/Grok/OpenAI providers all had duplicate
 (provider_id, bucket_ts) rows on the live node; cross-family requests 502'd.

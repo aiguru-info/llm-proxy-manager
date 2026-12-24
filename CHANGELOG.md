@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.62 (unreleased)
+
+- Count simultaneous provider requests and keep their token, cost and
+  latency samples together. Preserve existing duplicate rows.
+
 ### v5.23.61 (unreleased)
 
 - Preserve newer charges during concurrent interval resets and
