@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.65 (unreleased)
+
+- Weight reported latency by requests and first-token timing by measured
+  samples. Label the dashboard cost window as 24 hours.
+
 ### v5.23.64 (unreleased)
 
 - Apply the private, no-store response policy to dashboard account, provider

@@ -1,3 +1,11 @@
+# Reported latency (5.23.65 candidate)
+
+The dashboard weights provider latency by request volume. Each provider
+summary includes latency_samples so the dashboard can skip missing times.
+Older summaries fall back to the request count. Costs cover
+the same rolling 24-hour interval as the request count. These display
+changes leave routing scores and charge accounting unchanged.
+
 # Dashboard response caching (5.23.64 candidate)
 
 Session, account, provider and monitoring responses tell HTTP caches to

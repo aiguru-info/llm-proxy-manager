@@ -481,6 +481,11 @@ in one key update. Provider metrics and this update share a transaction.
 SQLite updates the oldest matching provider interval using stored counts and
 weighted averages. If the interval is new, the transaction holds the writer
 until its first row is inserted. Existing duplicates are left in place.
+Reports weight interval means by request count for latency and by the
+number of first-token measurements for time to first token. Empty intervals
+have no weight. The dashboard weights provider means by
+measured requests. The optional latency_samples count travels with existing
+administrator and signed peer summaries. Older peers omit the field.
 The optional activity log runs afterward. Probes skip request accounting.
 Subscription calls still record tokens with zero per-call cost.
 
