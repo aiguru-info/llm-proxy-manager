@@ -37,6 +37,9 @@ logger = logging.getLogger(__name__)
 _CATALOG_CACHE: dict[str, tuple[float, float]] = {}
 # v5.22.13 — model_key -> max_output_tokens, same lifecycle as _CATALOG_CACHE.
 _MAX_OUTPUT_CACHE: dict[str, int] = {}
+# None denotes conflicting aliases. Prices and token limits can agree independently.
+_PRICE_ALIASES: dict[str, tuple[float, float] | None] = {}
+_LIMIT_ALIASES: dict[str, int | None] = {}
 _CATALOG_LOADED = False
 
 
@@ -46,6 +49,8 @@ def invalidate_catalog_cache() -> None:
     global _CATALOG_LOADED
     _CATALOG_CACHE.clear()
     _MAX_OUTPUT_CACHE.clear()
+    _PRICE_ALIASES.clear()
+    _LIMIT_ALIASES.clear()
     _CATALOG_LOADED = False
 
 
@@ -96,6 +101,8 @@ def _load_catalog_cache_sync() -> None:
                 continue
             if limit is not None:
                 _MAX_OUTPUT_CACHE[key] = limit
+        _index_aliases(_CATALOG_CACHE, _PRICE_ALIASES)
+        _index_aliases(_MAX_OUTPUT_CACHE, _LIMIT_ALIASES)
     except Exception:
         # Table may not exist yet on a fresh boot before init_db() —
         # that's fine, the cache stays empty and lookups fall through
@@ -103,23 +110,37 @@ def _load_catalog_cache_sync() -> None:
         pass
 
 
+def _index_aliases[T](values: dict[str, T], aliases: dict[str, T | None]) -> None:
+    """Index every suffix once per refresh, keeping conflicts independent of row order."""
+    aliases.clear()
+    for name, value in values.items():
+        while "/" in name:
+            name = name.split("/", 1)[1]
+            if not name or name in values:
+                continue
+            if name not in aliases:
+                aliases[name] = value
+            elif aliases[name] != value:
+                aliases[name] = None
+
+
+def _resolve[T](model: str, values: dict[str, T], aliases: dict[str, T | None]) -> T | None:
+    if model in values:
+        return values[model]
+    # Removing one provider prefix and adding a prefix are both supported.
+    bare = values.get(model.split("/", 1)[1]) if "/" in model else None
+    if model not in aliases:
+        return bare
+    candidate = aliases[model]
+    if bare is not None and candidate != bare:
+        return None
+    return candidate
+
+
 def _catalog_lookup(model: str) -> tuple[float, float] | None:
-    """Return (input_per_token, output_per_token) from the DB catalog
-    if present, else None. Tries the model as-is + with/without a
-    provider prefix (same variants as the _OVERRIDES lookup)."""
+    """Prefer exact prices. Alias matches must agree on both token rates."""
     _load_catalog_cache_sync()
-    entry = _CATALOG_CACHE.get(model)
-    if entry is not None:
-        return entry
-    if "/" in model:
-        entry = _CATALOG_CACHE.get(model.split("/", 1)[1])
-        if entry is not None:
-            return entry
-    # Try prefix-adding for bare model names
-    for k, v in _CATALOG_CACHE.items():
-        if k.endswith("/" + model):
-            return v
-    return None
+    return _resolve(model, _CATALOG_CACHE, _PRICE_ALIASES)
 
 
 def max_output_tokens_for(model: str) -> int | None:
@@ -135,17 +156,7 @@ def max_output_tokens_for(model: str) -> int | None:
     occasional upstream rejection this exists to prevent.
     """
     _load_catalog_cache_sync()
-    v = _MAX_OUTPUT_CACHE.get(model)
-    if v is not None:
-        return v
-    if "/" in model:
-        v = _MAX_OUTPUT_CACHE.get(model.split("/", 1)[1])
-        if v is not None:
-            return v
-    for k, val in _MAX_OUTPUT_CACHE.items():
-        if k.endswith("/" + model):
-            return val
-    return None
+    return _resolve(model, _MAX_OUTPUT_CACHE, _LIMIT_ALIASES)
 
 
 def estimate_cost_split(
@@ -168,10 +179,9 @@ def estimate_cost_split(
     catalog_hit = _catalog_lookup(litellm_model)
     if catalog_hit is not None:
         in_per, out_per = catalog_hit
-        if in_per > 0 or out_per > 0:
-            costs = (input_tokens * in_per, output_tokens * out_per)
-            if math.isfinite(sum(costs)):
-                return costs
+        costs = (input_tokens * in_per, output_tokens * out_per)
+        if math.isfinite(sum(costs)):
+            return costs
 
     # 2) litellm's built-in cost lookup
     try:

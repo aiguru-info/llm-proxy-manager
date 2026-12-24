@@ -1,3 +1,13 @@
+# Price and output limit selection (5.23.68 candidate)
+
+Use the full catalog name to select a specific model. A valid saved price
+of zero counts as free. Without an exact entry, matching aliases must
+agree on both token rates. Conflicting rates use the normal bundled
+estimate, which can be zero for an unknown model. A conflicting output
+limit is unknown and does not filter providers. Limits and prices are
+resolved independently. Earlier versions may use the first matching row
+and may charge for free entries. No stored history is recalculated.
+
 # Pricing refresh (5.23.67 candidate)
 
 The gateway fetches the public price catalog at startup and every 24 hours
