@@ -72,7 +72,9 @@ async def test_public_and_private_health_across_role_changes(
         user = User(username="fixture", role="admin", password_hash="unused")
         db.add(user)
         await db.commit()
-        token = await admin.create_session(user.id, user.username, user.role)
+        token = await admin.create_session(
+            user.id, user.username, user.role, user.last_user_edit_at
+        )
         client.cookies.set(admin.SESSION_COOKIE_NAME, token)
         assert (await client.get("/health")).json() == summary
         for snapshot in (workers, oauth, pool, sync):

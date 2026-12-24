@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import bcrypt as _bcrypt_lib
 from fastapi import HTTPException, Request
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.models.database import AsyncSessionLocal
 from app.models.db import Session, User
@@ -70,7 +70,10 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-async def create_session(user_id: str, username: str, role: str) -> str:
+async def create_session(
+    user_id: str, username: str, role: str, authenticated_user_edit_at: float | None
+) -> str:
+    """Bind to the account checked at sign-in, even if it changes before commit."""
     token = secrets.token_urlsafe(32)
     now = time.time()
     async with AsyncSessionLocal() as db:
@@ -82,6 +85,7 @@ async def create_session(user_id: str, username: str, role: str) -> str:
                 role=role,
                 created_at=now,
                 last_seen_at=now,
+                authenticated_user_edit_at=authenticated_user_edit_at or 0.0,
             )
         )
         await db.commit()
@@ -117,7 +121,13 @@ async def _get_session(token: str) -> dict | None:
         s, user = row
         # An account edit can arrive from another peer while this token is idle.
         # In particular, restoring a deleted username retains the original user ID.
-        if user.last_user_edit_at and s.created_at < user.last_user_edit_at:
+        current_edit = user.last_user_edit_at or 0.0
+        if s.authenticated_user_edit_at is None:
+            # Keep the previous cutoff until the next accepted edit removes this row.
+            stale = s.created_at < current_edit
+        else:
+            stale = s.authenticated_user_edit_at != current_edit
+        if stale:
             await db.delete(s)
             await db.commit()
             return None
@@ -137,11 +147,11 @@ async def _get_session(token: str) -> dict | None:
 async def touch_session(token: str):
     """Update last_seen_at to keep session alive."""
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Session).where(Session.token == token))
-        s = result.scalar_one_or_none()
-        if s:
-            s.last_seen_at = time.time()
-            await db.commit()
+        # Concurrent revocation may already have removed this legacy session.
+        await db.execute(
+            update(Session).where(Session.token == token).values(last_seen_at=time.time())
+        )
+        await db.commit()
 
 
 async def purge_expired_sessions():

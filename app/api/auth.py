@@ -26,6 +26,7 @@ from app.auth.email_policy import has_email, login_query
 from app.cluster.manager import push_user_edits
 from app.models.database import get_db
 from app.models.db import User
+from app.models.db_user import after_account_edit, invalidate_legacy_sessions
 from app.observability.request_context import extract_client_ip_from_request
 
 logger = logging.getLogger(__name__)
@@ -119,7 +120,7 @@ async def login(
     # few times then succeeds is never penalised.
     login_throttle.record_success(client_ip)
 
-    token = await create_session(user.id, user.username, user.role)
+    token = await create_session(user.id, user.username, user.role, user.last_user_edit_at)
     # v2.6.1 bugfix: scoped path + unique name — otherwise other apps on
     # example.invalid that set a cookie named `session` at path=/ overwrite
     # ours, which was the "logged out every minute" bug.
@@ -291,13 +292,6 @@ _RESET_GENERIC = {
 }
 
 
-def _after_account_edit(now: float, user: User) -> float:
-    """Preserve account ordering across clock skew without extending reset TTL."""
-    import math
-
-    return max(now, math.nextafter(user.last_user_edit_at or 0.0, math.inf))
-
-
 @router.post("/password-reset/request")
 async def password_reset_request(
     body: PasswordResetRequest,
@@ -338,7 +332,7 @@ async def password_reset_request(
         PasswordResetToken(
             user_id=user.id,
             token_hash=_hash_reset_token(raw_token),
-            created_at=_after_account_edit(now, user),
+            created_at=after_account_edit(now, user),
             expires_at=now + RESET_TTL_MINUTES * 60,
             requested_ip=client_ip,
         )
@@ -405,7 +399,7 @@ async def password_reset_confirm(
         raise HTTPException(400, "This reset link is invalid or has expired")
 
     user.password_hash = hash_password(body.new_password)
-    user.last_user_edit_at = _after_account_edit(now, user)
+    user.last_user_edit_at = after_account_edit(now, user)
     tok.used_at = now
     # Spend every other outstanding token for this user as well.
     others = await db.execute(
@@ -416,6 +410,7 @@ async def password_reset_confirm(
     )
     for other in others.scalars().all():
         other.used_at = now
+    await invalidate_legacy_sessions(db, user.id)
     await db.commit()
 
     await push_user_edits([user])

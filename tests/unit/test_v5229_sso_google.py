@@ -199,7 +199,11 @@ class TestStateHandling:
                 [
                     [
                         types.SimpleNamespace(
-                            id="u1", username="known", role="admin", email="known@x.com"
+                            id="u1",
+                            username="known",
+                            role="admin",
+                            email="known@x.com",
+                            last_user_edit_at=None,
                         )
                     ]
                 ]
@@ -324,11 +328,18 @@ class TestAccountBinding:
                 new = next(row for row in users if row.id != old.id)
                 assert new.username == new.email == email
                 assert new.role == CFG["default_role"]
-                auth_sso.create_session.assert_awaited_once_with(new.id, email, new.role)
+                auth_sso.create_session.assert_awaited_once_with(
+                    new.id, email, new.role, new.last_user_edit_at
+                )
 
     async def test_unique_normalized_address_uses_saved_role(self, isolated_sessions, monkeypatch):
         async with isolated_sessions() as db:
-            user = User(username="assigned", email="  SAM@Example.invalid ", password_hash="x")
+            user = User(
+                username="assigned",
+                email="  SAM@Example.invalid ",
+                password_hash="x",
+                last_user_edit_at=123.0,
+            )
             db.add(user)
             await db.commit()
             _arm()
@@ -337,7 +348,7 @@ class TestAccountBinding:
             )
             response = await _callback(db)
             assert not _redirect_reason(response)
-            auth_sso.create_session.assert_awaited_once_with(user.id, "assigned", "user")
+            auth_sso.create_session.assert_awaited_once_with(user.id, "assigned", "user", 123.0)
             assert user.email == "  SAM@Example.invalid "
 
     @pytest.mark.parametrize("case", ["ambiguous", "deleted", "username"])
@@ -402,7 +413,9 @@ class TestAccountBinding:
         monkeypatch.setattr(auth_sso, "create_session", lambda *_a, **_k: _async_value("tok"))
         _arm()
         _token_response(monkeypatch, {"email": "known@x.com"})
-        user = types.SimpleNamespace(id="u1", username="known", role="admin", email="known@x.com")
+        user = types.SimpleNamespace(
+            id="u1", username="known", role="admin", email="known@x.com", last_user_edit_at=None
+        )
         db = _FakeDB([[user]])
         resp = await _callback(db)
         assert "sso_error" not in resp.headers["location"]

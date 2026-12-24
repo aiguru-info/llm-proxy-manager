@@ -1,6 +1,6 @@
 # Gateway release review
 
-**Status for 5.23.79** — source candidate. A successful build alone does
+**Status for 5.23.80** — source candidate. A successful build alone does
 not establish that an image has been published or that a running cluster
 has been upgraded. Keep a separate record of the commit, image digest,
 platform and result for each environment. Leave credentials, user data
@@ -19,6 +19,9 @@ and deployment details out of public release notes.
   peers. A disconnected node can enforce an older rule.
 - Account edits invalidate pending reset links. Verify a replacement
   administrator's local sign-in before changing an existing account.
+  New sessions are bound to the account revision used at sign-in.
+  A rollback to an older binary also restores its session rules. Keep
+  the node isolated until you have verified invalidation.
 - Check per-key tool permissions, spending limits, emergency stop and
   activity capture on every node. Policy receipt and a fresh spending
   snapshot are separate checks. A successful health response cannot
@@ -30,6 +33,12 @@ See the [change history](../CHANGELOG.md) for individual source revisions
 and [operator help](operator-help.md) for access and integration details.
 
 ## Evidence required before publication
+
+The voice dependency pins an older UUID package. In the reviewed build,
+recognizer IDs use version 4 without a caller-supplied buffer. The
+[upstream advisory](https://github.com/advisories/GHSA-w5hq-g745-h8pq)
+remains open in the dependency audit. Recheck the shipped bundle when
+changing this integration.
 
 1. Match the reviewed source tree to the exact branch and passing CI
    revision. Check the version, imports, lint, unit tests, browser and

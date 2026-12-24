@@ -421,17 +421,16 @@ with `key_type='admin'` and trying to use its `llmp-...` value
 returns 401 "Session expired or invalid" because `_get_session()`
 finds no matching `sessions.token`.
 
-To programmatically obtain an admin session for testing:
+For sign-in tests, follow the [private first-run procedure](docs/deployment.md)
+on an isolated gateway and use a generated test identity. For a unit
+fixture that already authenticated a disposable user, pass the revision
+from that same account read to `create_session`.
+
 ```python
 from app.auth.admin import create_session
-token = await create_session(user_id, username, role)
-# token now valid as Authorization: Bearer <token>
-```
 
-The default credentials in CLAUDE.md (`admin`/`admin`) only work on
-**first boot when no users exist**. Once any User row exists, the
-default-admin seed is skipped — the actual admin password must be
-known to use the login flow.
+token = await create_session(user.id, user.username, user.role, user.last_user_edit_at)
+```
 
 ### Sessions table: `created_at` / `last_seen_at` are FLOAT (unix epoch)
 

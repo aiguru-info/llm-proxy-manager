@@ -1,3 +1,13 @@
+# Account edit ordering (5.23.80 candidate)
+
+Each new sign-in records the account revision it authenticated. Keep
+clocks synchronized. After updating every gateway, verify a fresh
+sign-in, an account edit on a peer and denial of the old session after
+sync. Check both password and single sign-on when configured. With
+mixed versions, older binaries still use their original session rules.
+The dashboard lockfile update leaves a transitive voice dependency
+under review. See [release readiness](release-readiness.md).
+
 # Peer enforcement (5.23.79 candidate)
 
 Upgrade all peers and confirm restrictions with disposable identities

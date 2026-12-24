@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cluster.login_policy import receive as receive_login_policy
 from app.models.db import ApiKey as ApiKey
 from app.models.db import Provider, SystemSetting, User
-from app.models.db_user import invalidate_reset_tokens, lock_user
+from app.models.db_user import invalidate_account_access, lock_user
 
 
 def _parse_iso_or_none(v):
@@ -196,7 +196,7 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
                     if "email" in u_data:
                         existing.email = u_data.get("email")
                 existing.last_user_edit_at = incoming_edit
-                await invalidate_reset_tokens(db, existing.id)
+                await invalidate_account_access(db, existing.id)
     await _section_commit("users")
     if "login_policy_changes" in payload:
         try:

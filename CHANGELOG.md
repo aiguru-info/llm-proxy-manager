@@ -2,6 +2,14 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.80 (unreleased)
+
+- Advance each account edit past the revision already applied on the
+  gateway. New password and SSO sessions record the revision used at
+  sign-in. Account changes invalidate older sessions even if clocks differ.
+- Refresh dashboard dependencies within their existing version ranges.
+  The optional browser voice library still pins an earlier UUID dependency.
+
 ### v5.23.79 (unreleased)
 
 - Invalidate outstanding password reset links when an account edit

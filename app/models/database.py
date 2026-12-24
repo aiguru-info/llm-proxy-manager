@@ -351,6 +351,7 @@ async def init_db():
             # last_user_edit_at carry the LWW intent across nodes.
             "ALTER TABLE users ADD COLUMN deleted_at DATETIME",
             "ALTER TABLE users ADD COLUMN last_user_edit_at REAL",
+            "ALTER TABLE sessions ADD COLUMN authenticated_user_edit_at REAL",
             # v5.0.24 — cursor billing scrape captures membership tier
             # (BUG-053). Pro→Free downgrade silently breaks Cursor
             # routing; the scrape lands the new tier, the rotation

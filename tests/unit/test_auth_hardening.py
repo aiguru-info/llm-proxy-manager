@@ -46,7 +46,9 @@ async def test_session_uses_current_role_and_live_user(accounts):
         user = User(username="test-session", role="admin", password_hash="unused")
         db.add(user)
         await db.commit()
-        token = await admin.create_session(user.id, user.username, user.role)
+        token = await admin.create_session(
+            user.id, user.username, user.role, user.last_user_edit_at
+        )
         request = Request(
             {"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]}
         )
@@ -81,7 +83,9 @@ async def test_peer_role_edit_invalidates_existing_receiver_session(accounts):
     }
     async with accounts() as receiver:
         await apply_sync(receiver, {"source_node": "test-sender", "users": [row]})
-        token = await admin.create_session(row["id"], row["username"], row["role"])
+        token = await admin.create_session(
+            row["id"], row["username"], row["role"], row["last_user_edit_at"]
+        )
         assert (await admin._get_session(token))["role"] == "admin"
         row.update(role="user", last_user_edit_at=time.time())
         await apply_sync(receiver, {"source_node": "test-sender", "users": [row]})

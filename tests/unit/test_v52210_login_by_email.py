@@ -58,6 +58,7 @@ class _FakeUser:
         self.role = role
         self.password_hash = f"hash-of-{username}"
         self.deleted_at = None
+        self.last_user_edit_at = None
 
 
 class _FakeResponse:
@@ -78,7 +79,7 @@ def _auth(monkeypatch):
         auth_api, "verify_password", lambda plain, hashed: hashed == f"hash-of-{plain}"
     )
 
-    async def fake_session(uid, username, role):
+    async def fake_session(uid, username, role, authenticated_user_edit_at):
         return f"tok-{username}"
 
     monkeypatch.setattr(auth_api, "create_session", fake_session)
