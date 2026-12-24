@@ -1,3 +1,10 @@
+# Concurrent budget resets (5.23.61 candidate)
+
+The first checks of a UTC hour or day can overlap. Each reset now
+preserves costs already recorded in the new interval and evaluates
+limits against the returned totals. This change does not reserve a
+budget in advance for concurrent requests.
+
 # Usage accounting (5.23.60 candidate)
 
 Successful requests save hourly, daily and lifetime usage together.
