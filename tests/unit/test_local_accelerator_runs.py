@@ -8,6 +8,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api import completions, messages, responses, runs
 from app.config import AcceleratorModelMemory, settings
@@ -21,8 +22,26 @@ from app.runs import local_accelerator as local
 
 
 @pytest.fixture
-async def client(monkeypatch):
-    await init_db()
+async def run_database(tmp_path, monkeypatch):
+    """Keep the API, admission checks and background workers on the same private file."""
+    from app.models import database
+
+    url = f"sqlite+aiosqlite:///{(tmp_path / 'runs.db').as_posix()}"
+    engine = create_async_engine(url)
+    try:
+        monkeypatch.setattr(settings, "database_url", url)
+        monkeypatch.setattr(database, "engine", engine)
+        # Imported aliases all refer to this factory. Restore its binding on teardown.
+        monkeypatch.setitem(AsyncSessionLocal.kw, "bind", engine)
+        await init_db()
+        yield
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def client(monkeypatch, run_database):
+    monkeypatch.setattr(local, "_tasks", {})
     monkeypatch.delenv("OLLAMA_API_BASE", raising=False)
     token = "fixture-" + uuid.uuid4().hex
     kid = uuid.uuid4().hex
@@ -655,20 +674,6 @@ async def test_queued_model_may_use_implicit_latest_tag(client, monkeypatch):
     assert (await client.get(response.json()["result"])).json()["result"] == "ok"
 
 
-@pytest.fixture
-async def alternate_provider_id():
-    """A shared model must leave the test database even when an assertion fails."""
-    value = uuid.uuid4().hex
-    try:
-        yield value
-    finally:
-        async with AsyncSessionLocal() as db:
-            row = await db.get(Provider, value)
-            if row is not None:
-                await db.delete(row)
-                await db.commit()
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "case",
@@ -688,7 +693,7 @@ async def alternate_provider_id():
         "not_opted_in",
     ],
 )
-async def test_local_queue_matching_default(client, monkeypatch, case, alternate_provider_id):
+async def test_local_queue_matching_default(client, monkeypatch, case):
     client, kid, provider = client
     async with AsyncSessionLocal() as db:
         winner = await db.get(Provider, provider.id)
@@ -697,7 +702,7 @@ async def test_local_queue_matching_default(client, monkeypatch, case, alternate
         if case == "credentialed_winner":
             winner.api_key = uuid.uuid4().hex
         alternate = Provider(
-            id=alternate_provider_id,
+            id=uuid.uuid4().hex,
             name="second-local",
             provider_type="ollama",
             default_model="fixture",
