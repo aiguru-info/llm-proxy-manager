@@ -552,6 +552,15 @@ still requires the provider's own checks. The admin status page endpoint exposes
 
 ## Routing profile reads
 
+A removal marker excludes a provider even if its enabled flag is stale.
+Provider detail lookups skip removed records. Local edits and removals
+serialize their reads before writing so an older form cannot re-enable
+a provider once the removal commits.
+Node-specific providers must have a confirmed usable session on this node.
+If every remaining provider is busy, capacity fallback draws from those
+same eligible records. A peer observation cannot qualify a local session.
+Disabled private batch model names remain reserved.
+
 After access and availability filtering, the router reads matching model capabilities and latest first-token times for up to 400 providers per batch. The latest timing query also sums spend since UTC midnight for providers with daily budgets. A conditional expression skips that range scan for all other providers. The latest metric lookup uses the existing provider and bucket index. Each request constructs fresh profiles in candidate order.
 
 ## Dashboard and API-key access

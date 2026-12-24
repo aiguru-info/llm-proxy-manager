@@ -436,7 +436,9 @@ async def select_provider(
             raise RuntimeError("Local batch models cannot be fallback targets")
         providers = [p for p in local_matches if p.enabled and p.deleted_at is None]
     else:
-        providers = [p for p in rows if p.enabled and not is_local_batch(p)]
+        providers = [
+            p for p in rows if p.enabled and p.deleted_at is None and not is_local_batch(p)
+        ]
 
     restriction = local_egress.get()
     if restriction:
@@ -467,9 +469,6 @@ async def select_provider(
         is_currently_at_capacity,
         reorder_claude_oauth_by_utilization,
     )
-
-    eligible_providers = providers
-    providers = [p for p in providers if not is_currently_at_capacity(p)]
 
     # v4.4 M-4 (Path A) — per-node bridge auth filter. For providers
     # tagged ``node_local_session=True`` in extra_config (today only
@@ -515,6 +514,14 @@ async def select_provider(
             _node_filtered,
         )
     providers = _kept
+    if not providers:
+        raise RuntimeError("No providers available on this node")
+
+    # Capacity is advisory. A busy fallback still requires a usable local
+    # session, even if every provider is currently at capacity.
+    eligible_providers = providers
+    providers = [p for p in providers if not is_currently_at_capacity(p)]
+
     # v3.7.4 — utilization-weighted preference for claude-oauth providers.
     # Among claude-oauth entries, rank by (utilization_bucket,
     # operator_priority). The lowest-util account in each bucket

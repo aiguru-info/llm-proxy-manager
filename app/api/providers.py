@@ -397,7 +397,7 @@ async def update_provider(
     db: AsyncSession = Depends(get_db),
     _: AdminUser = Depends(require_admin),
 ):
-    p = await _get_or_404(db, provider_id)
+    p = await _get_or_404(db, provider_id, for_update=True)
     if is_local_batch(p) and not is_local_batch(body):
         raise HTTPException(422, "Updates to a local batch provider must retain local_batch=true")
     # Row-relative type gate (v5.22.44): refuse only a CHANGE into a closed type.
@@ -559,7 +559,7 @@ async def delete_provider(
     """
     from datetime import datetime
 
-    p = await _get_or_404(db, provider_id)
+    p = await _get_or_404(db, provider_id, for_update=True)
     p.deleted_at = datetime.now(UTC)
     p.enabled = False
     # Bump updated_at so cluster sync recognizes this as the freshest write
@@ -645,8 +645,17 @@ async def purge_test_tombstones(
     return {"ok": True, "purged": purged}
 
 
-async def _get_or_404(db: AsyncSession, provider_id: str) -> Provider:
-    result = await db.execute(select(Provider).where(Provider.id == provider_id))
+async def _get_or_404(db: AsyncSession, provider_id: str, *, for_update: bool = False) -> Provider:
+    query = select(Provider).where(Provider.id == provider_id, Provider.deleted_at.is_(None))
+    if for_update:
+        # Read the current row after earlier edits or removals have committed.
+        # SQLite ignores FOR UPDATE, so reserve its writer before the read.
+        if db.get_bind().dialect.name == "sqlite":
+            from app.models._user_edit_stamp import reserve_provider_writer
+
+            await reserve_provider_writer(db)
+        query = query.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(query)
     p = result.scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Provider not found")

@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.72 (unreleased)
+
+- Exclude deleted providers from routing and keep local session checks
+  in force during capacity fallback. Reject stale administrator saves
+  for a provider already removed on this gateway.
+
 ### v5.23.71 (unreleased)
 
 - Show health and My Compliance on the ordinary home page. Skip administrator
