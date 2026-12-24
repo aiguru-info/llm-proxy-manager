@@ -4,6 +4,12 @@ See [current deployment status](docs/current-state.md) and the [Grok bridge rele
 
 ## Pricing catalog
 
+The gateway package configures LiteLLM to read bundled data before
+importing the library. The gateway worker is the only price downloader.
+It issues a GET on startup and every 24 hours unless disabled. A supplied
+HTTPS mirror replaces the public source. An invalid override prevents
+the worker from starting. A failed fetch keeps saved data for later use.
+
 The daily worker compares a catalog snapshot and batches additions and
 changes. Inserts leave conflicting rows alone. Updates require upstream
 ownership at write time. The skipped count covers malformed, unchanged and

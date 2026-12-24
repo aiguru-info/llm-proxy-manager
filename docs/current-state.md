@@ -1,3 +1,21 @@
+# Pricing refresh (5.23.67 candidate)
+
+The gateway fetches the public price catalog at startup and every 24 hours
+by default. LiteLLM uses its bundled data without a separate import fetch.
+
+- Set MODEL_COST_MAP_ENABLED=false in private runtime configuration for
+  installations that should make no pricing requests.
+- To choose a mirror, set MODEL_COST_MAP_URL to a complete HTTPS file URL
+  such as https://catalog.example.invalid/prices.json. Use a trusted server
+  with a valid certificate. Omit credentials, query strings and fragments.
+- Apply the same policy to every gateway and restart it to read the settings.
+  An empty or invalid override stops the worker. Redirects and failed
+  refreshes never switch sources. The saved catalog remains available.
+  Remove the override to return to the public source.
+
+Older versions can still contact the public catalog, including after rollback.
+Review outbound access before reverting in a restricted environment.
+
 # Retired model defaults (5.23.66 candidate)
 
 A known replacement can be tried once when retries remain. A saved

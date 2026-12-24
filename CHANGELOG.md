@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.67 (unreleased)
+
+- Support a private HTTPS price catalog or disable remote pricing refresh.
+  Keep the daily default and remove the library's separate import fetch.
+
 ### v5.23.66 (unreleased)
 
 - Keep replacement models local to one request. Startup and retries

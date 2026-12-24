@@ -18,14 +18,19 @@ Design:
   the existing lookup path (litellm.cost_per_token + local overrides)
   continues to work
 
-This worker is separate from the pricing data bundled with LiteLLM.
+LiteLLM uses its bundled prices without a separate network fetch. The gateway
+worker may use one HTTPS mirror or be disabled by deployment configuration.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
+
+import httpx
 
 from app.monitoring._catalog_values import token_limit, token_price, valid_text
 
@@ -39,6 +44,45 @@ DEFAULT_INTERVAL_SEC = 86400  # 24h
 _HTTPX_TIMEOUT_SEC = 30
 
 _TASK: asyncio.Task | None = None
+
+
+# HTTPX includes destination URLs in its INFO messages. Suppress only
+# requests from this task while fetching prices. Other callers keep their logs.
+_fetching = ContextVar("fetching_prices", default=False)
+logging.getLogger("httpx").addFilter(lambda record: not _fetching.get())
+
+
+def _catalog_url() -> str | None:
+    """An explicit, unusable URL stops refresh without selecting a different host."""
+    from app.config import settings
+
+    if not settings.model_cost_map_enabled:
+        return None
+    raw = settings.model_cost_map_url
+    if raw is None:
+        return DEFAULT_URL
+    try:
+        parsed = urlsplit(raw)
+        url = httpx.URL(raw)
+        if (
+            raw.lower().startswith("https://")
+            and parsed.hostname
+            and parsed.hostname == url.host
+            and "%" not in parsed.netloc
+            and not parsed.netloc.endswith(":")
+            and url.is_absolute_url
+            and url.scheme == "https"
+            and (url.port is None or 0 < url.port <= 65535)
+            and not url.userinfo
+            and not any(c in raw for c in "@?#\\")
+            and raw.isprintable()
+            and not any(c.isspace() for c in raw)
+        ):
+            return raw
+    except (httpx.InvalidURL, ValueError):
+        pass
+    logger.warning("model_cost_map.invalid_url Check MODEL_COST_MAP_URL or disable refresh")
+    return None
 
 
 def _parse_entry(name: str, entry: dict) -> dict | None:
@@ -113,16 +157,17 @@ async def _fetch_and_upsert() -> tuple[int, int, int]:
     Returns ``(added, updated, skipped)`` counts. Raises on network /
     parse failure so the caller can log + back off.
     """
-    from app.config import settings
-
-    url = getattr(settings, "model_cost_map_url", None) or DEFAULT_URL
-
-    import httpx
-
-    async with httpx.AsyncClient(timeout=_HTTPX_TIMEOUT_SEC) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        payload = resp.json()
+    url = _catalog_url()
+    if url is None:
+        return 0, 0, 0
+    token = _fetching.set(True)
+    try:
+        async with httpx.AsyncClient(timeout=_HTTPX_TIMEOUT_SEC, follow_redirects=False) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            payload = resp.json()
+    finally:
+        _fetching.reset(token)
 
     if not isinstance(payload, dict):
         raise ValueError(f"unexpected root type: {type(payload).__name__}")
@@ -187,6 +232,8 @@ def start(interval_sec: int | None = None) -> None:
     task is already running, returns without re-scheduling."""
     global _TASK
     if _TASK is not None and not _TASK.done():
+        return
+    if _catalog_url() is None:
         return
     _TASK = asyncio.create_task(
         _sync_worker_loop(interval_sec or DEFAULT_INTERVAL_SEC),

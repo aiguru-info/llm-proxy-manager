@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     log_level: str = Field("info", alias="LOG_LEVEL")
     secret_key: str = Field("change-me-in-production", alias="SECRET_KEY")
 
+    # Optional runtime-only pricing source. Keep the URL out of settings reports.
+    model_cost_map_enabled: bool = Field(True, alias="MODEL_COST_MAP_ENABLED")
+    model_cost_map_url: str | None = Field(
+        None, alias="MODEL_COST_MAP_URL", repr=False, exclude=True
+    )
+
     # Database
     database_url: str = Field(default_factory=default_database_url, alias="DATABASE_URL")
 
