@@ -32,6 +32,7 @@ from app.cluster.auth import (
 from app.cluster.auth import (
     verify_payload as verify_payload,
 )
+from app.cluster.login_policy import journal as login_policy_journal
 from app.cluster.sync import apply_sync as apply_sync
 from app.cluster.sync import get_peer_total_cost as get_peer_total_cost
 from app.cluster.transport import peer_http_options
@@ -904,6 +905,7 @@ async def _build_sync_payload(db) -> dict:
         "source_node": settings.cluster_node_id,
         "timestamp": time.time(),
         "users": users,
+        "login_policy_changes": await login_policy_journal(db),
         "api_keys": keys,
         "providers": providers,
         "settings": node_settings,

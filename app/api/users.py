@@ -7,36 +7,20 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import false, select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, hash_password, require_admin
+from app.auth.email_policy import email_admins, has_email, lock_admins
 from app.cluster.manager import push_user_edits
 from app.models.database import get_db
 from app.models.db import User
-from app.models.db_user import PasswordResetToken
+from app.models.db_user import invalidate_reset_tokens as _invalidate_reset_tokens
 from app.utils.timefmt import utc_iso
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/users", tags=["users"], route_class=PrivateResponseRoute)
-
-
-async def _invalidate_reset_tokens(db: AsyncSession, user_id: str) -> None:
-    """Spend every live self-service reset token for a user.
-
-    Called whenever the password changes by another route, so a link that
-    was emailed earlier cannot be redeemed afterwards.
-    """
-    now = time.time()
-    rows = await db.execute(
-        select(PasswordResetToken).where(
-            PasswordResetToken.user_id == user_id,
-            PasswordResetToken.used_at.is_(None),
-        )
-    )
-    for tok in rows.scalars().all():
-        tok.used_at = now
 
 
 class UserCreate(BaseModel):
@@ -97,6 +81,7 @@ async def create_user(
         if body.email is not None:
             existing.email = body.email
         existing.last_user_edit_at = time.time()
+        await _invalidate_reset_tokens(db, existing.id)
         await db.commit()
         await db.refresh(existing)
         return {**_serialize(existing), **await push_user_edits([existing])}
@@ -115,15 +100,7 @@ async def create_user(
     return _serialize(user)
 
 
-async def _lock_live_admins(db: AsyncSession) -> int:
-    """Serialize admin removals against the same database until commit."""
-    if db.get_bind().dialect.name == "sqlite":
-        # SQLite has no row locks. A write statement starts its writer
-        # transaction even when the predicate matches no rows.
-        await db.execute(update(User).where(false()).values(role=User.role))
-    query = select(User.id).where(User.role == "admin", User.deleted_at.is_(None))
-    rows = await db.scalars(query.order_by(User.id).with_for_update())
-    return len(rows.all())
+_LAST_WITH_EMAIL = "Keep at least one administrator with an email while it is required."
 
 
 @router.patch("/{user_id}")
@@ -134,16 +111,17 @@ async def update_user(
     admin: AdminUser = Depends(require_admin),
 ):
     demoting = bool(body.role and body.role != "admin")
-    live_admins = await _lock_live_admins(db) if demoting else None
+    removes_address = body.email is not None and not has_email(body.email)
+    admins = await lock_admins(db) if demoting or removes_address else []
     user = await _get_or_404(db, user_id)
-    if demoting and user.role == "admin" and live_admins <= 1:
+    if demoting and user.role == "admin" and len(admins) <= 1:
         raise HTTPException(400, "Cannot demote the last admin user")
+    if admins and user.role == "admin" and await email_admins(db, admins) == {user.id}:
+        raise HTTPException(400, _LAST_WITH_EMAIL)
     changed = False
     if body.password:
         changed = True
         user.password_hash = hash_password(body.password)
-        # A password change voids any reset link already in someone's inbox.
-        await _invalidate_reset_tokens(db, user.id)
     if body.role and body.role != user.role:
         user.role = body.role
         changed = True
@@ -152,6 +130,7 @@ async def update_user(
         changed = True
     if changed:
         user.last_user_edit_at = time.time()
+        await _invalidate_reset_tokens(db, user.id)
     await db.commit()
     pending = await push_user_edits([user]) if changed else {}
     return {**_serialize(user), **pending}
@@ -215,10 +194,12 @@ async def delete_user(
     db: AsyncSession = Depends(get_db),
     admin: AdminUser = Depends(require_admin),
 ):
-    admin_count = await _lock_live_admins(db)
+    admins = await lock_admins(db)
     user = await _get_or_404(db, user_id)
-    if user.role == "admin" and admin_count <= 1:
+    if user.role == "admin" and len(admins) <= 1:
         raise HTTPException(400, "Cannot delete the last admin user")
+    if user.role == "admin" and await email_admins(db, admins) == {user.id}:
+        raise HTTPException(400, _LAST_WITH_EMAIL)
 
     # v5.0.22 — SOFT delete (BUG-070). Pre-fix this was a hard
     # db.delete() and cluster sync's insert-if-missing merge brought
@@ -227,6 +208,7 @@ async def delete_user(
     # propagates the tombstone via LWW.
     user.deleted_at = datetime.utcnow()
     user.last_user_edit_at = time.time()
+    await _invalidate_reset_tokens(db, user.id)
     await db.commit()
     return {"ok": True, **await push_user_edits([user])}
 
@@ -246,7 +228,9 @@ async def bulk_delete_users(
     """
     # Count current live admins ONCE; decrement as we tombstone admins
     # so we never drop below 1.
-    live_admins = await _lock_live_admins(db)
+    admins = await lock_admins(db)
+    live_admins = len(admins)
+    eligible = await email_admins(db, admins)
 
     deleted, errors = [], []
     tombstones = []
@@ -265,8 +249,13 @@ async def bulk_delete_users(
         if u.role == "admin" and live_admins <= 1:
             errors.append({"id": uid, "reason": "last_admin"})
             continue
+        if eligible == {u.id}:
+            errors.append({"id": uid, "reason": "last_admin_with_email"})
+            continue
+        eligible.discard(u.id)
         u.deleted_at = now_dt
         u.last_user_edit_at = now_ts
+        await _invalidate_reset_tokens(db, u.id)
         if u.role == "admin":
             live_admins -= 1
         tombstones.append(u)

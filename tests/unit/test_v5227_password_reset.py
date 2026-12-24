@@ -46,6 +46,9 @@ class _FakeDB:
         self.added = []
         self.commits = 0
 
+    def get_bind(self):
+        return types.SimpleNamespace(dialect=types.SimpleNamespace(name="postgresql"))
+
     async def execute(self, *_a, **_k):
         return _Result(self._queue.pop(0) if self._queue else [])
 
@@ -237,7 +240,7 @@ class TestConfirmRejects:
             await auth_api.password_reset_confirm(
                 auth_api.PasswordResetConfirm(token="t", new_password="abcd1234"),
                 _FakeRequest(),
-                _FakeDB([[tok]]),
+                _FakeDB([[_FakeUser()], [tok]]),
             )
         assert getattr(e.value, "status_code", None) == 400
 
@@ -248,7 +251,7 @@ class TestConfirmRejects:
             await auth_api.password_reset_confirm(
                 auth_api.PasswordResetConfirm(token="t", new_password="abcd1234"),
                 _FakeRequest(),
-                _FakeDB([[tok]]),
+                _FakeDB([[_FakeUser()], [tok]]),
             )
         assert getattr(e.value, "status_code", None) == 400
 
@@ -268,7 +271,7 @@ class TestConfirmSucceeds:
     async def test_sets_hash_and_spends_token(self):
         tok = _FakeToken(token_hash=auth_api._hash_reset_token("good"))
         user = _FakeUser()
-        db = _FakeDB([[tok], [user], []])
+        db = _FakeDB([[user], [tok], []])
         out = await auth_api.password_reset_confirm(
             auth_api.PasswordResetConfirm(token="good", new_password="a-new-password"),
             _FakeRequest(),
@@ -284,7 +287,7 @@ class TestConfirmSucceeds:
     async def test_other_outstanding_tokens_are_voided(self):
         tok = _FakeToken(token_hash=auth_api._hash_reset_token("good"))
         other = _FakeToken()
-        db = _FakeDB([[tok], [_FakeUser()], [other]])
+        db = _FakeDB([[_FakeUser()], [tok], [other]])
         await auth_api.password_reset_confirm(
             auth_api.PasswordResetConfirm(token="good", new_password="a-new-password"),
             _FakeRequest(),

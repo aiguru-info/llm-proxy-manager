@@ -22,6 +22,7 @@ from app.auth.admin import (
     touch_session,
     verify_password,
 )
+from app.auth.email_policy import has_email, login_query
 from app.cluster.manager import push_user_edits
 from app.models.database import get_db
 from app.models.db import User
@@ -86,24 +87,16 @@ async def login(
     #      ambiguous, and silently picking one could authenticate the wrong
     #      user — so that case is refused like any other bad credential.
     identifier = (body.username or "").strip()
-    result = await db.execute(
-        select(User).where(
-            User.username == identifier,
-            User.deleted_at.is_(None),
-        )
-    )
-    user = result.scalar_one_or_none()
+    result = await db.execute(login_query().where(User.username == identifier))
+    account = result.one_or_none()
 
-    if user is None and "@" in identifier:
+    if account is None and "@" in identifier:
         by_email = await db.execute(
-            select(User).where(
-                func.lower(User.email) == identifier.lower(),
-                User.deleted_at.is_(None),
-            )
+            login_query().where(func.lower(User.email) == identifier.lower())
         )
-        candidates = by_email.scalars().all()
+        candidates = by_email.all()
         if len(candidates) == 1:
-            user = candidates[0]
+            account = candidates[0]
         elif len(candidates) > 1:
             logger.warning(
                 "auth.login ambiguous_email matches=%d — refusing; "
@@ -113,7 +106,12 @@ async def login(
 
     # Same generic 401 for unknown identifier, wrong password and ambiguous
     # email: the response must not reveal which.
-    if not user or not verify_password(body.password, user.password_hash):
+    user, require_email = account or (None, False)
+    if (
+        not user
+        or not verify_password(body.password, user.password_hash)
+        or (require_email and not has_email(user.email))
+    ):
         login_throttle.record_failure(client_ip)
         raise HTTPException(401, "Invalid credentials")
 
@@ -293,6 +291,13 @@ _RESET_GENERIC = {
 }
 
 
+def _after_account_edit(now: float, user: User) -> float:
+    """Preserve account ordering across clock skew without extending reset TTL."""
+    import math
+
+    return max(now, math.nextafter(user.last_user_edit_at or 0.0, math.inf))
+
+
 @router.post("/password-reset/request")
 async def password_reset_request(
     body: PasswordResetRequest,
@@ -311,13 +316,12 @@ async def password_reset_request(
         log.info("password_reset.request throttled_or_empty ip=%s", client_ip)
         return _RESET_GENERIC
 
-    row = await db.execute(
-        select(User).where(
-            (User.username == ident) | (User.email == ident),
-            User.deleted_at.is_(None),
-        )
+    from app.models.db_user import PasswordResetToken, lock_user
+
+    # Serialize address selection and link creation with edits to this account.
+    user = await lock_user(
+        db, (User.username == ident) | (User.email == ident), User.deleted_at.is_(None)
     )
-    user = row.scalars().first()
 
     if user is None or not user.email:
         # Same response as success — never reveal which of these it was.
@@ -328,15 +332,13 @@ async def password_reset_request(
         log.info("password_reset.request user_throttled user=%s", user.id)
         return _RESET_GENERIC
 
-    from app.models.db_user import PasswordResetToken
-
     raw_token = _secrets.token_urlsafe(32)
     now = _t.time()
     db.add(
         PasswordResetToken(
             user_id=user.id,
             token_hash=_hash_reset_token(raw_token),
-            created_at=now,
+            created_at=_after_account_edit(now, user),
             expires_at=now + RESET_TTL_MINUTES * 60,
             requested_ip=client_ip,
         )
@@ -371,7 +373,7 @@ async def password_reset_confirm(
 
     log = logging.getLogger(__name__)
     from app.auth.admin import hash_password
-    from app.models.db_user import PasswordResetToken
+    from app.models.db_user import PasswordResetToken, lock_user
 
     if len(body.new_password or "") < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
@@ -380,28 +382,30 @@ async def password_reset_confirm(
     if not _reset_rate_ok(f"confirm:{client_ip}", _RESET_MAX_PER_IP_PER_HOUR * 3):
         raise HTTPException(429, "Too many attempts, try again later")
 
+    # Lock the account before re-reading the token. Two different links for
+    # the same account must serialize too, including while another node edits it.
+    match = PasswordResetToken.token_hash == _hash_reset_token(body.token or "")
+    owner = select(PasswordResetToken.user_id).where(match).scalar_subquery()
+    user = await lock_user(db, User.id == owner, User.deleted_at.is_(None))
     row = await db.execute(
-        select(PasswordResetToken).where(
-            PasswordResetToken.token_hash == _hash_reset_token(body.token or "")
-        )
+        select(PasswordResetToken).where(match).execution_options(populate_existing=True)
     )
     tok = row.scalars().first()
     now = _t.time()
-    if tok is None or tok.used_at is not None or tok.expires_at < now:
-        log.info(
-            "password_reset.confirm rejected ip=%s reason=%s",
-            client_ip,
-            "missing" if tok is None else ("used" if tok.used_at is not None else "expired"),
-        )
-        raise HTTPException(400, "This reset link is invalid or has expired")
-
-    urow = await db.execute(select(User).where(User.id == tok.user_id, User.deleted_at.is_(None)))
-    user = urow.scalars().first()
-    if user is None:
+    if (
+        user is None
+        or tok is None
+        or tok.user_id != user.id
+        or tok.used_at is not None
+        or tok.expires_at <= now
+        # A previous version may have applied an edit without spending the link.
+        or (user.last_user_edit_at is not None and tok.created_at <= user.last_user_edit_at)
+    ):
+        log.info("password_reset.confirm rejected ip=%s", client_ip)
         raise HTTPException(400, "This reset link is invalid or has expired")
 
     user.password_hash = hash_password(body.new_password)
-    user.last_user_edit_at = now
+    user.last_user_edit_at = _after_account_edit(now, user)
     tok.used_at = now
     # Spend every other outstanding token for this user as well.
     others = await db.execute(

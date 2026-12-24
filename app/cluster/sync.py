@@ -12,8 +12,10 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cluster.login_policy import receive as receive_login_policy
 from app.models.db import ApiKey as ApiKey
 from app.models.db import Provider, SystemSetting, User
+from app.models.db_user import invalidate_reset_tokens, lock_user
 
 
 def _parse_iso_or_none(v):
@@ -153,6 +155,11 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
         else:
             local_edit = existing.last_user_edit_at or 0.0
             if incoming_edit > local_edit:
+                # A reset or another delivery can win between lookup and write.
+                # Recheck under lock before revoking any newly issued links.
+                existing = await lock_user(db, User.id == existing.id)
+                if existing is None or incoming_edit <= (existing.last_user_edit_at or 0.0):
+                    continue
                 if incoming_deleted is not None:
                     existing.deleted_at = incoming_deleted
                 else:
@@ -166,7 +173,17 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
                     if "email" in u_data:
                         existing.email = u_data.get("email")
                 existing.last_user_edit_at = incoming_edit
+                await invalidate_reset_tokens(db, existing.id)
     await _section_commit("users")
+    if "login_policy_changes" in payload:
+        try:
+            await receive_login_policy(db, payload["login_policy_changes"])
+        except Exception as exc:
+            await db.rollback()
+            logger.warning("cluster_sync.login_policy_failed error=%s", type(exc).__name__)
+            failed_sections.append("login_policy_changes")
+        else:
+            await _section_commit("login_policy_changes")
     if payload.get("user_edits_only") and payload.keys() <= {"users", "user_edits_only"}:
         if failed_sections:
             raise PartialSyncError(failed_sections)

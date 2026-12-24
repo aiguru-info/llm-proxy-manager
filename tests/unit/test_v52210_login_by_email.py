@@ -29,15 +29,12 @@ from app.api import auth as auth_api  # noqa: E402
 
 class _Result:
     def __init__(self, rows):
-        self._rows = list(rows)
-
-    def scalars(self):
-        return self
+        self._rows = [(user, None) for user in rows]  # bootstrap policy
 
     def all(self):
         return self._rows
 
-    def scalar_one_or_none(self):
+    def one_or_none(self):
         return self._rows[0] if self._rows else None
 
 

@@ -59,6 +59,7 @@ FORBIDDEN_TABLES: set[str] = {
     "compliance_events",
     "compliance_policy_changes",
     "compliance_audit_chain",
+    "login_policy_changes",
     "api_keys",
     "users",
     "providers",
