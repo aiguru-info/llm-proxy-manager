@@ -533,9 +533,36 @@ class TestLLMProxy2UI:
     def test_dashboard_stat_cards_visible(self, page: Page):
         login(page)
         # Stat card labels are inside <p> elements with small text
-        expect(page.locator("p:has-text('Cost Today')").first).to_be_visible()
+        expect(page.locator("p:has-text('Cost (24h)')").first).to_be_visible()
         expect(page.locator("p:has-text('Requests')").first).to_be_visible()
         expect(page.locator("h1:has-text('Dashboard')")).to_be_visible()
+
+    @pytest.mark.skipif(
+        os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="Synthetic dashboard metrics only"
+    )
+    def test_dashboard_weights_requests_and_labels_the_window(self, page: Page):
+        summaries = [
+            {"provider_id": "busy", "requests": 99, "avg_latency_ms": 100, "total_cost_usd": 0.5},
+            {"provider_id": "quiet", "requests": 1, "avg_latency_ms": 900, "total_cost_usd": 0.5},
+            {
+                "provider_id": "missing",
+                "requests": 15,
+                "avg_latency_ms": 0,
+                "latency_samples": 0,
+                "total_cost_usd": 0,
+            },
+        ]
+        page.route(
+            re.compile(r"/api/monitoring/metrics\?hours=24$"),
+            lambda route: route.fulfill(
+                json={"providers": summaries, "hours": 24, "circuit_breakers": {}}
+            ),
+        )
+        login(page)
+        latency = page.get_by_text("Avg Latency", exact=True)
+        expect(latency.locator("xpath=following-sibling::p[1]")).to_have_text("108ms")
+        cost = page.get_by_text("Cost (24h)", exact=True)
+        expect(cost.locator("xpath=following-sibling::p[1]")).to_have_text("$1.000")
 
     def test_sidebar_navigation_links(self, page: Page):
         login(page)

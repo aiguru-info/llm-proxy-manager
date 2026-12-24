@@ -274,6 +274,13 @@ async def get_provider_rolling_windows(db: AsyncSession) -> list[dict]:
     ]
 
 
+def _weighted_stats(average, samples):
+    """Combine bucket means using only requests with recorded measurements."""
+    count = func.sum(samples).filter(average.is_not(None), samples > 0)
+    weighted = func.sum(average * samples).filter(samples > 0)
+    return weighted / func.nullif(count, 0), count
+
+
 async def get_all_provider_summary(db: AsyncSession, hours: int = 24) -> list[dict]:
     """Aggregate per-provider stats over the last N hours and join the live
     provider name. v2.9.0 fixes a missing-column AttributeError that crashed
@@ -281,6 +288,8 @@ async def get_all_provider_summary(db: AsyncSession, hours: int = 24) -> list[di
     the human-readable name so the UI doesn't show bare provider IDs."""
     from app.models.db import Provider
 
+    latency, count = _weighted_stats(ProviderMetric.avg_latency_ms, ProviderMetric.requests)
+    ttft, _ = _weighted_stats(ProviderMetric.avg_ttft_ms, ProviderMetric.ttft_requests)
     since = datetime.utcnow() - timedelta(hours=hours)
     result = await db.execute(
         select(
@@ -290,8 +299,9 @@ async def get_all_provider_summary(db: AsyncSession, hours: int = 24) -> list[di
             func.sum(ProviderMetric.failures).label("failures"),
             func.sum(ProviderMetric.total_tokens).label("total_tokens"),
             func.sum(ProviderMetric.total_cost_usd).label("total_cost_usd"),
-            func.avg(ProviderMetric.avg_latency_ms).label("avg_latency_ms"),
-            func.avg(ProviderMetric.avg_ttft_ms).label("avg_ttft_ms"),
+            latency.label("avg_latency_ms"),
+            count.label("latency_samples"),
+            ttft.label("avg_ttft_ms"),
         )
         .where(ProviderMetric.bucket_ts >= since)
         .group_by(ProviderMetric.provider_id)
@@ -311,6 +321,7 @@ async def get_all_provider_summary(db: AsyncSession, hours: int = 24) -> list[di
             "total_tokens": r.total_tokens or 0,
             "total_cost_usd": r.total_cost_usd or 0.0,
             "avg_latency_ms": round(r.avg_latency_ms or 0, 1),
+            "latency_samples": r.latency_samples or 0,
             "avg_ttft_ms": round(r.avg_ttft_ms or 0, 1),
             "circuit_state": cb_states.get(r.provider_id, {}).get("state", "closed"),
         }

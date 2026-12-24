@@ -19,8 +19,8 @@ function fmtCost(v: number) {
   return `$${v.toFixed(3)}`
 }
 
-function fmtLatency(ms: number) {
-  if (!ms) return '—'
+function fmtLatency(ms: number | null) {
+  if (ms === null) return '—'
   return ms > 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
 }
 
@@ -43,9 +43,15 @@ export function DashboardPage() {
 
   const totalRequests = metrics?.providers.reduce((s, p) => s + p.requests, 0) ?? 0
   const totalCost = metrics?.providers.reduce((s, p) => s + p.total_cost_usd, 0) ?? 0
-  const avgLatency = metrics?.providers.length
-    ? metrics.providers.reduce((s, p) => s + p.avg_latency_ms, 0) / metrics.providers.length
-    : 0
+  // Older gateways omit the sample count. Zero is a valid count.
+  let totalLatency = 0
+  let timedRequests = 0
+  for (const provider of metrics?.providers ?? []) {
+    const samples = provider.latency_samples ?? provider.requests
+    timedRequests += samples
+    totalLatency += samples * provider.avg_latency_ms
+  }
+  const avgLatency = timedRequests > 0 ? totalLatency / timedRequests : null
   const openCBs = Object.values(health?.circuitBreakers ?? {}).filter(cb => cb.state === 'open').length
 
   // v3.5.3 — subscription quota summary. Computes the worst (highest)
@@ -140,7 +146,7 @@ export function DashboardPage() {
           icon={<Zap className="h-5 w-5" />}
         />
         <StatCard
-          label="Cost Today"
+          label="Cost (24h)"
           value={fmtCost(totalCost)}
           sub="USD"
           icon={<DollarSign className="h-5 w-5" />}
