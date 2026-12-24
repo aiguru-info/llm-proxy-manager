@@ -382,7 +382,12 @@ SCHEMA: dict[str, dict] = {
     "smtp_from": {"type": "str", "default": settings.smtp_from or "", "label": "From address"},
     "smtp_to": {"type": "str", "default": settings.smtp_to or "", "label": "Alert recipient"},
     "smtp_user": {"type": "str", "default": settings.smtp_user or "", "label": "SMTP username"},
-    "smtp_pass": {"type": "str", "default": settings.smtp_pass or "", "label": "SMTP password"},
+    "smtp_pass": {
+        "type": "str",
+        "default": settings.smtp_pass or "",
+        "label": "SMTP password",
+        "secret": True,
+    },
     "smtp_helo": {
         "type": "str",
         "default": settings.smtp_helo or "",
@@ -409,6 +414,7 @@ SCHEMA: dict[str, dict] = {
     },
     "sso_client_secret": {
         "type": "str",
+        "secret": True,
         "default": settings.sso_client_secret or "",
         "label": "OIDC client secret",
         "group": "SSO",
@@ -604,6 +610,7 @@ SCHEMA: dict[str, dict] = {
     },
     "ai_rate_limiter_internal_api_key": {
         "type": "str",
+        "secret": True,
         "default": settings.ai_rate_limiter_internal_api_key or "",
         "label": "AI rate limiter: internal API key for self-call (llmp-...)",
         "group": "AI rate limiter",
@@ -655,6 +662,7 @@ SCHEMA: dict[str, dict] = {
     },
     "ai_provider_supervisor_internal_api_key": {
         "type": "str",
+        "secret": True,
         "default": settings.ai_provider_supervisor_internal_api_key or "",
         "label": "AI provider supervisor: internal API key for self-call (llmp-...)",
         "group": "AI provider supervisor",
@@ -715,6 +723,7 @@ SCHEMA: dict[str, dict] = {
     },
     "ai_tool_prober_internal_api_key": {
         "type": "str",
+        "secret": True,
         "default": settings.ai_tool_prober_internal_api_key or "",
         "label": "Tool prober: internal API key for self-call (llmp-...)",
         "group": "Tool capability prober",
@@ -887,6 +896,15 @@ def _coerce(raw: str, typ: str) -> Any:
 
 def get_defaults() -> dict[str, Any]:
     return {k: v["default"] for k, v in SCHEMA.items()}
+
+
+def comparable_settings() -> dict[str, Any]:
+    """Comparison is read-only. Only the separate sync protocol transfers credentials."""
+    return {
+        key: getattr(settings, key, meta["default"])
+        for key, meta in SCHEMA.items()
+        if not meta.get("secret")
+    }
 
 
 def get_setting(key: str, default: Any = None) -> Any:

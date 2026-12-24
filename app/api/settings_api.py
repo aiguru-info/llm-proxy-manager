@@ -11,13 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import config_runtime
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.cluster.transport import peer_http_options
 from app.config import settings
 from app.models.database import get_db
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/settings", tags=["settings"])
+router = APIRouter(prefix="/api/settings", tags=["settings"], route_class=PrivateResponseRoute)
 
 
 _MASK = "*" * 8  # rendered for secret-typed settings when they have a value
@@ -59,7 +60,7 @@ async def get_schema(_user: AdminUser = Depends(require_admin)):
                 "group": meta.get("group", "General"),
                 "help": meta.get("help"),
                 "secret": bool(meta.get("secret", False)),
-                "default": meta["default"],
+                "default": None if meta.get("secret") else meta["default"],
             }
         )
     return out
@@ -132,7 +133,7 @@ async def put_settings(
             if peer.status != "unreachable":
                 asyncio.create_task(push_sync(peer, AsyncSessionLocal))
 
-    return {"saved": list(body.keys())}
+    return {"saved": list(cleaned)}
 
 
 @router.get("/cluster-diff")
@@ -155,19 +156,25 @@ async def cluster_diff(_user: AdminUser = Depends(require_admin)):
             "cluster_settings.peers_skipped reason=no_secret — showing local "
             "settings only; peers cannot be authenticated"
         )
-        return {"cluster_enabled": True, "peers": []}
+        return {
+            "cluster_enabled": True,
+            "peers": [],
+            "comparison_complete": False,
+            "all_synced": False,
+        }
 
-    # Local settings
-    s = config_runtime.settings
-    local_settings = {
-        k: getattr(s, k, meta["default"]) for k, meta in config_runtime.SCHEMA.items()
-    }
+    local_settings = config_runtime.comparable_settings()
     node_id = settings.cluster_node_id or "local"
     sig = sign_payload(node_id.encode())
     headers = {"X-Cluster-Node": node_id, "X-Cluster-Sig": sig}
 
+    def comparison_targets():
+        # Reload can change destinations in place while a request is pending.
+        return {p.id: (p.url, p.legacy_transport_url) for p in cluster_peers.values()}
+
+    targets = comparison_targets()
     peers_result = []
-    for peer in cluster_peers.values():
+    for peer in list(cluster_peers.values()):
         if peer.status == "unreachable":
             peers_result.append(
                 {
@@ -183,18 +190,17 @@ async def cluster_diff(_user: AdminUser = Depends(require_admin)):
             async with httpx.AsyncClient(timeout=8, **peer_http_options(peer)) as client:
                 resp = await client.get(f"{peer.url.rstrip('/')}/cluster/settings", headers=headers)
             if resp.status_code != 200:
-                peers_result.append(
-                    {
-                        "id": peer.id,
-                        "name": peer.name,
-                        "status": "error",
-                        "settings": None,
-                        "diffs": [],
-                    }
-                )
-                continue
-            peer_data = resp.json()
-            peer_settings = peer_data.get("settings", {})
+                raise ValueError("Peer comparison unavailable")
+            # Older peers send the full schema, including secrets. Never forward
+            # their original response, unexpected fields or nested values.
+            remote = resp.json()["settings"]
+            if not isinstance(remote, dict):
+                raise ValueError("Invalid peer settings")
+            peer_settings = {
+                k: v
+                for k, v in remote.items()
+                if k in local_settings and (v is None or isinstance(v, (str, int, float, bool)))
+            }
             diffs = [
                 k
                 for k in local_settings
@@ -209,7 +215,7 @@ async def cluster_diff(_user: AdminUser = Depends(require_admin)):
                     "diffs": diffs,
                 }
             )
-        except Exception as e:
+        except Exception:
             peers_result.append(
                 {
                     "id": peer.id,
@@ -217,14 +223,23 @@ async def cluster_diff(_user: AdminUser = Depends(require_admin)):
                     "status": "error",
                     "settings": None,
                     "diffs": [],
-                    "error": str(e),
+                    "error": "Peer settings unavailable",
                 }
             )
 
-    all_synced = all(len(p["diffs"]) == 0 for p in peers_result if p["settings"] is not None)
+        if comparison_targets() != targets:
+            # Discard results from the old membership and skip any removed peers.
+            peers_result.clear()
+            break
+
+    complete = bool(peers_result) and all(
+        p["settings"] is not None and p["settings"].keys() == local_settings.keys()
+        for p in peers_result
+    )
     return {
         "cluster_enabled": True,
         "local": {"node_id": node_id, "settings": local_settings},
         "peers": peers_result,
-        "all_synced": all_synced,
+        "comparison_complete": complete,
+        "all_synced": complete and all(not p["diffs"] for p in peers_result),
     }

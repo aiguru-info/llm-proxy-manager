@@ -576,6 +576,7 @@ export const settingsApi = {
   save:   (data: Record<string, unknown>) => api.put<{ saved: string[] }>('/api/settings', data),
   clusterDiff: ()                        => api.get<{
     cluster_enabled: boolean
+    comparison_complete?: boolean
     all_synced?: boolean
     local?: { node_id: string; settings: Record<string, unknown> }
     peers?: Array<{
