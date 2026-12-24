@@ -4,8 +4,10 @@ Self-host a gateway for Anthropic Messages, OpenAI Chat Completions and
 OpenAI Responses clients. Choose local or hosted models, set policies and
 budgets for each application, and inspect routing and usage in the dashboard.
 
-Current version: **v5.23.80** (source candidate). Check the running version
-at `/health`. An image must be verified separately before installation.
+Current version: **v5.23.81** (source candidate)
+
+Check the running version at `/health`. Verify the image separately
+before installation.
 
 ## Start here
 

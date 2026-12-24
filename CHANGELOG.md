@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.81 (unreleased)
+
+- Keep tool permissions on keys issued by integration chat readable by
+  administrators and peers. Preserve both empty and restricted lists from
+  earlier releases. Reject invalid lists before issuing a key.
+
 ### v5.23.80 (unreleased)
 
 - Advance each account edit past the revision already applied on the

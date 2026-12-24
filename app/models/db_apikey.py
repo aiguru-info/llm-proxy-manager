@@ -6,12 +6,38 @@ Split out from ``db.py`` in v4.4.11. Owns:
 - ``ApiKeyAiReview`` — the v3.7.10 proactive rate-limiter verdicts.
 """
 
+import json
 import secrets
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.sql import func
 
 from app.models.db_base import Base
+
+
+def is_tool_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def decode_legacy_tool_allowlist(value):
+    """Earlier integration keys stored an extra JSON encoding around a list.
+
+    Decode exactly one layer. Leave other input intact so malformed peer
+    data cannot turn into an unrestricted policy or clear an existing rule.
+    """
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (ValueError, RecursionError):
+            return value
+        if is_tool_list(decoded):
+            return decoded
+    return value
+
+
+def stored_tool_allowlist(key):
+    """Interpret policy for consumers. Keep raw JSON intact for backup and restore."""
+    return decode_legacy_tool_allowlist(getattr(key, "mcp_tools_allow", None))
 
 
 class ApiKey(Base):

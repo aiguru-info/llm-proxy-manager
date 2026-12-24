@@ -5,6 +5,11 @@ See [current deployment status](docs/current-state.md) and the [Grok bridge rele
 ## Enforcement on peer delivery
 
 Key policy updates carry the tool allowlist, denylist and schema budget.
+Integration provisioning writes a list directly. Policy readers and peers
+recognize one extra JSON encoding on earlier integration allowlists.
+Database exports retain the original JSON type and stored representation.
+An unset list allows all tools and an empty list allows none. A malformed
+peer value still fails validation.
 Missing fields from legacy senders preserve an existing decision. A dated
 edit can clear a restriction deliberately. A key's lifetime spend is a
 separate observation. The sender dates the key read and the receiver

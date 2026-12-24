@@ -122,12 +122,16 @@ async def _append_to_allow_list(
     If it's an empty list, same behavior.
     """
     from app.models.db import ApiKey
+    from app.models.db_apikey import is_tool_list, stored_tool_allowlist
 
     rs = await db.execute(select(ApiKey).where(ApiKey.id == api_key_id).limit(1))
     key = rs.scalar_one_or_none()
     if key is None:
         return ([], [])
-    before = list(getattr(key, "mcp_tools_allow", None) or [])
+    allow = stored_tool_allowlist(key)
+    if allow is not None and not is_tool_list(allow):
+        raise ValueError("Cannot extend an invalid tool list")
+    before = list(allow or [])
     after = list(before)
     for t in new_tools:
         if t not in after:

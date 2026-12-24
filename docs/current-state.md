@@ -1,3 +1,13 @@
+# Integration key permissions (5.23.81 candidate)
+
+Integration chat now writes the tool list directly to the JSON column.
+Older keys can contain a list encoded as text. The gateway reads those
+lists without updating the saved records and accepts them in a peer
+delivery. Test an empty list and a restricted list on each gateway.
+Verify that the administrator can read the policy and that repeated
+syncs keep the expected peer spending total. An older gateway may still
+reject a legacy list or fail to display it after rollback.
+
 # Account edit ordering (5.23.80 candidate)
 
 Each new sign-in records the account revision it authenticated. Keep
