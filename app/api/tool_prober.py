@@ -13,12 +13,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import ModelToolProbe, Provider
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/providers", tags=["tool-prober"])
+router = APIRouter(prefix="/api/providers", tags=["tool-prober"], route_class=PrivateResponseRoute)
 
 
 @router.post("/{provider_id}/tool-prober-trigger")

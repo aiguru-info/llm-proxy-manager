@@ -545,6 +545,9 @@ The authenticated identity and role determine the lifetime of the dashboard
 query client. Changing either remounts the views, releases previous queries
 and starts a separate cache. Tabs on the same mount exchange only a change
 signal. The server supplies the current identity and authorizes each request.
+The session, user, provider and monitoring routers use PrivateResponseRoute
+to mark responses private and prevent storage in browser and shared HTTP
+caches. This policy is independent of the dashboard query client.
 
 Health reads cache enabled provider IDs for three seconds. They sample breaker state without starting inference. Only closed breakers count as healthy. The keepalive sweep and router share one in-process probe per provider. Grok browser checks use a 120 second HTTP timeout, with an overall 120 second deadline on scheduled checks. Each asks for a fresh random marker and checks the trimmed answer before counting a success. Direct Grok tests retain their 30 second HTTP timeout. The chronic failure gate still enforces its initial pause. A successful half-open bridge trial can be confirmed on the next regular sweep without waiting another full pause. No extra request is scheduled. The Grok adapter identifies the bridge 1.2 missing-reply deadline so keepalive can record a transient failure even when the bridge omits the word “timeout”.
 

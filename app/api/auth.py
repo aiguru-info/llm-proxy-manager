@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth import login_throttle
 from app.auth.admin import (
     SESSION_COOKIE_NAME,
@@ -27,7 +28,7 @@ from app.models.db import User
 from app.observability.request_context import extract_client_ip_from_request
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/auth", tags=["auth"])
+router = APIRouter(prefix="/api/auth", tags=["auth"], route_class=PrivateResponseRoute)
 
 SESSION_COOKIE_MAX_AGE = 86400 * 7  # 7 days, matches SESSION_TTL_SEC
 

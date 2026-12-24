@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import false, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, hash_password, require_admin
 from app.cluster.manager import push_user_edits
 from app.models.database import get_db
@@ -18,7 +19,7 @@ from app.models.db_user import PasswordResetToken
 from app.utils.timefmt import utc_iso
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/users", tags=["users"])
+router = APIRouter(prefix="/api/users", tags=["users"], route_class=PrivateResponseRoute)
 
 
 async def _invalidate_reset_tokens(db: AsyncSession, user_id: str) -> None:

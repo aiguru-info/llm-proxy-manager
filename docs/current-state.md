@@ -1,3 +1,8 @@
+# Dashboard response caching (5.23.64 candidate)
+
+Session, account, provider and monitoring responses tell HTTP caches to
+store no copies. Their authorization requirements are unchanged.
+
 # Dashboard account changes (5.23.63 candidate)
 
 The dashboard gives each signed-in identity and role a fresh query cache.

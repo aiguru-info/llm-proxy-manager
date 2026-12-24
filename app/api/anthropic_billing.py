@@ -35,11 +35,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import ExternalUsageSnapshot, Provider
 
-router = APIRouter(prefix="/api/providers", tags=["anthropic-billing"])
+router = APIRouter(
+    prefix="/api/providers", tags=["anthropic-billing"], route_class=PrivateResponseRoute
+)
 
 
 class CredentialsBody(BaseModel):

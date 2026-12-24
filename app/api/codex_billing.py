@@ -22,12 +22,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import Provider
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/providers", tags=["codex-billing"])
+router = APIRouter(
+    prefix="/api/providers", tags=["codex-billing"], route_class=PrivateResponseRoute
+)
 
 
 class _LegacyCredentialsBody(BaseModel):

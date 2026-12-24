@@ -17,12 +17,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import Provider, ProviderAiReview
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/providers", tags=["ai-provider-supervisor"])
+router = APIRouter(
+    prefix="/api/providers", tags=["ai-provider-supervisor"], route_class=PrivateResponseRoute
+)
 
 
 async def _get_provider_or_404(db: AsyncSession, provider_id: str) -> Provider:

@@ -18,7 +18,7 @@ from app.monitoring.status import get_status_summary
 from app.routing.circuit_breaker import get_all_states
 from app.utils.timefmt import utc_iso
 
-router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
+router = APIRouter(prefix="/api/monitoring", tags=["monitoring"], route_class=PrivateResponseRoute)
 
 
 @router.get("/activity")
@@ -816,6 +816,7 @@ async def usage_report_csv(
     )
 
 
+@router.get("/probe-state")
 async def probe_state(
     _: AdminUser = Depends(require_admin),
 ):
@@ -857,11 +858,6 @@ async def probe_state(
         "providers_in_backoff": get_backoff_state(),
         "as_of": datetime.now(UTC).isoformat(),
     }
-
-
-router.add_api_route(
-    "/probe-state", probe_state, methods=["GET"], route_class_override=PrivateResponseRoute
-)
 
 
 @router.get("/conversation-id-stats")
