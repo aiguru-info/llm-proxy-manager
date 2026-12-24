@@ -1,3 +1,10 @@
+# Completed Run listeners (5.23.54 candidate)
+
+A finished Run releases its event channel when the final listener
+leaves. To reconnect, send Last-Event-ID with the original API key
+to the Run owner. Saved events remain available until normal retention
+removes them. No retention or authentication settings change.
+
 # Run failure descriptions (5.23.53 candidate)
 
 Callers can still use the error kind, retry flag and status to handle a

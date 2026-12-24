@@ -225,6 +225,19 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run channel lifetime
+
+The HTTP stream subscribes before checking the current status and
+reading saved events. It releases each database session before waiting
+on the client. The live queue skips sequence numbers already sent from
+storage. The last listener releases a finished channel. A subscriber
+that reconnects after release gets history from the database.
+
+A worker reserves the running step before writing progress. The short
+write transaction ends before any provider call or retry delay.
+Cancellation and progress share the same row, so a stale completion
+cannot add history or recreate a channel after cancellation.
+
 ## Run errors
 
 The Run worker classifies provider failures locally. Only fixed error

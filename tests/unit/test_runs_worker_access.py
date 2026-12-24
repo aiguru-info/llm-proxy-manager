@@ -491,7 +491,7 @@ async def test_late_result_expires_without_recording_output_or_restarting(pendin
             select(RunMessage).where(RunMessage.run_id == rid, RunMessage.seq > 1)
         )
         event = (await db.scalars(select(RunEvent).where(RunEvent.run_id == rid))).one()
-        assert event.kind == "expired" and event_bus.get(rid).closed
+        assert event.kind == "expired" and event_bus.get(rid) is None
     assert pending.wakes == [rid] and pending.starts == []
 
 
@@ -598,7 +598,7 @@ async def test_peer_gets_complete_committed_step(job, monkeypatch, with_tool):
             )
 
     monkeypatch.setattr(replication, "replicate", inspect)
-    async with AsyncSessionLocal() as db:
+    async with event_bus.listen(job.rid) as (channel, _), AsyncSessionLocal() as db:
         row = await db.get(Run, job.rid)
         if with_tool:
             tool = {"id": "pending", "name": "example", "input": {"flag": True}}
@@ -608,7 +608,7 @@ async def test_peer_gets_complete_committed_step(job, monkeypatch, with_tool):
             await worker._handle_terminal_text(db, row, [{"type": "text", "text": "ok"}])
             assert row.result_text == "ok"
         assert snapshots == [(True, True, True, True, not with_tool)]
-        delivered = event_bus.get(job.rid).replay_since(0)
+        delivered = channel.replay_since(0)
         assert len(delivered) == 1
         assert delivered[0].kind == ("tool_use_requested" if with_tool else "completed")
 
@@ -768,3 +768,126 @@ async def test_legacy_diagnostics_filtered_without_editing_the_run(job):
     assert event_payload("failed", {"reason": "queue_timeout"}) == {"reason": "queue_timeout"}
     assert run_error_message("tool_loop_exceeded", "max_turns=2 reached") == "max_turns=2 reached"
     assert marker not in run_error_message("tool_loop_exceeded", f"max_turns=2 reached {marker}")
+
+
+@pytest.mark.parametrize("finish", ["before", "during", "overflow", "disconnect"])
+async def test_resume_from_history_after_channel_release(job, monkeypatch, finish):
+    from fastapi import Request
+
+    from app.api.runs import get_events
+    from app.runs import event_bus
+
+    monkeypatch.setattr(event_bus, "RING_SIZE", 2)
+    last = 7 if finish == "overflow" else 3
+
+    async def write(start, stop):
+        async with AsyncSessionLocal() as db:
+            events = []
+            for seq in range(start, stop + 1):
+                kind = "completed" if seq == last else "progress"
+                events.append(await worker._stage_event(db, job.rid, kind, {}))
+            if stop == last:
+                run = await db.get(Run, job.rid)
+                run.status = "completed"
+            await worker._commit_events(db, *events)
+
+    async def listen(since):
+        request = Request(
+            {"type": "http", "headers": [(b"x-api-key", job.raw.encode())], "path": "/"}
+        )
+        request.is_disconnected = AsyncMock(return_value=False)
+        response = await get_events(
+            job.rid,
+            request,
+            last_event_id=str(since),
+            accept="text/event-stream",
+            key_record=SimpleNamespace(id=job.key),
+        )
+        return response.body_iterator
+
+    def sequence(frame):
+        return int(frame.splitlines()[1].split()[1])
+
+    async with asyncio.timeout(5):
+        await write(1, 1)
+        first = await listen(0)
+        if finish == "before":
+            await write(2, last)
+            assert event_bus.get(job.rid) is None
+        seen = [sequence(await anext(first))]
+        if finish != "before":
+            await write(2, last)
+        if finish == "disconnect":
+            await first.aclose()
+        else:
+            seen.extend([sequence(frame) async for frame in first])
+        assert event_bus.get(job.rid) is None
+        expected = {"before": 3, "during": 3, "overflow": 5, "disconnect": 1}
+        assert len(seen) == expected[finish]
+        second = await listen(seen[-1])
+        seen.extend([sequence(frame) async for frame in second])
+        assert seen == list(range(1, last + 1))
+        assert event_bus.get(job.rid) is None
+
+
+@pytest.mark.parametrize("phase", ["select", "success", "timeout", "error", "billing", "delay"])
+async def test_cancel_remains_last_during_late_progress(job, monkeypatch, phase):
+    from app.runs import event_bus, rate_limit
+
+    monkeypatch.setattr(event_bus, "_CHANNELS", {})
+    monkeypatch.setattr(worker, "_peek_next_model", AsyncMock(return_value="fixture"))
+    route = worker.select_provider.return_value
+
+    async def cancel():
+        async with AsyncSessionLocal() as db:
+            await worker.cancel_once(db, await db.get(Run, job.rid))
+
+    async def pick(*args, **kwargs):
+        if phase == "select":
+            await cancel()
+        return route
+
+    async def wait(run_id, *, emit_callback):
+        if phase == "delay":
+            await cancel()
+            await emit_callback({"attempt": 1})
+            return {"attempt": 1}
+        return {"attempt": 0}
+
+    async def answer(**kwargs):
+        await cancel()
+        if phase == "timeout":
+            raise TimeoutError
+        if phase == "error":
+            raise RuntimeError("unavailable")
+        if phase == "billing":
+            raise RuntimeError("insufficient_quota")
+        job.answer.usage = SimpleNamespace(prompt_tokens=11, completion_tokens=9)
+        return job.answer
+
+    monkeypatch.setattr(worker, "select_provider", AsyncMock(side_effect=pick))
+    monkeypatch.setattr(rate_limit, "acquire", wait)
+    job.call.side_effect = answer
+    await worker._drive(job.rid)
+    assert job.call.await_count == int(phase not in ("select", "delay"))
+    assert worker.select_provider.await_count <= 1
+    async with AsyncSessionLocal() as db:
+        row = await db.get(Run, job.rid)
+        assert row.status == "cancelled" and row.last_provider_id is None
+        assert row.tokens_in == row.tokens_out == 0
+        query = select(RunEvent.kind).where(RunEvent.run_id == job.rid).order_by(RunEvent.seq)
+        kinds = (await db.scalars(query)).all()
+        assert kinds == (["model_call_start"] if job.call.await_count else []) + ["cancelled"]
+    assert event_bus.get(job.rid) is None
+
+
+async def test_delayed_publish_after_last_listener_does_not_recreate_channel(job):
+    from app.runs import event_bus
+
+    async with event_bus.listen(job.rid):
+        async with AsyncSessionLocal() as db:
+            event = await worker._stage_event(db, job.rid, "model_call_start", {})
+            await db.commit()
+            await worker.cancel_once(db, await db.get(Run, job.rid))
+    worker._publish(event)
+    assert event_bus.get(job.rid) is None

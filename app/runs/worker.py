@@ -146,7 +146,7 @@ async def _stage_event(db: AsyncSession, run_id: str, kind: str, payload: dict) 
 def _publish(event: RunEvent) -> None:
     from app.runs import event_bus
 
-    event_bus.publish(
+    event_bus.publish_saved(
         event.run_id, seq=event.seq, kind=event.kind, payload=event.payload or {}, ts=event.ts
     )
 
@@ -261,7 +261,7 @@ async def cancel_once(db: AsyncSession, run: Run, *, from_worker: bool = False) 
     seq = (last or 0) + 1
     db.add(RunEvent(run_id=run_id, seq=seq, kind="cancelled", payload={}, ts=now))
     await db.commit()
-    event_bus.publish(run_id, seq=seq, kind="cancelled", payload={}, ts=now)
+    event_bus.publish_saved(run_id, seq=seq, kind="cancelled", payload={}, ts=now)
     if is_local_run(claimed):
         cancel(run_id)
     wake(run_id)
@@ -360,7 +360,7 @@ async def submit_tool_result(
     seq = (last or 0) + 1
     db.add(RunEvent(run_id=rid, seq=seq, kind=kind, payload=payload, ts=now))
     await db.commit()
-    event_bus.publish(rid, seq=seq, kind=kind, payload=payload, ts=now)
+    event_bus.publish_saved(rid, seq=seq, kind=kind, payload=payload, ts=now)
     wake(rid)
     if not transition.status.terminal:
         spawn(rid)
@@ -429,18 +429,46 @@ def _key_allows_run(row) -> bool:
     )
 
 
-async def _check_attempt(db: AsyncSession, run: Run) -> None:
-    """Use current columns, without recharging or retaining the caller's key."""
-    query = _owned_run(run.id).where(
+def _active_step(run: Run):
+    return (
+        Run.id == run.id,
         Run.api_key_id == run.api_key_id,
+        Run.owner_node_id == run.owner_node_id,
         Run.status == RunStatus.RUNNING.value,
+        Run.updated_at == run.updated_at,
+        Run.deadline_ts == run.deadline_ts,
         Run.deadline_ts > _now(),
     )
+
+
+async def _check_attempt(db: AsyncSession, run: Run) -> None:
+    """Use current columns, without recharging or retaining the caller's key."""
+    query = _owned_run(run.id).where(*_active_step(run))
     row = (await db.execute(query)).one_or_none()
     # Finish the read before waiting on the provider or a backoff.
     await db.commit()
     if row is None or not _key_allows_run(row):
         raise _RunChanged
+
+
+async def _claim_progress(db: AsyncSession, run: Run) -> None:
+    """Serialize a progress write with cancellation, without advancing the turn."""
+    from sqlalchemy import update
+
+    # SQLite needs a write before allocating a sequence number. A plain
+    # status read lets cancellation commit between that read and the insert.
+    with db.no_autoflush:
+        claimed = await db.scalar(
+            update(Run)
+            .where(*_active_step(run))
+            .values(status=Run.status)
+            .returning(Run.id)
+            .execution_options(synchronize_session=False)
+        )
+        current = (await db.execute(_owned_run(run.id))).one_or_none()
+        if claimed is None or current is None or not _key_allows_run(current):
+            await db.rollback()
+            raise _RunChanged
 
 
 async def _call_model_once(
@@ -486,6 +514,7 @@ async def _call_model_once(
             continue
 
         # Emit model_call_start
+        await _claim_progress(db, run)
         body_estimate_bytes = len(json.dumps({"messages": messages, "model": route.litellm_model}))
         event = await _stage_event(
             db,
@@ -551,6 +580,7 @@ async def _call_model_once(
             raise
         except (TimeoutError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.PoolTimeout) as e:
             latency = time.monotonic() - t0
+            await _claim_progress(db, run)
             timeout = await _stage_event(
                 db,
                 run.id,
@@ -583,7 +613,8 @@ async def _call_model_once(
             continue
         except Exception as e:
             latency = time.monotonic() - t0
-            event = await _stage_event(
+            await _claim_progress(db, run)
+            ended = await _stage_event(
                 db,
                 run.id,
                 "model_call_end",
@@ -598,8 +629,8 @@ async def _call_model_once(
                     "bytes_out": 0,
                 },
             )
-            await _commit_events(db, event)
             if is_billing_error(str(e)):
+                await _commit_events(db, ended)
                 raise BillingHardStop(BILLING_ERROR) from e
             event = await _stage_event(
                 db,
@@ -611,7 +642,7 @@ async def _call_model_once(
                     "will_retry": True,
                 },
             )
-            await _commit_events(db, event)
+            await _commit_events(db, ended, event)
             excluded_provider_ids.add(route.provider.id)
             seed = route.provider.id
             last_exc = e
@@ -630,6 +661,7 @@ async def _call_model_once(
             bytes_out = len(json.dumps(resp_dict)) if resp_dict else 0
         except Exception:
             bytes_out = 0
+        await _claim_progress(db, run)
         event = await _stage_event(
             db,
             run.id,
@@ -798,7 +830,7 @@ async def _maybe_compact_run(db, run, run_id, messages):
 
     if compaction is None:
         return messages, False
-    await _check_attempt(db, run)
+    await _claim_progress(db, run)
     await apply_compaction_to_db(
         db,
         run_id=run.id,
@@ -818,6 +850,7 @@ async def _wait_for_rate_limit_slot(run) -> bool:
 
         async def _emit_rl(payload):
             async with AsyncSessionLocal() as _rl_db:
+                await _claim_progress(_rl_db, run)
                 event = await _stage_event(_rl_db, run.id, "rate_limited", payload)
                 await _commit_events(_rl_db, event)
 

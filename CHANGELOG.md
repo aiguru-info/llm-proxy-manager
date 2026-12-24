@@ -2,6 +2,12 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.54 (unreleased)
+
+- Finished Runs release in-memory event history when the last listener
+  leaves. Reconnecting clients can replay committed events from storage.
+  Late progress cannot append events after cancellation.
+
 ### v5.23.53 (unreleased)
 
 - Run errors use fixed descriptions in status, event streams, polling
