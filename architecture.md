@@ -225,6 +225,15 @@ accepts this check separately from provider arguments. Summarization
 uses the same check. A changed Run returns to the worker loop to read
 its current state. The previous node leaves a transferred Run alone.
 
+## Run errors
+
+The Run worker classifies provider failures locally. Only fixed error
+descriptions enter new events and terminal state. The HTTP response,
+event replay, live subscription and peer serializers use the same pure
+formatters. Sync filters incoming descriptions from older gateways.
+A successful reply, tool input or a structured queue reason passes
+through unchanged. Historical records are filtered on read.
+
 ## Rate limit waits
 
 The worker ends the conversation read transaction before requesting a

@@ -33,6 +33,7 @@ from app.cluster.auth import cluster_auth_configured, sign_payload
 from app.cluster.transport import peer_http_options
 from app.config import settings
 from app.models.db import Run
+from app.runs.state import run_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def _serialise_run(r: Run) -> dict:
         "current_tool_input": r.current_tool_input,
         "result_text": r.result_text,
         "error_kind": r.error_kind,
-        "error_message": r.error_message,
+        "error_message": run_error_message(r.error_kind, r.error_message),
         "created_at": r.created_at,
         "updated_at": r.updated_at,
         "completed_at": r.completed_at,
@@ -189,9 +190,9 @@ async def _push_to_peers(
             async with httpx.AsyncClient(timeout=timeout, **peer_http_options(peer)) as client:
                 r = await client.post(url, content=body, headers=headers)
                 results[peer.id] = 200 <= r.status_code < 300
-        except Exception as e:
+        except Exception:
             results[peer.id] = False
-            logger.info("runs.replication.push_fail peer=%s err=%s", peer.id, e)
+            logger.info("runs.replication.push_fail peer=%s", peer.id)
 
     await asyncio.gather(*(push_one(p) for p in peers), return_exceptions=True)
     return results

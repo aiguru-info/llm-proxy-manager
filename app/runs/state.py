@@ -16,6 +16,7 @@ tests are deterministic.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 
@@ -52,7 +53,49 @@ class ErrorKind(StrEnum):
     TOOL_LOOP_EXCEEDED = "tool_loop_exceeded"
     CONTEXT_EXHAUSTED = "context_exhausted"
     BAD_REQUEST = "bad_request"  # validation failure mid-run
-    INTERNAL = "internal"  # unexpected; preserve detail
+    INTERNAL = "internal"  # unexpected failure
+
+
+PROVIDER_FAILURE = "No provider completed the request."
+PROVIDER_TIMEOUT = "Provider timed out."
+PROVIDER_ERROR = "Provider request failed."
+BILLING_ERROR = "Provider billing unavailable."
+RUN_ERROR = "Run failed."
+
+
+def run_error_message(kind: str | None, message: str | None) -> str | None:
+    """Bound Run diagnostics at write and read time, including rows from older peers."""
+    if message is None:
+        return None
+    if kind == ErrorKind.PROVIDER:
+        return PROVIDER_FAILURE
+    if kind == ErrorKind.INTERNAL and isinstance(message, str):
+        if message == BILLING_ERROR or message.startswith("billing:"):
+            return BILLING_ERROR
+    if kind == ErrorKind.CONTEXT_EXHAUSTED:
+        return "context window exceeded even after compaction"
+    if kind == ErrorKind.TOOL_LOOP_EXCEEDED:
+        if isinstance(message, str) and re.fullmatch(r"max_turns=[0-9]{1,3} reached", message):
+            return message
+        return "Run turn limit reached."
+    return RUN_ERROR
+
+
+def event_payload(kind: str, payload: dict) -> dict:
+    """Filter stored and live error fields without changing the original event."""
+    if not isinstance(payload, dict) or "error" not in payload:
+        return payload
+    if kind == "failed":
+        detail = run_error_message(payload.get("kind"), payload["error"])
+    elif kind == "model_call_end" and payload.get("status") == "timeout":
+        names = ("ReadTimeout", "PoolTimeout", "ConnectTimeout", "TimeoutError")
+        detail = payload["error"] if payload["error"] in names else "TimeoutError"
+    elif kind in ("provider_failed", "model_call_end"):
+        timeout = payload.get("status") == "timeout" or payload["error"] == PROVIDER_TIMEOUT
+        detail = PROVIDER_TIMEOUT if timeout else PROVIDER_ERROR
+    else:
+        return payload
+    return {**payload, "error": detail}
 
 
 class EventKind(StrEnum):

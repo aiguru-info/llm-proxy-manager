@@ -247,6 +247,7 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
     # the spawn explicitly.
     from app.models.db import Run
     from app.runs.local_accelerator import LOCAL_STEP, is_local_run
+    from app.runs.state import run_error_message
 
     for r_data in payload.get("runs", []):
         rid = r_data.get("id")
@@ -256,6 +257,10 @@ async def apply_sync(db: AsyncSession, payload: dict) -> None:
         existing = result.scalar_one_or_none()
         if existing is not None and is_local_run(existing):
             continue
+        if "error_message" in r_data:
+            # Older peers can include raw provider diagnostics.
+            message = run_error_message(r_data.get("error_kind"), r_data["error_message"])
+            r_data = {**r_data, "error_message": message}
         incoming_ts = float(r_data.get("updated_at") or 0)
         if existing is not None:
             if (existing.updated_at or 0) >= incoming_ts:

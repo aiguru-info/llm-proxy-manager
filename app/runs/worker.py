@@ -51,11 +51,18 @@ from app.routing.lmrh import (
 from app.routing.retry import acompletion_with_retry
 from app.routing.router import select_provider
 from app.runs.state import (
+    BILLING_ERROR,
+    PROVIDER_ERROR,
+    PROVIDER_FAILURE,
+    PROVIDER_TIMEOUT,
+    RUN_ERROR,
     ErrorKind,
     EventKind,
     RunCtx,
     RunStatus,
     advance,
+    event_payload,
+    run_error_message,
 )
 from app.runs.state import (
     InvalidTransition as InvalidTransition,
@@ -130,6 +137,7 @@ async def _stage_event(db: AsyncSession, run_id: str, kind: str, payload: dict) 
     from sqlalchemy import func
 
     last = await db.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run_id))
+    payload = event_payload(kind, payload)
     event = RunEvent(run_id=run_id, seq=(last or 0) + 1, kind=kind, payload=payload, ts=_now())
     db.add(event)
     return event
@@ -211,10 +219,10 @@ async def _replicate_transition(run: Run, *, terminal: bool) -> None:
         from app.runs.replication import replicate
 
         await replicate(run, terminal=terminal)
-    except Exception as e:
+    except Exception:
         # Replication failure must not break the run loop — peers reconcile
         # via the periodic /cluster/sync push as a safety net.
-        logger.info("runs.replication.skip run=%s err=%s", run.id, e)
+        logger.info("runs.replication.skip run=%s", run.id)
 
 
 async def cancel_once(db: AsyncSession, run: Run, *, from_worker: bool = False) -> Run | None:
@@ -468,7 +476,7 @@ async def _call_model_once(
                 excluded_provider_types={"claude-oauth"},
             )
         except RuntimeError as e:
-            raise ProviderExhausted(str(e)) from e
+            raise ProviderExhausted(PROVIDER_FAILURE) from e
 
         if route.provider.id in excluded_provider_ids:
             # select_provider returned a tried provider; expand the seed
@@ -564,7 +572,7 @@ async def _call_model_once(
                 "provider_failed",
                 {
                     "provider_id": route.provider.id,
-                    "error": f"{type(e).__name__}: {str(e) or 'no message'}",
+                    "error": PROVIDER_TIMEOUT,
                     "will_retry": True,
                 },
             )
@@ -583,7 +591,7 @@ async def _call_model_once(
                     "provider_id": route.provider.id,
                     "latency_ms": int(latency * 1000),
                     "status": "error",
-                    "error": f"{type(e).__name__}: {str(e) or 'no message'}",
+                    "error": PROVIDER_ERROR,
                     "tokens_in": 0,
                     "tokens_out": 0,
                     "bytes_in": body_estimate_bytes,
@@ -592,14 +600,14 @@ async def _call_model_once(
             )
             await _commit_events(db, event)
             if is_billing_error(str(e)):
-                raise BillingHardStop(str(e)) from e
+                raise BillingHardStop(BILLING_ERROR) from e
             event = await _stage_event(
                 db,
                 run.id,
                 "provider_failed",
                 {
                     "provider_id": route.provider.id,
-                    "error": f"{type(e).__name__}: {str(e) or 'no message'}",
+                    "error": PROVIDER_ERROR,
                     "will_retry": True,
                 },
             )
@@ -784,8 +792,8 @@ async def _maybe_compact_run(db, run, run_id, messages):
         )
     except _RunChanged:
         raise
-    except Exception as ce:
-        logger.warning("runs.compaction.failed run=%s err=%s", run.id, ce)
+    except Exception:
+        logger.warning("runs.compaction.failed run=%s", run.id)
         compaction = None
 
     if compaction is None:
@@ -820,15 +828,16 @@ async def _wait_for_rate_limit_slot(run) -> bool:
         return True
 
 
-async def _fail_run(db, run, ctx, exc, kind):
+async def _fail_run(db, run, ctx, message, kind):
     """Common failure path used by all 3 model-call exception classes.
     Advances FSM to FAILED with the right error_kind, emits ``failed``."""
     await _check_attempt(db, run)
+    detail = run_error_message(kind, message)
     t = advance(
         ctx,
         EventKind.PROVIDER_EXHAUSTED if kind is ErrorKind.PROVIDER else EventKind.INTERNAL_ERROR,
         _now(),
-        {"detail": str(exc) or repr(exc)},
+        {"detail": detail},
     )
     await _claim_transition(db, run, t)
     await _commit_transition(
@@ -836,7 +845,7 @@ async def _fail_run(db, run, ctx, exc, kind):
         run,
         "failed",
         {
-            "error": str(exc),
+            "error": detail,
             "kind": kind.value,
             "last_provider_used": run.last_provider_id,
         },
@@ -863,15 +872,14 @@ async def _step_running(db, run, run_id, ctx, excluded_provider_ids) -> str:
         )
     except _RunChanged:
         raise
-    except ProviderExhausted as e:
-        await _fail_run(db, run, ctx, e, ErrorKind.PROVIDER)
+    except ProviderExhausted:
+        await _fail_run(db, run, ctx, PROVIDER_FAILURE, ErrorKind.PROVIDER)
         return _STEP_RETURN
-    except BillingHardStop as e:
-        await _fail_run(db, run, ctx, f"billing: {e}", ErrorKind.INTERNAL)
+    except BillingHardStop:
+        await _fail_run(db, run, ctx, BILLING_ERROR, ErrorKind.INTERNAL)
         return _STEP_RETURN
-    except Exception as e:
-        detail = f"{type(e).__name__}: {str(e) or 'no message'}"
-        await _fail_run(db, run, ctx, detail, ErrorKind.INTERNAL)
+    except Exception:
+        await _fail_run(db, run, ctx, RUN_ERROR, ErrorKind.INTERNAL)
         return _STEP_RETURN
 
     # Do not overwrite cancellation or an ownership change with a late answer.

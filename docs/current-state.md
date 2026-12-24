@@ -1,3 +1,11 @@
+# Run failure descriptions (5.23.53 candidate)
+
+Callers can still use the error kind, retry flag and status to handle a
+failure. The text is a display description. A provider failure, a timeout
+and a billing rejection have separate descriptions. The gateway filters
+older records when serving them and leaves the original history intact.
+Older installations still use their previous display behavior.
+
 # Run rate limits (5.23.52 candidate)
 
 A throttled Run can record a delay and wait without holding its
