@@ -15,6 +15,10 @@ changes. Inserts leave conflicting rows alone. Updates require upstream
 ownership at write time. The skipped count covers malformed, unchanged and
 protected entries. The timestamp records the last change. Cache loads check
 rates and output limits independently so a bad value affects only that field.
+The cache indexes suffixes once per load. Exact names take precedence.
+Removing one provider prefix or matching a suffix must give an unambiguous
+answer for each field. A rate pair of zero is valid. Ambiguous prices use
+the bundled estimate and ambiguous output limits are unknown.
 
 ## Subscription reset estimates
 
