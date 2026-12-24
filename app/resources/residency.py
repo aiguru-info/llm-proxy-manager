@@ -33,7 +33,7 @@ class ResidencyManager:
     _interrupted_load: bool = False
 
     def confirm_interrupted_load(self, models: list[str]) -> None:
-        """A cancelled load may still finish on Ollama. Never retry the request."""
+        """An interrupted load may still finish on Ollama. Never retry the request."""
         if (
             self._interrupted_load
             and self.transition == "error"
@@ -106,7 +106,17 @@ class ResidencyManager:
                 self._interrupted_load = self.transition == "loading"
                 self.transition = "error"
                 raise
-            except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, ResidencyError):
+            except (
+                httpx.HTTPError,
+                TimeoutError,
+                ValueError,
+                KeyError,
+                TypeError,
+                ResidencyError,
+            ) as exc:
+                self._interrupted_load = self.transition == "loading" and isinstance(
+                    exc, (TimeoutError, httpx.TimeoutException)
+                )
                 self.transition = "error"
                 raise ResidencyError("Ollama could not confirm the requested residency") from None
             finally:

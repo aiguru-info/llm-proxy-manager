@@ -1,3 +1,12 @@
+# Local model load timeouts (5.23.70 candidate)
+
+If a managed Ollama load times out, the gateway still reports the failure.
+A later successful probe that sees the requested model alone can restore
+availability for new requests. This never replays the failed request or
+sends another load command. After a failed eviction or a rejected load,
+check the backend before using the administrator residency control.
+Older releases can keep reporting an error after a confirmed late load.
+
 # Request budget periods (5.23.69 candidate)
 
 A successful request counts toward the UTC hour and day when it entered
