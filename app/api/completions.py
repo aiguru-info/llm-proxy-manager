@@ -381,6 +381,9 @@ async def chat_completions(
     if route.provider.provider_type == "ChatGPT-oauth-plan":
         from app.api._codex_oauth_dispatch import dispatch_codex_oauth
 
+        # The original body can still contain images the route stripped or transcribed.
+        if route.vision_stripped:
+            body = {**body, "messages": messages_list}
         return await dispatch_codex_oauth(
             provider=route.provider,
             body=body,

@@ -408,6 +408,9 @@ async def update_provider(
     except ValueError as e:
         raise HTTPException(422, str(e))
     data = body.model_dump()
+    # The dashboard omits this field. Only an explicit null requests sharing.
+    if "owned_by_key_id" not in body.model_fields_set:
+        data.pop("owned_by_key_id", None)
     blob = data.pop("oauth_credentials_blob", None)
 
     # v2.7.0: re-paste credentials to refresh an existing claude-oauth provider
