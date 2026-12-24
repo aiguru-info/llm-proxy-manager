@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.58 (unreleased)
+
+- Preserve the original provider edit times during peer synchronization.
+  Delayed background updates no longer acquire a new operator timestamp.
+
 ### v5.23.57 (unreleased)
 
 - Mark routing discovery errors private and prevent storage. Successful
