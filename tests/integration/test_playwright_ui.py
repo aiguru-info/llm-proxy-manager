@@ -2251,3 +2251,90 @@ def test_ordinary_dashboard_home(page: Page, admin_session, available):
         assert paths == {"/api/auth/session", "/health", "/api/me/compliance/summary"}
     finally:
         admin_session.delete(f"{BASE_URL}/api/users/{user_id}", timeout=10)
+
+
+@pytest.mark.skipif(os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="disposable dashboard only")
+def test_ordinary_navigation(page: Page, admin_session):
+    """Exercise both the sidebar and direct bookmarks as an ordinary account."""
+    import secrets
+    from urllib.parse import urlsplit
+
+    base = urlsplit(BASE_URL)
+    assert base.hostname in ("127.0.0.1", "localhost")
+    prefix = base.path.rstrip("/")
+    credentials = {
+        "username": f"reader-{uuid.uuid4().hex[:10]}",
+        "password": secrets.token_urlsafe(),
+    }
+    created = admin_session.post(
+        f"{BASE_URL}/api/users", json={**credentials, "role": "user"}, timeout=10
+    )
+    assert created.status_code == 200
+    user_id = created.json()["id"]
+    try:
+        assert page.request.post(f"{BASE_URL}/api/auth/login", data=credentials).status == 200
+        requests = set()
+
+        def record(request):
+            if request.resource_type in ("fetch", "xhr"):
+                requests.add(urlsplit(request.url).path.removeprefix(prefix))
+
+        page.on("request", record)
+        page.goto(f"{BASE_URL}/")
+        main = page.get_by_role("main")
+        expect(main.get_by_role("heading", name="Dashboard")).to_be_visible()
+        menu = page.get_by_role("button", name="Open menu")
+        if menu.is_visible():
+            menu.click()
+        links = page.locator("aside nav a")
+        expect(links).to_have_count(4)
+        paths = links.evaluate_all("items => items.map(item => item.pathname)")
+        assert {path.rstrip("/") for path in paths} == {
+            prefix,
+            f"{prefix}/routing",
+            f"{prefix}/compliance",
+            f"{prefix}/settings",
+        }
+
+        page.get_by_role("link", name="Routing / LMRH").click()
+        expect(main.get_by_text("Protocol Overview", exact=True)).to_be_visible()
+        expect(main.get_by_text("Provider Capability Profiles", exact=True)).to_have_count(0)
+        page.wait_for_load_state("networkidle")
+        assert requests == {"/api/auth/session", "/health"}
+
+        page.goto(f"{BASE_URL}/settings")
+        expect(main.get_by_text("Display Preferences", exact=True)).to_be_visible()
+        expect(main.get_by_text("Loading settings…")).to_have_count(0)
+        main.get_by_label("Time format").select_option("24h")
+        with page.expect_response(f"{BASE_URL}/api/auth/preferences") as saved:
+            main.get_by_role("button", name="Save Preferences").click()
+        assert saved.value.status == 200
+        page.reload()
+        expect(main.get_by_label("Time format")).to_have_value("24h")
+        for slug in ("providers", "keys", "users", "cluster", "metrics", "activity"):
+            page.goto(f"{BASE_URL}/{slug}")
+            expect(main.get_by_role("heading", name="Dashboard")).to_be_visible()
+            assert page.url.rstrip("/") == BASE_URL.rstrip("/")
+        page.wait_for_load_state("networkidle")
+        assert requests == {"/api/auth/session", "/health", "/api/auth/preferences"}
+    finally:
+        admin_session.delete(f"{BASE_URL}/api/users/{user_id}", timeout=10)
+
+
+@pytest.mark.skipif(os.getenv("LLMPROXY_TEST_EPHEMERAL") != "1", reason="disposable dashboard only")
+def test_administrator_navigation(page: Page):
+    from urllib.parse import urlsplit
+
+    base = urlsplit(BASE_URL)
+    assert base.hostname in ("127.0.0.1", "localhost")
+    login(page)
+    page.goto(f"{BASE_URL}/routing")
+    main = page.get_by_role("main")
+    expect(main.get_by_text("Provider Capability Profiles", exact=True)).to_be_visible()
+    links = page.locator("aside nav a")
+    paths = links.evaluate_all("items => items.map(item => item.pathname)")
+    for slug in ("providers", "keys", "users", "cluster", "metrics", "activity"):
+        assert f"{base.path.rstrip('/')}/{slug}" in paths
+    page.goto(f"{BASE_URL}/settings")
+    expect(main.get_by_text("Display Preferences", exact=True)).to_be_visible()
+    expect(main.get_by_text("Chain-of-Thought Emulation (CoT-E)", exact=True)).to_be_visible()

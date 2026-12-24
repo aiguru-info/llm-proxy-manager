@@ -565,6 +565,13 @@ After access and availability filtering, the router reads matching model capabil
 
 ## Dashboard and API-key access
 
+The signed-in dashboard uses the account role for both navigation and
+direct links. Ordinary accounts can open Dashboard, My Compliance, their
+display preferences and the static routing guide. Administrator routes
+redirect ordinary accounts to Dashboard. Only administrators load server
+settings, automation panels and provider profiles. The API continues to
+check authorization independently.
+
 The dashboard home page chooses the view before mounting queries. An ordinary
 account uses the public health summary and can open My Compliance. Only an
 administrator mounts the monitoring panels and the shared provider override

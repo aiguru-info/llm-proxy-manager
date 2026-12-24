@@ -1,3 +1,4 @@
+import { useAuth } from '@/context/AuthContext'
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Save, RefreshCw } from 'lucide-react'
@@ -14,6 +15,18 @@ import { UserPreferencesCard } from '@/components/settings/UserPreferencesCard'
 type SettingsMap = Record<string, unknown>
 
 export function SettingsPage() {
+  const { user } = useAuth()
+  if (user?.role === 'admin') return <AdminSettings />
+
+  return (
+    <div className="p-4 sm:p-6 space-y-6 max-w-5xl">
+      <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">Settings</h1>
+      <UserPreferencesCard />
+    </div>
+  )
+}
+
+function AdminSettings() {
   const toast = useToast()
   const qc = useQueryClient()
   const [form, setForm] = useState<SettingsMap | null>(null)
