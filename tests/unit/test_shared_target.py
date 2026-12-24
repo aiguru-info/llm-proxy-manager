@@ -29,6 +29,11 @@ from tests.integration.conftest import only_mock_routing
         "https://proxy.invalid\n",
         "https://proxy.invalid\\other",
         "https://proxy.invalid//",
+        "https://proxy.invalid/llm-proxy//",
+        "https://proxy.invalid/llm-proxy/../other",
+        "https://proxy.invalid/llm-proxy/v1/",
+        "https://proxy.invalid/llm-proxy-extra",
+        "https://proxy.invalid/llmProxy/",
         "https://proxy.invalid/llm-proxy2/../other",
     ],
 )
@@ -40,8 +45,11 @@ def test_reject_unusable_shared_target(value):
     "base",
     [
         "https://proxy.invalid",
+        "https://proxy.invalid/llm-proxy",
+        "https://proxy.invalid:8443/llm-proxy",
         "https://proxy.invalid:8443/llm-proxy2",
         "http://127.0.0.1:8000",
+        "http://127.0.0.1:8000/llm-proxy",
         "http://[::1]:8080/llm-proxy2",
     ],
 )

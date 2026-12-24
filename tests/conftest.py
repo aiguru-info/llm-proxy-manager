@@ -22,8 +22,8 @@ import requests
 #   3. Neither — every live test SKIPS, and BASE_URL is a deliberately
 #      unroutable sentinel.
 #
-# Mode 3's sentinel matters. Before this, BASE_URL defaulted to
-# https://www.voipguru.org/llm-proxy2 — PRODUCTION — and the guard against
+# Mode 3's sentinel matters. Before this, BASE_URL defaulted to a
+# shared gateway and the guard against
 # using it was ``require_live_deployment()``, reached only via the
 # ``admin_session`` fixture. Any test that built its own ``requests.Session``
 # or Playwright ``page`` from BASE_URL walked straight past it: measured
@@ -54,7 +54,8 @@ def _shared_base(value: str | None) -> str | None:
         return None
     if not target.hostname or port == 0 or target.username is not None:
         return None
-    if target.netloc.endswith(":") or target.path not in ("", "/", "/llm-proxy2", "/llm-proxy2/"):
+    allowed_paths = ("", "/", "/llm-proxy", "/llm-proxy/", "/llm-proxy2", "/llm-proxy2/")
+    if target.netloc.endswith(":") or target.path not in allowed_paths:
         return None
     if target.hostname.strip(".") == "":
         return None

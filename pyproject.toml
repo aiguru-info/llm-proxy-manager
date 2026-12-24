@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-proxy"
-version = "2.0.0"
+dynamic = ["version"]
 description = "Self-hosted LLM routing gateway with LMRH protocol, CoT-E augmentation, and multi-provider failover"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
     # Core
@@ -21,7 +21,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.0",  # [asyncio] pulls greenlet; see requirements.txt
     "alembic>=1.13.0",
     "aiosqlite>=0.20.0",       # SQLite async (single-node default)
-    "asyncpg>=0.29.0",         # PostgreSQL async (cluster mode)
+    "asyncpg>=0.29.0",         # Isolated compatibility checks only
     # Redis — circuit state, hold-down timers, CoT sessions, rate limits
     "redis[hiredis]>=5.0.0",
     # Auth
@@ -34,6 +34,17 @@ dependencies = [
     "structlog>=24.0.0",
     "tenacity>=8.3.0",
     "anyio>=4.4.0",
+    # Monitoring, routing and integrations included in the gateway image
+    "prometheus-client>=0.20.0",
+    "opentelemetry-api>=1.25.0",
+    "opentelemetry-sdk>=1.25.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.25.0",
+    "redisvl>=0.4.0",
+    "http-sfv>=0.9.9",
+    "jsonschema>=4.20.0",
+    "openpyxl>=3.1.0",
+    "mcp>=1.27,<2",
+    "markitdown>=0.1.0",
     # Runtime security floors; keep requirements.txt aligned.
     "urllib3>=2.8.0,<3",
     "psutil>=5.9.0",
@@ -44,10 +55,17 @@ dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-httpx>=0.30.0",
-    "httpx>=0.27.0",
     "ruff==0.17.6",
     "mypy>=1.10.0",
+    "playwright>=1.48.0",
+    "pytest-timeout>=2.3.0",
 ]
+
+[tool.setuptools.dynamic]
+version = {attr = "app.__version__.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["app", "app.*"]
 
 [tool.ruff]
 line-length = 100
