@@ -25,6 +25,23 @@ transaction. Link issuance and confirmation take an account lock. Every
 confirmation checks the account edit time and consumes sibling links.
 Reset credentials remain on the issuing node in this version.
 
+## Account revisions and sessions
+
+Each local account edit advances the stored edit time past the revision
+the writer read under lock. Peer edits use the existing ordering rule.
+Disconnected concurrent writers can still choose the same timestamp.
+Keep system clocks synchronized and reconcile conflicting decisions
+after an outage.
+
+New local and SSO sessions store the edit time read during authentication
+in `sessions.authenticated_user_edit_at`. The next authorization check
+requires the account to exist, remain active and match that revision.
+An account without an edit uses zero. An older writer leaves the new
+nullable column empty. These legacy sessions use the earlier time cutoff
+until an upgraded node next applies an account edit and removes them.
+Creation and idle times use the gateway clock. Session credentials stay
+on the issuing gateway in this version.
+
 ## Password sign-in policy
 
 An empty `login_policy_changes` table permits local password sign-in
