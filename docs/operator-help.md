@@ -166,7 +166,7 @@ through signed settings replication, so use trusted peers and verified TLS.
 | Integration | Enable and check |
 | --- | --- |
 | LMRH feedback | Set `LMRH_V2_ENABLED=true`. Verify `/.well-known/lmrh-config` advertises v2. Use a gateway key for `/lmrh/providers` and `/lmrh/quotes`. Review unauthenticated availability information at `/lmrh/public`. |
-| Runs | Send `messages` and a future Unix timestamp in `deadline_ts` to `POST /v1/runs`. Reuse the body’s `idempotency_key` on retries within 24 hours. Read `GET /v1/runs/{id}` or its `/events` stream with the same key. Use `POST` on `/tool_result` or `/cancel` below the Run. Check status before retrying a tool action. |
+| Runs | Send `messages` and a future Unix timestamp in `deadline_ts` to `POST /v1/runs`. For retries within 24 hours, use the same gateway, API key and body’s `idempotency_key`. Read `GET /v1/runs/{id}` or its `/events` stream with the same API key. Use `POST` on `/tool_result` or `/cancel` below the Run. Check status before retrying a tool action. |
 | Model Context Protocol | Allow Streamable HTTP on `/mcp/` only for authorized clients. Use a bearer gateway key. Set per-key tool permissions and token budget before access. An unset allowlist allows all tools unless denied. An empty list blocks all. Check the tool list and a denied invocation with a fixture. |
 | Integration chat | Restrict `/api/integration/chat`. Configure `INTEGRATION_ENABLED`, a dedicated `INTEGRATION_PASSPHRASE`, `INTEGRATION_MODEL`, budget limits and a scoped `AI_PROVIDER_SUPERVISOR_INTERNAL_API_KEY`. Chat can issue keys. Review public `/announce` and check the applied and denied fields on key-authenticated `/api/integration/self-update`. |
 | Webhooks | Set a separate `WEBHOOK_SIGNING_SECRET` before permitting `X-Webhook-URL`. Restrict outbound destinations. Verify `X-LLM-Proxy-Sig` against the exact delivered bytes using HMAC-SHA256. A queued reply does not confirm delivery. |
@@ -209,10 +209,15 @@ the [recovery procedure](deployment.md#backup-upgrade-and-recovery).
 
 #### Integrations
 
-- **Email.** Set `SMTP_ENABLED`, host, port, sender and alert recipient
-  using the `SMTP_` settings. Supply relay authentication privately if
-  required. Test alert delivery and a reset link for a disposable account
-  with an assigned email address. Retain a second administrator.
+- **Email.** For alerts and reset mail together, use a trusted,
+  authenticated STARTTLS relay, typically on port 587. Set `SMTP_ENABLED`,
+  `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` and `SMTP_TO`. Supply `SMTP_USER`
+  and `SMTP_PASS` through private startup configuration. Alerts skip
+  delivery without these credentials. Port 465 selects implicit TLS for
+  alerts, while reset mail always requests STARTTLS. Check saved overrides
+  for reset mail. Verify [log handling](deployment.md#https-and-monitoring),
+  then test alerts and a reset for a disposable account separately.
+  Retain a second administrator.
 - **OIDC.** Before enabling `SSO_ENABLED`, assign a unique full address
   to each existing account that should use single sign-on. The provider
   must return that address and a boolean `email_verified` value of
@@ -250,11 +255,13 @@ the [recovery procedure](deployment.md#backup-upgrade-and-recovery).
   `AUDIT_EXPORT_DIR` and verify an administrator's `POST /api/audit/export`
   locally. S3 upload additionally requires an image with `boto3`, restricted
   storage access and `AUDIT_EXPORT_S3_BUCKET`. Check the destination.
-- **Peer sync.** Give each node its own volume, `CLUSTER_NODE_ID`,
+- **Peer sync.** Follow [Adding a peer](deployment.md#adding-a-peer).
+  Give each node its own volume, `CLUSTER_NODE_ID`,
   `CLUSTER_NODE_URL` and a common, private `CLUSTER_SYNC_SECRET`. Use
   verified HTTPS, including the mount in each node URL. Set
   `CLUSTER_ENABLED=true` and seed `CLUSTER_PEERS` with comma-separated
-  `id:url` pairs. Manage later edits in **Settings → Cluster Peers**.
+  `id:url` pairs for the other nodes. This seed applies only to an
+  empty peer table. Manage later edits in **Settings → Cluster Peers**.
   Replication includes sensitive users, keys, providers and settings.
   Inspect admin `/cluster/health` and confirm changes and revocations
   reach both nodes. A heartbeat alone cannot establish convergence.
@@ -268,6 +275,21 @@ the [recovery procedure](deployment.md#backup-upgrade-and-recovery).
   Keep `GET /api/admin/external-usage-summary` private. Use the
   [signed read contract](../app/auth/cluster_hmac.py), synchronized clocks
   and the application path after the proxy strips the mount.
+
+### Routing in a cluster
+
+- Keep each dashboard session and single sign-on callback on the node
+  that started it. Users may need to sign in again on failover. Sign out
+  separately on each node you used. Time zone and clock format are local.
+- Send the reset request and confirmation to the same gateway. Use a
+  trusted node-specific HTTPS origin for the whole flow. Test the link
+  in a fresh browser without the original routing cookie. A link issued
+  by a different node will fail.
+- Keep Run creation, retries, status, events, tool replies and cancellation
+  on the originating node. A peer may have a status snapshot without the
+  messages, event history or retry record. Retrying on another node can
+  create a second job. If the original node is unavailable, check its
+  saved state and any external effects before resubmitting the work.
 
 ## Troubleshooting
 
