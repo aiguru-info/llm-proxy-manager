@@ -20,13 +20,14 @@ from fastapi import Body as Body
 from sqlalchemy import select as select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import Provider
 from app.monitoring.status import register_provider as register_provider
 from app.providers.scanner import scan_provider_models, test_provider
 
-router = APIRouter(prefix="/api/providers", tags=["providers"])
+router = APIRouter(prefix="/api/providers", tags=["providers"], route_class=PrivateResponseRoute)
 
 
 def _stamp_user_edit(p: Provider) -> None:

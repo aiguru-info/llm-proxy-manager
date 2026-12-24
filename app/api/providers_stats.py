@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import (
@@ -33,7 +34,7 @@ from app.models.db import (
 )
 from app.utils.timefmt import utc_iso
 
-router = APIRouter(prefix="/api/providers", tags=["providers"])
+router = APIRouter(prefix="/api/providers", tags=["providers"], route_class=PrivateResponseRoute)
 
 
 @router.get("")

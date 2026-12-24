@@ -18,12 +18,13 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import ModelCapability
 from app.routing.capability_inference import infer_capability_profile
 
-router = APIRouter(prefix="/api/providers", tags=["providers"])
+router = APIRouter(prefix="/api/providers", tags=["providers"], route_class=PrivateResponseRoute)
 
 
 class CapabilityUpdate(BaseModel):

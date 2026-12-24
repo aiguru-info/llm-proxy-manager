@@ -11,6 +11,7 @@ from sqlalchemy import delete as delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.api._provider_schemas import ProviderCreate as ProviderCreate
 from app.api._provider_schemas import ProviderUpdate as ProviderUpdate
 from app.auth.admin import AdminUser, require_admin
@@ -24,7 +25,7 @@ from app.providers.scanner import test_provider as test_provider
 from app.routing.capability_inference import infer_capability_profile as infer_capability_profile
 from app.utils.timefmt import utc_iso
 
-router = APIRouter(prefix="/api/providers", tags=["providers"])
+router = APIRouter(prefix="/api/providers", tags=["providers"], route_class=PrivateResponseRoute)
 
 
 def _stamp_user_edit(p: Provider) -> None:

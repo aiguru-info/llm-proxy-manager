@@ -37,6 +37,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api._private_response import PrivateResponseRoute
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
 from app.models.db import Provider
@@ -44,7 +45,9 @@ from app.monitoring.status import register_provider
 
 # All OAuth endpoints share the providers prefix so they appear under
 # /api/providers/... alongside the CRUD / test / scan endpoints.
-router = APIRouter(prefix="/api/providers", tags=["providers", "oauth"])
+router = APIRouter(
+    prefix="/api/providers", tags=["providers", "oauth"], route_class=PrivateResponseRoute
+)
 
 
 # ── Per-vendor spec ──────────────────────────────────────────────────────────
