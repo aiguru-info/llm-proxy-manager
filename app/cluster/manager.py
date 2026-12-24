@@ -38,6 +38,7 @@ from app.cluster.sync import get_peer_total_cost as get_peer_total_cost
 from app.cluster.transport import peer_http_options
 from app.config import settings
 from app.models.db import ApiKey, Provider, SystemSetting, User
+from app.models.db_apikey import stored_tool_allowlist
 
 logger = logging.getLogger(__name__)
 
@@ -478,7 +479,7 @@ async def _build_sync_payload(db) -> dict:
             # omit this; apply handler treats absence as "legacy peer"
             # and falls through to last-sync-wins, same as today.
             "last_user_edit_at": getattr(k, "last_user_edit_at", None),
-            "mcp_tools_allow": k.mcp_tools_allow,
+            "mcp_tools_allow": stored_tool_allowlist(k),
             "mcp_tools_deny": k.mcp_tools_deny,
             "mcp_schema_token_budget": k.mcp_schema_token_budget,
         }

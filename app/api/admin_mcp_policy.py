@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.admin import AdminUser, require_admin
 from app.models.database import get_db
+from app.models.db_apikey import stored_tool_allowlist
 
 router = APIRouter(prefix="/api/admin/mcp/keys", tags=["admin", "mcp"])
 
@@ -80,7 +81,7 @@ async def get_mcp_policy(
         raise HTTPException(404, f"api_key id={key_id!r} not found")
     return McpPolicyResponse(
         api_key_id=key.id,
-        mcp_tools_allow=getattr(key, "mcp_tools_allow", None),
+        mcp_tools_allow=stored_tool_allowlist(key),
         mcp_tools_deny=getattr(key, "mcp_tools_deny", None),
         mcp_schema_token_budget=getattr(key, "mcp_schema_token_budget", None),
     )
@@ -101,7 +102,7 @@ async def put_mcp_policy(
         raise HTTPException(404, f"api_key id={key_id!r} not found")
 
     before = {
-        "mcp_tools_allow": getattr(key, "mcp_tools_allow", None),
+        "mcp_tools_allow": stored_tool_allowlist(key),
         "mcp_tools_deny": getattr(key, "mcp_tools_deny", None),
         "mcp_schema_token_budget": getattr(key, "mcp_schema_token_budget", None),
     }
@@ -159,7 +160,7 @@ async def clear_mcp_policy(
         raise HTTPException(404, f"api_key id={key_id!r} not found")
 
     before = {
-        "mcp_tools_allow": getattr(key, "mcp_tools_allow", None),
+        "mcp_tools_allow": stored_tool_allowlist(key),
         "mcp_tools_deny": getattr(key, "mcp_tools_deny", None),
         "mcp_schema_token_budget": getattr(key, "mcp_schema_token_budget", None),
     }

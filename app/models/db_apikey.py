@@ -11,9 +11,12 @@ import secrets
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.sql import func
-from sqlalchemy.types import TypeDecorator
 
 from app.models.db_base import Base
+
+
+def is_tool_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 def decode_legacy_tool_allowlist(value):
@@ -27,19 +30,14 @@ def decode_legacy_tool_allowlist(value):
             decoded = json.loads(value)
         except (ValueError, RecursionError):
             return value
-        if isinstance(decoded, list) and all(isinstance(item, str) for item in decoded):
+        if is_tool_list(decoded):
             return decoded
     return value
 
 
-class _ToolAllowlist(TypeDecorator):
-    """Read old integration rows without rewriting them or changing the schema."""
-
-    impl = JSON
-    cache_ok = True
-
-    def process_result_value(self, value, dialect):
-        return decode_legacy_tool_allowlist(value)
+def stored_tool_allowlist(key):
+    """Interpret policy for consumers. Keep raw JSON intact for backup and restore."""
+    return decode_legacy_tool_allowlist(getattr(key, "mcp_tools_allow", None))
 
 
 class ApiKey(Base):
@@ -160,7 +158,7 @@ class ApiKey(Base):
     #   list_tools response would exceed this, return 400 with
     #   X-Token-Budget-Exceeded header. NULL = unlimited. Default-set at
     #   30_000 by the admin UI; operator can tune.
-    mcp_tools_allow = Column(_ToolAllowlist, nullable=True)
+    mcp_tools_allow = Column(JSON, nullable=True)
     mcp_tools_deny = Column(JSON, nullable=True)
     mcp_schema_token_budget = Column(Integer, nullable=True)
     # v5.20.0 — refusal-detection controls (per-API-key opt-in).

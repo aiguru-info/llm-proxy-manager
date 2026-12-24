@@ -5,7 +5,7 @@ import secrets
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import JSON, func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api.admin_mcp_policy import (
@@ -94,7 +94,12 @@ async def test_older_integration_lists_survive_reads_and_mixed_sync(nodes, allow
             {"value": stored},
         )
     async with sender() as db:
+        # Backup projections must see the original JSON value, even after a
+        # policy read. Only policy consumers should decode the legacy list.
+        column = ApiKey.__table__.c.mcp_tools_allow
+        assert isinstance(column.type, JSON)
         assert (await get_mcp_policy("key", db, ADMIN)).mcp_tools_allow == allowed
+        assert await db.scalar(select(column)) == encoded
         body = await manager._build_sync_payload(db)
         assert body["api_keys"][0]["mcp_tools_allow"] == allowed
         await db.commit()
@@ -112,6 +117,32 @@ async def test_older_integration_lists_survive_reads_and_mixed_sync(nodes, allow
             await deliver(receiver, raw, body)
         async with receiver() as db:
             assert (await db.get(ApiKey, "key")).mcp_tools_allow == []
+
+
+@pytest.mark.parametrize("allowed", [[], ["read_*"]])
+async def test_extend_legacy_tool_list_as_names(nodes, allowed):
+    sender, _, _ = nodes
+    async with sender.begin() as db:
+        key = await db.get(ApiKey, "key")
+        key.mcp_tools_allow = json.dumps(allowed)
+    async with sender() as db:
+        before, after = await _append_to_allow_list(db, "key", ["list_public"])
+        assert before == allowed
+        assert after == [*allowed, "list_public"]
+    async with sender() as db:
+        assert (await db.get(ApiKey, "key")).mcp_tools_allow == after
+
+
+async def test_unsupported_legacy_value_is_not_extended(nodes):
+    sender, _, _ = nodes
+    async with sender.begin() as db:
+        key = await db.get(ApiKey, "key")
+        key.mcp_tools_allow = "invalid"
+    async with sender() as db:
+        with pytest.raises(ValueError, match="invalid tool list"):
+            await _append_to_allow_list(db, "key", ["list_public"])
+    async with sender() as db:
+        assert (await db.get(ApiKey, "key")).mcp_tools_allow == "invalid"
 
 
 @pytest.mark.parametrize("invalid", ["[]", {}, ["read_*", 0]])

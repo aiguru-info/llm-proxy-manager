@@ -30,6 +30,8 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.models.db_apikey import decode_legacy_tool_allowlist, is_tool_list
+
 logger = logging.getLogger(__name__)
 
 
@@ -747,9 +749,7 @@ _MCP_FIELDS = ("mcp_tools_allow", "mcp_tools_deny", "mcp_schema_token_budget")
 def _valid_tool_policy(row: dict) -> bool:
     for field in ("mcp_tools_allow", "mcp_tools_deny"):
         value = row.get(field)
-        if value is not None and (
-            not isinstance(value, list) or not all(isinstance(item, str) for item in value)
-        ):
+        if value is not None and not is_tool_list(value):
             return False
     budget = row.get("mcp_schema_token_budget")
     return budget is None or (type(budget) is int and budget >= 0)
@@ -789,7 +789,6 @@ async def _apply_api_keys(
       round-trip.
     """
     from app.models.db import ApiKey
-    from app.models.db_apikey import decode_legacy_tool_allowlist
 
     policy_keys: set[str] = set()
     peer_costs: dict[str, float] = {}
