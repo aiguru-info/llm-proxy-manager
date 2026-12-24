@@ -10,14 +10,26 @@ The auth ``Session`` model lives in ``db_base.py`` (alongside Base
 itself).
 """
 
+import math
 import secrets
 import time
 
-from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text, select, update
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+    delete,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
-from app.models.db_base import Base
+from app.models.db_base import Base, Session
 
 
 class User(Base):
@@ -81,6 +93,11 @@ class PasswordResetToken(Base):
     requested_ip = Column(String, nullable=True)
 
 
+def after_account_edit(now: float, user: User) -> float:
+    """Advance a locked account's edit time even when a peer clock is ahead."""
+    return max(now, math.nextafter(user.last_user_edit_at or 0.0, math.inf))
+
+
 async def reserve_user_writer(db: AsyncSession) -> None:
     """SQLite ignores FOR UPDATE. Reserve the writer until the caller commits."""
     if db.get_bind().dialect.name == "sqlite":
@@ -96,8 +113,18 @@ async def lock_user(db: AsyncSession, *criteria) -> User | None:
     return result.scalars().first()
 
 
-async def invalidate_reset_tokens(db: AsyncSession, user_id: str) -> None:
-    """Revoke local links in the same transaction as the accepted account edit."""
+async def invalidate_legacy_sessions(db: AsyncSession, user_id: str) -> None:
+    """Old sessions lack an edit snapshot. Even a lagging peer can revoke them."""
+    await db.execute(
+        delete(Session).where(
+            Session.user_id == user_id, Session.authenticated_user_edit_at.is_(None)
+        )
+    )
+
+
+async def invalidate_account_access(db: AsyncSession, user_id: str) -> None:
+    """Revoke local links and legacy sessions in the account edit transaction."""
+    await invalidate_legacy_sessions(db, user_id)
     await db.execute(
         update(PasswordResetToken)
         .where(PasswordResetToken.user_id == user_id, PasswordResetToken.used_at.is_(None))

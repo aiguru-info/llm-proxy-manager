@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api import auth, users
 from app.cluster.manager import _user_row
 from app.cluster.sync import PartialSyncError, apply_sync
-from app.models.db import Base
+from app.models.db import Base, Session
 from app.models.db_user import PasswordResetToken, User
 
 REQUEST = SimpleNamespace(
@@ -158,8 +158,21 @@ async def test_concurrent_confirmations_allow_exactly_one_success(nodes, issue, 
     _, factory = nodes
     first = await issue(factory)
     second = first if same_link else await issue(factory)
+    async with factory.begin() as db:
+        db.add(
+            Session(
+                token="legacy",
+                user_id="left",
+                username="left",
+                role="user",
+                created_at=time.time() + 2,
+                last_seen_at=time.time(),
+            )
+        )
     outcomes = await asyncio.gather(confirm(factory, first), confirm(factory, second))
     assert sorted(outcomes) == [200, 400]
+    async with factory() as db:
+        assert await db.get(Session, "legacy") is None
     assert await confirm(factory, first) == 400
     assert await confirm(factory, second) == 400
 

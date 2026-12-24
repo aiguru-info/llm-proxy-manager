@@ -31,3 +31,5 @@ class Session(Base):
     role = Column(String, nullable=False)
     created_at = Column(Float, nullable=False)  # Unix timestamp
     last_seen_at = Column(Float, nullable=False)  # updated on each /me call
+    # NULL identifies pre-upgrade sessions. A new login on an unstamped user stores zero.
+    authenticated_user_edit_at = Column(Float, nullable=True)

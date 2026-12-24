@@ -336,7 +336,7 @@ class TestWiring:
         from pathlib import Path
 
         src = Path("app/api/users.py").read_text(encoding="utf-8")
-        assert src.count("_invalidate_reset_tokens(db, user") >= 2, (
+        assert src.count("invalidate_account_access(db, user") >= 2, (
             "both PATCH and admin-reset must void outstanding links"
         )
 

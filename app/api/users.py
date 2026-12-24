@@ -16,7 +16,7 @@ from app.auth.email_policy import email_admins, has_email, lock_admins
 from app.cluster.manager import push_user_edits
 from app.models.database import get_db
 from app.models.db import User
-from app.models.db_user import invalidate_reset_tokens as _invalidate_reset_tokens
+from app.models.db_user import after_account_edit, invalidate_account_access, lock_user
 from app.utils.timefmt import utc_iso
 
 logger = logging.getLogger(__name__)
@@ -70,8 +70,7 @@ async def create_user(
     # v5.0.22 — if a tombstoned user with the same username exists,
     # restore it (clears deleted_at, updates password/role) rather
     # than colliding on the unique constraint.
-    result = await db.execute(select(User).where(User.username == body.username))
-    existing = result.scalar_one_or_none()
+    existing = await lock_user(db, User.username == body.username)
     if existing is not None:
         if existing.deleted_at is None:
             raise HTTPException(409, "Username already exists")
@@ -80,8 +79,8 @@ async def create_user(
         existing.role = body.role
         if body.email is not None:
             existing.email = body.email
-        existing.last_user_edit_at = time.time()
-        await _invalidate_reset_tokens(db, existing.id)
+        existing.last_user_edit_at = after_account_edit(time.time(), existing)
+        await invalidate_account_access(db, existing.id)
         await db.commit()
         await db.refresh(existing)
         return {**_serialize(existing), **await push_user_edits([existing])}
@@ -129,8 +128,8 @@ async def update_user(
         user.email = body.email or None
         changed = True
     if changed:
-        user.last_user_edit_at = time.time()
-        await _invalidate_reset_tokens(db, user.id)
+        user.last_user_edit_at = after_account_edit(time.time(), user)
+        await invalidate_account_access(db, user.id)
     await db.commit()
     pending = await push_user_edits([user]) if changed else {}
     return {**_serialize(user), **pending}
@@ -169,10 +168,10 @@ async def admin_reset_password(
         new_password = generated
 
     user.password_hash = hash_password(new_password)
-    user.last_user_edit_at = time.time()
+    user.last_user_edit_at = after_account_edit(time.time(), user)
 
     # Any outstanding self-service reset links for this user are now void.
-    await _invalidate_reset_tokens(db, user.id)
+    await invalidate_account_access(db, user.id)
     await db.commit()
 
     logger.info(
@@ -207,8 +206,8 @@ async def delete_user(
     # we set deleted_at + bump last_user_edit_at; cluster sync
     # propagates the tombstone via LWW.
     user.deleted_at = datetime.utcnow()
-    user.last_user_edit_at = time.time()
-    await _invalidate_reset_tokens(db, user.id)
+    user.last_user_edit_at = after_account_edit(time.time(), user)
+    await invalidate_account_access(db, user.id)
     await db.commit()
     return {"ok": True, **await push_user_edits([user])}
 
@@ -237,9 +236,7 @@ async def bulk_delete_users(
     now_dt = datetime.utcnow()
     now_ts = time.time()
     for uid in body.ids:
-        u = (
-            await db.execute(select(User).where(User.id == uid, User.deleted_at.is_(None)))
-        ).scalar_one_or_none()
+        u = await lock_user(db, User.id == uid, User.deleted_at.is_(None))
         if u is None:
             errors.append({"id": uid, "reason": "not_found"})
             continue
@@ -254,8 +251,8 @@ async def bulk_delete_users(
             continue
         eligible.discard(u.id)
         u.deleted_at = now_dt
-        u.last_user_edit_at = now_ts
-        await _invalidate_reset_tokens(db, u.id)
+        u.last_user_edit_at = after_account_edit(now_ts, u)
+        await invalidate_account_access(db, u.id)
         if u.role == "admin":
             live_admins -= 1
         tombstones.append(u)
@@ -268,8 +265,7 @@ async def _get_or_404(db: AsyncSession, user_id: str) -> User:
     # v5.0.22 — refuse to look up tombstoned rows. PATCH / DELETE on
     # an already-deleted user should 404, not silently mutate a
     # soft-deleted row.
-    result = await db.execute(select(User).where(User.id == user_id, User.deleted_at.is_(None)))
-    u = result.scalar_one_or_none()
+    u = await lock_user(db, User.id == user_id, User.deleted_at.is_(None))
     if not u:
         raise HTTPException(404, "User not found")
     return u

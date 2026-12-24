@@ -43,7 +43,7 @@ async def test_signed_edit_revokes_existing_peer_session(nodes, monkeypatch, act
             for name in ("operator", "target"):
                 db.add(User(id=name, username=name, role="admin", password_hash="unused"))
 
-    token = await admin.create_session("target", "target", "admin")
+    token = await admin.create_session("target", "target", "admin", None)
     peer = manager.PeerNode("receiver", "Receiver", "https://receiver.test")
     monkeypatch.setattr(manager, "_peers", {peer.id: peer})
     monkeypatch.setattr(settings, "cluster_enabled", True)
@@ -271,7 +271,7 @@ async def test_signed_demotion_outage_then_full_sync_revokes_session(nodes, monk
         "peer_http_options",
         lambda p: {**options(p), "transport": httpx.MockTransport(peer_link)},
     )
-    token = await admin.create_session("target", "target", "admin")
+    token = await admin.create_session("target", "target", "admin", None)
     async with httpx.AsyncClient(
         transport=receiver_transport,
         base_url=peer.url,

@@ -342,7 +342,7 @@ async def sso_callback(
         return _fail(request, "no_account", "account unavailable")
     if not matches:
         logger.info("sso.provisioned user_id=%s role=%s", user.id, user.role)
-    token = await create_session(user.id, user.username, user.role)
+    token = await create_session(user.id, user.username, user.role, user.last_user_edit_at)
     redirect = RedirectResponse(f"{_base_path(request)}/", status_code=302)
     redirect.set_cookie(
         SESSION_COOKIE_NAME,
