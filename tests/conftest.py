@@ -154,8 +154,15 @@ def _api_session() -> requests.Session:
     if not _EPHEMERAL_REQUESTED:
         pytest.skip("Only a disposable gateway can accept a test login")
     s = requests.Session()
+    # Keep explicit CA trust while excluding workstation proxies and netrc.
+    s.trust_env = False
+    s.verify = os.getenv("REQUESTS_CA_BUNDLE") or os.getenv("CURL_CA_BUNDLE") or True
     s.headers.update({"X-Requested-With": "XMLHttpRequest", "Accept": "application/json"})
-    r = s.post(f"{BASE_URL}/api/auth/login", json={"username": ADMIN_USER, "password": ADMIN_PASS})
+    r = s.post(
+        f"{BASE_URL}/api/auth/login",
+        json={"username": ADMIN_USER, "password": ADMIN_PASS},
+        allow_redirects=False,
+    )
     assert r.status_code == 200, f"Admin login failed: {r.status_code}"
     return s
 

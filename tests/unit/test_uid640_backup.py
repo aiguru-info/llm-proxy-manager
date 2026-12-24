@@ -9,7 +9,9 @@ import pytest
 from tools import uid640_backup as backup
 from tools.uid640_config import Config
 
-pytestmark = pytest.mark.skipif(os.geteuid() != 0, reason="requires isolated root fixture")
+pytestmark = pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() != 0, reason="requires isolated root fixture"
+)
 
 
 @pytest.fixture

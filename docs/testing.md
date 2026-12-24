@@ -67,6 +67,12 @@ tests use a mock transport and never generate gateway traffic.
 
 ## Streaming and dashboard coverage
 
+The integration protocol checks use only a disposable gateway and its mock
+provider. They generate a temporary passphrase, reject an incorrect one,
+issue and retire a test key, then restore the settings. These checks ignore
+the previous address and passphrase overrides. Management requests return
+to the same disposable gateway on its assigned loopback port.
+
 The ephemeral integration suite has no exclusions. With a tool-capable mock,
 planning and critique can run independently. With a compatible mock lacking
 native tools, check that the combined streaming path makes one upstream call
@@ -114,6 +120,14 @@ See the [original dashboard triage](recovery/dashboard-triage-history.txt).
   browser file excluded from the API job. The five files share one browser
   driver with a fresh context for each test. The job has a 12-minute limit
   and a 120-second timeout per test.
+
+The separate Windows accelerator job runs selected tests on Python 3.13.
+It also collects the UID 640 ownership, backup and configuration tests.
+Those cases skip when the operating system lacks Unix user IDs or the
+runner lacks root privileges. Verify their behavior in a disposable Linux
+container with no host mounts or Docker socket. Give pytest a fresh,
+private temporary directory under a root-owned parent. The rollback
+checks reject writable ancestors, including a shared temporary directory.
 
 The activity detail, key self-edit, refusal preference and provider override
 tests run only on a disposable gateway. They use the mock provider and
