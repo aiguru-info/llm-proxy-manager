@@ -9,6 +9,8 @@ Usage:
 """
 
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -19,6 +21,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.db import ApiKey
 
 logger = logging.getLogger(__name__)
+
+_request_start: ContextVar[datetime | None] = ContextVar("budget_request_start", default=None)
+
+
+@contextmanager
+def request_period():
+    """Carry the gateway's UTC request time through retries and streamed replies."""
+    token = _request_start.set(datetime.now(UTC))
+    try:
+        yield
+    finally:
+        _request_start.reset(token)
 
 
 @dataclass
@@ -53,23 +67,24 @@ def _floor_day(dt: datetime) -> datetime:
     return dt.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def _utc(stamp: datetime | None) -> datetime | None:
+    if stamp is not None and stamp.tzinfo is None:
+        return stamp.replace(tzinfo=UTC)
+    return stamp
+
+
 async def check_budget_pre_request(db: AsyncSession, key: ApiKey) -> BudgetStatus:
     """Reset stale buckets; enforce hard caps. Returns snapshot for header emission.
 
     Raises HTTPException(402) on daily hard cap breach.
     Raises HTTPException(429) on hourly burst cap breach.
     """
-    now = datetime.now(UTC)
+    now = _request_start.get() or datetime.now(UTC)
     current_hour = _floor_hour(now)
     current_day = _floor_day(now)
 
-    # Normalize stored timestamps (strip tz for SQLite compatibility)
-    hour_ts = key.hour_bucket_ts
-    day_ts = key.day_bucket_ts
-    if hour_ts is not None and hour_ts.tzinfo is None:
-        hour_ts = hour_ts.replace(tzinfo=UTC)
-    if day_ts is not None and day_ts.tzinfo is None:
-        day_ts = day_ts.replace(tzinfo=UTC)
+    hour_ts = _utc(key.hour_bucket_ts)
+    day_ts = _utc(key.day_bucket_ts)
 
     # A parallel request can reset a bucket and record a charge between key
     # lookup and this write. Compare the stored times again under the write lock.
@@ -135,13 +150,36 @@ async def check_budget_pre_request(db: AsyncSession, key: ApiKey) -> BudgetStatu
 
 
 def budget_increments(cost_usd: float) -> dict:
-    """SQL expressions for the current buckets established at admission."""
+    """A late completion must never charge a later UTC hour or day."""
     if cost_usd <= 0:
         return {}
-    return {
-        "hour_cost_usd": func.coalesce(ApiKey.hour_cost_usd, 0.0) + cost_usd,
-        "day_cost_usd": func.coalesce(ApiKey.day_cost_usd, 0.0) + cost_usd,
-    }
+    hour = func.coalesce(ApiKey.hour_cost_usd, 0.0) + cost_usd
+    day = func.coalesce(ApiKey.day_cost_usd, 0.0) + cost_usd
+    started = _request_start.get()
+    if started is not None:
+        # Admission already initialized these counters. Compare both timestamps
+        # at write time because either one could have advanced during the call.
+        current = started.replace(tzinfo=None)
+        hour = case(
+            (ApiKey.hour_bucket_ts == _floor_hour(current), hour),
+            else_=ApiKey.hour_cost_usd,
+        )
+        day = case(
+            (ApiKey.day_bucket_ts == _floor_day(current), day),
+            else_=ApiKey.day_cost_usd,
+        )
+    return {"hour_cost_usd": hour, "day_cost_usd": day}
+
+
+def current_costs(key: ApiKey) -> tuple[float, float]:
+    """Return the active hour and day without resetting anything during a read."""
+    now = datetime.now(UTC)
+    hour = _utc(getattr(key, "hour_bucket_ts", None))
+    day = _utc(getattr(key, "day_bucket_ts", None))
+    return (
+        float(key.hour_cost_usd or 0) if hour == _floor_hour(now) else 0.0,
+        float(key.day_cost_usd or 0) if day == _floor_day(now) else 0.0,
+    )
 
 
 async def record_cost(db: AsyncSession, key_id: str, cost_usd: float) -> None:

@@ -1,3 +1,15 @@
+# Request budget periods (5.23.69 candidate)
+
+A successful request counts toward the UTC hour and day when it entered
+the gateway. A slow reply always adds to lifetime usage. If the next hour
+has opened, the previous request does not reduce the new hourly allowance.
+The same rule applies independently to the daily allowance. Key details
+show only active periods even when a new request has yet to reset them.
+
+This does not reserve funds, rebuild closed periods or change provider
+monitoring timestamps. Older versions can add late completions to a newer
+period. Review active work before changing versions.
+
 # Price and output limit selection (5.23.68 candidate)
 
 Use the full catalog name to select a specific model. A valid saved price

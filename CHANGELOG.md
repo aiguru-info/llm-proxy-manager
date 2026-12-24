@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.69 (unreleased)
+
+- Apply successful charges to the UTC hour and day when the request began.
+  Keep expired counters out of current API key details.
+
 ### v5.23.68 (unreleased)
 
 - Honor valid zero prices. Prefer exact names and require matching aliases
