@@ -2,6 +2,11 @@
 
 All notable changes since v2.7.6. Older history available in `git log`.
 
+### v5.23.70 (unreleased)
+
+- Restore local availability after a timed-out load once a fresh observation
+  confirms the requested model alone. Leave the original request failed.
+
 ### v5.23.69 (unreleased)
 
 - Apply successful charges to the UTC hour and day when the request began.
