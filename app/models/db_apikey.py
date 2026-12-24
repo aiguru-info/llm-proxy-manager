@@ -6,12 +6,40 @@ Split out from ``db.py`` in v4.4.11. Owns:
 - ``ApiKeyAiReview`` — the v3.7.10 proactive rate-limiter verdicts.
 """
 
+import json
 import secrets
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.sql import func
+from sqlalchemy.types import TypeDecorator
 
 from app.models.db_base import Base
+
+
+def decode_legacy_tool_allowlist(value):
+    """Earlier integration keys stored an extra JSON encoding around a list.
+
+    Decode exactly one layer. Leave other input intact so malformed peer
+    data cannot turn into an unrestricted policy or clear an existing rule.
+    """
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except (ValueError, RecursionError):
+            return value
+        if isinstance(decoded, list) and all(isinstance(item, str) for item in decoded):
+            return decoded
+    return value
+
+
+class _ToolAllowlist(TypeDecorator):
+    """Read old integration rows without rewriting them or changing the schema."""
+
+    impl = JSON
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        return decode_legacy_tool_allowlist(value)
 
 
 class ApiKey(Base):
@@ -132,7 +160,7 @@ class ApiKey(Base):
     #   list_tools response would exceed this, return 400 with
     #   X-Token-Budget-Exceeded header. NULL = unlimited. Default-set at
     #   30_000 by the admin UI; operator can tune.
-    mcp_tools_allow = Column(JSON, nullable=True)
+    mcp_tools_allow = Column(_ToolAllowlist, nullable=True)
     mcp_tools_deny = Column(JSON, nullable=True)
     mcp_schema_token_budget = Column(Integer, nullable=True)
     # v5.20.0 — refusal-detection controls (per-API-key opt-in).

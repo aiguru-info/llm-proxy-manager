@@ -89,6 +89,11 @@ def test_full_integration_flow_mints_a_key_and_the_key_works(
         key_id = issued["key_id"]
         assert issued["mcp_tools_allow"] == []
         assert issued["daily_budget_usd"] == 2
+        policy = admin_session.get(
+            f"{BASE_URL}/api/admin/mcp/keys/{key_id}/policy", allow_redirects=False
+        )
+        assert policy.status_code == 200
+        assert policy.json()["mcp_tools_allow"] == []
         headers = {"x-api-key": issued["api_key"], "anthropic-version": "2023-06-01"}
         message = {
             "model": "mock-gpt",

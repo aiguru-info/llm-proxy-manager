@@ -789,6 +789,7 @@ async def _apply_api_keys(
       round-trip.
     """
     from app.models.db import ApiKey
+    from app.models.db_apikey import decode_legacy_tool_allowlist
 
     policy_keys: set[str] = set()
     peer_costs: dict[str, float] = {}
@@ -803,9 +804,15 @@ async def _apply_api_keys(
             complete = False
             continue
         peer_user_edit_at = k_data.get("last_user_edit_at")
-        if peer_deleted_at is None and not _valid_tool_policy(k_data):
-            complete = False
-            continue
+        if peer_deleted_at is None:
+            if isinstance(k_data.get("mcp_tools_allow"), str):
+                # Old senders may transmit a serialized list. Keep the original
+                # payload unchanged, and retain the normal policy validation.
+                k_data = dict(k_data)
+                k_data["mcp_tools_allow"] = decode_legacy_tool_allowlist(k_data["mcp_tools_allow"])
+            if not _valid_tool_policy(k_data):
+                complete = False
+                continue
         if peer_user_edit_at is not None:
             try:
                 peer_user_edit_at = float(peer_user_edit_at)

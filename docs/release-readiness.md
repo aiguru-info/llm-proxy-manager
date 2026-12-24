@@ -1,12 +1,17 @@
 # Gateway release review
 
-**Status for 5.23.80** — source candidate. A successful build alone does
+**5.23.81 is a source candidate.** A successful build alone does
 not establish that an image has been published or that a running cluster
 has been upgraded. Keep a separate record of the commit, image digest,
 platform and result for each environment. Leave credentials, user data
 and deployment details out of public release notes.
 
 ## What changes for operators
+
+- If you use integration chat, check new and existing key tool lists on
+  every node. Verify an empty list denies all tools and a limited list
+  allows only its entries. Confirm spending updates after two full syncs.
+  Older gateways can still reject some legacy tool lists.
 
 - The dashboard limits ordinary accounts to health, personal settings,
   the routing guide and My Compliance. Administrators should refresh

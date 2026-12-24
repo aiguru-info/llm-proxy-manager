@@ -250,8 +250,11 @@ async def _provision_api_key(
     name = (tool_input.get("name") or f"integration:{project_name}")[:120]
     notes = (tool_input.get("notes") or "")[:500]
     mcp_tools_allow = tool_input.get("mcp_tools_allow")
-    if mcp_tools_allow is not None and not isinstance(mcp_tools_allow, list):
-        mcp_tools_allow = None
+    if mcp_tools_allow is not None and (
+        not isinstance(mcp_tools_allow, list)
+        or not all(isinstance(item, str) for item in mcp_tools_allow)
+    ):
+        raise ValueError("Tool permissions must be a list of names or null")
     system_prompt_mcp_augmentation = bool(tool_input.get("system_prompt_mcp_augmentation", False))
 
     raw_key, key_hash = issue_api_key()
@@ -271,9 +274,7 @@ async def _provision_api_key(
         rate_limit_tier="standard",
         debug_echo_enabled=False,
         system_prompt_mcp_augmentation=system_prompt_mcp_augmentation,
-        mcp_tools_allow=(
-            __import__("json").dumps(mcp_tools_allow) if mcp_tools_allow is not None else None
-        ),
+        mcp_tools_allow=mcp_tools_allow,
     )
     db.add(key)
     await db.commit()
